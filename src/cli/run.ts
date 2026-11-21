@@ -1,8 +1,12 @@
 // Distribui o comando digitado para o módulo certo e trata os erros de uso.
+import { t } from '../core/textos.ts'
 import { COMMANDS, UsageError, checkFlags, parseArgs, type Command, type Flags } from './args.ts'
+import { cmdAutomatico } from './commands/automatico.ts'
 import { cmdBiblioteca } from './commands/biblioteca.ts'
 import { cmdContexto } from './commands/contexto.ts'
+import { cmdGancho } from './commands/gancho.ts'
 import { cmdPerfil } from './commands/perfil.ts'
+import { cmdSugerir, sugerirGancho } from './commands/sugerir.ts'
 import { readVersion } from './context.ts'
 import { printHelp } from './help.ts'
 import { runMcp } from './mcp/server.ts'
@@ -19,8 +23,8 @@ function semComando(flags: Flags, version: string): number {
 }
 
 function comandoDesconhecido(first: string): number {
-  fail(`  Comando desconhecido: ${first}`)
-  say(`  Veja os comandos: ${CLI} ajuda`)
+  fail(`  ${t().comandoDesconhecido(first)}`)
+  say(`  ${t().vejaComandos(CLI)}`)
   return 1
 }
 
@@ -32,24 +36,34 @@ async function executar(command: Command, rest: string[], flags: Flags, version:
     case 'mcp':
       return runMcp(version, { compacto: !!flags.compacto })
     case 'contexto':
-      if (rest.length) throw new UsageError(`O comando contexto não recebe "${rest[0]}". Use --ia, --medir e --todos.`)
+      if (rest.length) throw new UsageError(t().contextoNaoRecebe(String(rest[0])))
       return cmdContexto(rest, flags)
     case 'biblioteca':
       return cmdBiblioteca(rest, flags)
     case 'perfil':
       return cmdPerfil(rest, flags)
+    case 'sugerir':
+      return flags.gancho ? sugerirGancho() : cmdSugerir(rest, flags)
+    case 'gancho':
+      return cmdGancho(rest, flags)
+    case 'automatico':
+      return cmdAutomatico(rest, flags)
     default:
       return 1
   }
 }
 
+/** `sugerir --gancho`: o Claude Code chama a cada mensagem e nunca pode ser bloqueado, nem por opção errada. */
+const ehGancho = (argv: readonly string[]) => COMMANDS[String(argv[0] ?? '').toLowerCase()] === 'sugerir' && argv.some((a) => a === '--gancho' || a === '--hook')
+
 export async function run(argv: readonly string[]): Promise<number> {
+  if (ehGancho(argv)) return sugerirGancho()
   let parsed
   try {
     parsed = parseArgs(argv)
   } catch (err) {
     fail('  ' + (err instanceof Error ? err.message : String(err)))
-    say(`  Veja a ajuda: ${CLI} ajuda`)
+    say(`  ${t().vejaAjuda(CLI)}`)
     return 1
   }
   const { positional, flags } = parsed
@@ -69,7 +83,7 @@ export async function run(argv: readonly string[]): Promise<number> {
   } catch (err) {
     if (err instanceof UsageError) {
       fail('  ' + err.message)
-      say(`  Veja a ajuda: ${CLI} ajuda ${command}`)
+      say(`  ${t().vejaAjuda(CLI, command)}`)
       return 1
     }
     if (err instanceof Error && 'userInput' in err) {

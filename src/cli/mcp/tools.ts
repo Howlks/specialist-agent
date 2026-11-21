@@ -1,11 +1,13 @@
 // Conector MCP do controlador: a IA acha e carrega, sob demanda, só o que a tarefa precisa (achar_skills,
-// carregar_skill) e vê o que um perfil ligaria (ativar_perfil). Nenhuma ferramenta muda o disco.
+// carregar_skill) e vê o que um perfil ligaria (ativar_perfil). Nenhuma ferramenta muda o disco, salvo ativar_perfil
+// com o modo automático ligado pela pessoa.
 import type { IA } from '../../core/controlador/tipos.ts'
 import type { Controlador } from '../../core/node/controlador/controlador.ts'
 import { abrirControlador } from '../controlador.ts'
 import { TOOLS_CONTROLADOR, ferramentasDoControlador } from './controlador.ts'
 
-export const TOOLS = [...TOOLS_CONTROLADOR]
+// Sem copiar com spread: as descrições são getters que leem o idioma a cada uso.
+export const TOOLS = TOOLS_CONTROLADOR
 
 type Esquema = Record<string, unknown>
 // Sem as descrições dos parâmetros: o esquema curto do modo compacto.

@@ -6,17 +6,19 @@ import { currentOS } from '../../hardware.ts'
 import type { Catalog, OS } from '../../types.ts'
 import { criarLigacao } from '../../controlador/catalogo.ts'
 import { lerCabecalho } from '../../controlador/frontmatter.ts'
-import { combina, mesclarPerfis, perfisPadrao, sugerirPerfil } from '../../controlador/perfis.ts'
+import { combina, mesclarPerfis, perfilConfiante, perfisPadrao, sugerirPerfil } from '../../controlador/perfis.ts'
 import { buscar, criarIndice } from '../../controlador/ranking.ts'
 import { ARGS_CONECTOR, NOME_CONECTOR } from '../../controlador/roteador.ts'
-import { IAS, NOME_IA, type ConfigPerfis, type Guardado, type IA, type ItemContexto, type ParteDoPlugin, type Perfil } from '../../controlador/tipos.ts'
+import { IAS, NOME_IA, type ConfigPerfis, type EstadoPerfil, type Guardado, type IA, type ItemContexto, type ParteDoPlugin, type Perfil } from '../../controlador/tipos.ts'
 import { type Adaptador, type Ambiente, type Env, protegido } from './adaptador.ts'
 import { gravarJson, lerJson, lerTexto, listarArquivos } from './arquivos.ts'
+import { comTrava, esperando, gravarAutomatico, lerAutomatico, type EstadoAutomatico } from './automatico.ts'
 import { ErroBiblioteca, criarBiblioteca } from './biblioteca.ts'
 import { criarClaude } from './claude.ts'
 import { criarCodex } from './codex.ts'
 import { criarCursor } from './cursor.ts'
 import { lerMedidas, medirTodos } from './medir.ts'
+import { t } from '../../textos.ts'
 
 export { ErroBiblioteca }
 
@@ -68,6 +70,11 @@ export interface ResultadoMudanca extends Mudanca {
   simulado: boolean
 }
 
+/** O que o modo automático fez com um perfil. Só `aplicado: true` mudou o disco. */
+export type ResultadoAutomatico =
+  | { aplicado: true; resultado: ResultadoMudanca }
+  | { aplicado: false; motivo: 'desligado' | 'ativo' | 'espera' | 'ocupado' | 'falhou'; erro?: string }
+
 export interface Achado {
   id: string
   nome: string
@@ -102,7 +109,7 @@ export function criarControlador(op: OpcoesControlador = {}) {
   const perfis = (): Perfil[] => mesclarPerfis(perfisPadrao(op.catalog), configPerfis())
   const perfil = (nome: string): Perfil => {
     const p = perfis().find((x) => x.id === String(nome || '').toLowerCase())
-    if (!p) throw ERRO(`Perfil desconhecido: ${nome}. Perfis: ${perfis().map((x) => x.id).join(', ')}`)
+    if (!p) throw ERRO(t().err.perfilDesconhecido(nome, perfis().map((x) => x.id).join(', ')))
     return p
   }
 
@@ -179,7 +186,7 @@ export function criarControlador(op: OpcoesControlador = {}) {
         if (ativo && combina(ativo, i)) continue
         out.push({
           ia: r.ia,
-          texto: `O conector ${i.nome} custa ~${i.tokens} tokens por conversa${i.estimado ? ' (estimativa)' : ''}${ativo ? ` e não está no perfil ${ativo.id}` : ''}.`,
+          texto: t().rec.conectorCusta(i.nome, i.tokens, !!i.estimado, ativo?.id),
           comando: `biblioteca guardar ${i.id}`,
           economia: i.tokens,
         })
@@ -189,11 +196,11 @@ export function criarControlador(op: OpcoesControlador = {}) {
       const config = conector ? adaptadores[r.ia].conectores().find((c) => c.nome === NOME_CONECTOR)?.config : undefined
       const linha = config ? [config.command, ...(config.args || [])].filter(Boolean).join(' ') : ''
       if (conector && !/--compacto\b/.test(linha) && /specialist-agent\b.*\bmcp\b/.test(linha)) {
-        out.push({ ia: r.ia, texto: 'O conector do Specialist Agent roda sem --compacto: as respostas dele saem mais longas.', comando: undefined, economia: 0 })
+        out.push({ ia: r.ia, texto: t().rec.semCompacto, comando: undefined, economia: 0 })
       }
       const busca = amb.env.ENABLE_TOOL_SEARCH
       if (r.ia === 'claude' && busca && busca !== 'true' && busca !== '1' && r.itens.some((i) => i.tipo === 'mcp' && i.ligado)) {
-        out.push({ ia: r.ia, texto: `ENABLE_TOOL_SEARCH=${busca}: as ferramentas MCP carregam inteiras. Sem essa variável, o Claude Code carrega só os nomes.`, economia: 0 })
+        out.push({ ia: r.ia, texto: t().rec.buscaFerramentas(busca), economia: 0 })
       }
     }
     return out.sort((a, b) => b.economia - a.economia)
@@ -244,7 +251,7 @@ export function criarControlador(op: OpcoesControlador = {}) {
       for (const i of m.ligar) {
         try {
           const g = porId.get(i.id) || porId.get(i.id.replace(/#\d+$/, ''))
-          if (!g) throw new ErroBiblioteca('não está na biblioteca')
+          if (!g) throw new ErroBiblioteca(t().err.naoEstaNaBiblioteca)
           bib.devolver(g)
           feitosLigar.push(i)
         } catch (e) {
@@ -296,6 +303,99 @@ export function criarControlador(op: OpcoesControlador = {}) {
     return executar(plano, { simular, perfil: plano.perfil.id })
   }
 
+  const automatico = (): EstadoAutomatico => lerAutomatico(raiz)
+
+  /** Liga o modo automático (a confirmação é de quem chama). Já ligado: não mexe, nem na data de `desde`. */
+  function ligarAutomatico(): EstadoAutomatico {
+    const atual = automatico()
+    if (atual.automatico) return atual
+    const novo = { automatico: true, desde: agora().toISOString() }
+    gravarAutomatico(raiz, novo)
+    return novo
+  }
+
+  /** Desliga o modo automático. Não mexe no perfil que está aplicado: quem desfaz é `perfil --restaurar`. */
+  function desligarAutomatico(): EstadoAutomatico {
+    const novo = { automatico: false }
+    gravarAutomatico(raiz, novo)
+    return novo
+  }
+
+  /**
+   * Aplica o perfil sozinho, só com o modo automático ligado, pelo mesmo caminho do comando `perfil` (guarda o que
+   * sai, devolve o que entra, só itens do usuário, sem tocar nos fixos). Não troca se o perfil já é o ativo nem
+   * se a última troca (ou falha) foi há menos de 10 minutos. Se qualquer item falha, desfaz o que fez, volta o
+   * estado do perfil e devolve `falhou`: nunca fica pela metade nem diz que ligou.
+   * Uma trava entre processos (controlador.lock) deixa só uma troca por vez; quem não pega a trava devolve `ocupado`
+   * e não troca. As checagens são refeitas já com a trava, e o controlador.json é relido depois de aplicar: se a
+   * pessoa desligou no meio, o que foi feito é desfeito e nada é anotado por cima da escolha dela.
+   */
+  function aplicarAutomatico(nome: string, ia: IA = 'claude'): ResultadoAutomatico {
+    const previo = automatico()
+    if (!previo.automatico) return { aplicado: false, motivo: 'desligado' }
+    const p = perfil(nome)
+    if (bib.ler().perfis[ia]?.ativo === p.id) return { aplicado: false, motivo: 'ativo' }
+    if (esperando(previo, agora())) return { aplicado: false, motivo: 'espera' }
+    const dentro = comTrava(raiz, () => bib.operacao(() => trocarAutomatico(p, ia)))
+    return dentro ? dentro.feito : { aplicado: false, motivo: 'ocupado' }
+  }
+
+  function trocarAutomatico(p: Perfil, ia: IA): ResultadoAutomatico {
+    // Com a trava na mão, o que outro processo fez até agora vale: tudo é lido de novo.
+    const estado = automatico()
+    if (!estado.automatico) return { aplicado: false, motivo: 'desligado' }
+    if (bib.ler().perfis[ia]?.ativo === p.id) return { aplicado: false, motivo: 'ativo' }
+    if (esperando(estado, agora())) return { aplicado: false, motivo: 'espera' }
+    // A marca da troca vai antes de mexer nas pastas: se nem ela dá para gravar, nada é movido (sem marca, a
+    // espera não valeria e cada mensagem trocaria o perfil de novo).
+    try {
+      gravarAutomatico(raiz, { ...estado, ultimaTroca: agora().toISOString() })
+    } catch (e) {
+      return { aplicado: false, motivo: 'falhou', erro: e instanceof Error ? e.message : String(e) }
+    }
+    const perfilAntes = bib.ler().perfis[ia]
+    const estadoAntes = perfilAntes ? { ...perfilAntes, antes: [...perfilAntes.antes] } : null
+    const guardadosAntes = new Set(bib.ler().guardados.filter((g) => g.ia === ia).map((g) => g.id))
+    let erro = ''
+    let feito: ResultadoMudanca | null = null
+    try {
+      feito = aplicarPerfilAqui(p.id, ia, false)
+      if (feito.erros.length) erro = feito.erros.map((e) => `${e.id}: ${e.erro}`).join('; ')
+    } catch (e) {
+      erro = e instanceof Error ? e.message : String(e)
+    }
+    // Desligar no meio vale: relê o arquivo e, se a pessoa já desligou, desfaz e não anota troca nenhuma.
+    const atual = automatico()
+    const desligouNoMeio = !atual.automatico
+    if (!erro && feito && !desligouNoMeio) return { aplicado: true, resultado: feito }
+    try {
+      desfazerAqui(ia, guardadosAntes, estadoAntes)
+    } catch (e) {
+      erro += ` (${t().err.naoDesfez(e instanceof Error ? e.message : String(e))})`
+    }
+    if (desligouNoMeio) return { aplicado: false, motivo: 'desligado' }
+    try {
+      // Troca que não valeu: volta a data da troca anterior e anota a falha. Se nem isso grava, a marca de antes fica e a espera vale.
+      gravarAutomatico(raiz, { ...atual, ultimaTroca: estado.ultimaTroca, ultimaFalha: agora().toISOString() })
+    } catch {
+      // sem como anotar a falha: o perfil já foi desfeito
+    }
+    return { aplicado: false, motivo: 'falhou', erro }
+  }
+
+  /** Volta ao que estava guardado e ao estado de perfil de antes de uma troca que falhou. */
+  function desfazerAqui(ia: IA, guardadosAntes: ReadonlySet<string>, estadoAntes: EstadoPerfil | null): void {
+    const m: Mudanca = { ia, ligar: [], guardar: [], fixos: [] }
+    for (const i of universo(ia)) {
+      const id = i.id.replace(/#\d+$/, '')
+      if (i.naBiblioteca && !guardadosAntes.has(id)) m.ligar.push(i)
+      else if (!i.naBiblioteca && i.ligado && i.gerenciavel && guardadosAntes.has(id)) m.guardar.push(i)
+    }
+    bib.definirPerfil(ia, estadoAntes)
+    const r = executar(m, {})
+    if (r.erros.length) throw new ErroBiblioteca(r.erros.map((e) => `${e.id}: ${e.erro}`).join('; '))
+  }
+
   /** Volta ao estado de antes do primeiro perfil. */
   function restaurar(ia: IA = 'claude', { simular = false }: { simular?: boolean } = {}): ResultadoMudanca | null {
     return bib.operacao(() => restaurarAqui(ia, simular))
@@ -322,8 +422,8 @@ export function criarControlador(op: OpcoesControlador = {}) {
     const exato = itens.filter((i) => i.id.toLowerCase() === a)
     return exato.length ? exato : itens.filter((i) => i.nome.toLowerCase() === a || i.id.toLowerCase().endsWith(':' + a))
   }
-  const NAO_ACHEI = (alvo: string) => ERRO(`Não achei "${alvo}". Veja os ids com: specialist-agent contexto`)
-  const AMBIGUO = (alvo: string, achados: readonly ItemContexto[]) => ERRO(`"${alvo}" é ambíguo: ${achados.map((i) => i.id).sort().join(', ')}`)
+  const NAO_ACHEI = (alvo: string) => ERRO(t().err.naoAchei(alvo, 'specialist-agent'))
+  const AMBIGUO = (alvo: string, achados: readonly ItemContexto[]) => ERRO(t().err.ambiguo(alvo, achados.map((i) => i.id).sort().join(', ')))
 
   function resolver(alvos: readonly string[], itens: readonly ItemContexto[]): ItemContexto[] {
     return alvos.map((alvo) => {
@@ -431,7 +531,7 @@ export function criarControlador(op: OpcoesControlador = {}) {
     const itens = universo(ia)
     const parte = acharParte(alvo, itens)
     const item = parte ? null : itens.find((i) => i.id.toLowerCase() === alvo) || itens.find((i) => i.nome.toLowerCase() === alvo)
-    if (!parte && !item) return { erro: `Não achei "${id}". Use achar_skills primeiro.` }
+    if (!parte && !item) return { erro: t().mcp.naoAcheiCarregar(id) }
     if (item && (item.tipo === 'mcp' || item.tipo === 'plugin') && !parte) {
       return {
         id: item.id,
@@ -439,12 +539,12 @@ export function criarControlador(op: OpcoesControlador = {}) {
         tipo: item.tipo,
         ligado: item.ligado && !item.naBiblioteca,
         ...(item.partes?.length ? { partes: item.partes.map((p) => ({ id: p.id, nome: p.nome, tipo: p.tipo })) } : {}),
-        comoLigar: item.naBiblioteca ? `specialist-agent biblioteca devolver ${item.id} (vale na próxima sessão), ou ativar_perfil` : null,
+        comoLigar: item.naBiblioteca ? t().mcp.comoLigar(item.id, 'specialist-agent') : null,
       }
     }
     const arquivo = parte ? parte.parte.arquivo : item!.instrucoes
     const texto = arquivo ? lerTexto(arquivo) : null
-    if (texto === null) return { erro: `Não consegui ler as instruções de ${id}.` }
+    if (texto === null) return { erro: t().mcp.naoLerInstrucoes(id) }
     const { corpo } = lerCabecalho(texto)
     const ehSkill = (parte ? parte.parte.tipo : item!.tipo) === 'skill'
     const pasta = ehSkill ? dirname(arquivo!) : null
@@ -456,7 +556,7 @@ export function criarControlador(op: OpcoesControlador = {}) {
       tipo: parte ? parte.parte.tipo : item!.tipo,
       instrucoes: corpo.length > LIMITE ? corpo.slice(0, LIMITE) + '\n[...]' : corpo.trim(),
       ...(pasta ? { pasta, arquivos } : {}),
-      ...((parte ? parte.parte.tipo : item!.tipo) === 'agente' ? { nota: 'Subagent instructions: follow them here, or turn it on with ativar_perfil to use it as a subagent.' } : {}),
+      ...((parte ? parte.parte.tipo : item!.tipo) === 'agente' ? { nota: t().mcp.notaAgente } : {}),
     }
   }
 
@@ -491,6 +591,12 @@ export function criarControlador(op: OpcoesControlador = {}) {
     recomendacoes,
     planoPerfil,
     aplicarPerfil,
+    automatico,
+    ligarAutomatico,
+    desligarAutomatico,
+    aplicarAutomatico,
+    /** O perfil de que há confiança alta para a tarefa (ver `perfilConfiante`), ou null. */
+    perfilConfiante: (tarefa: string) => perfilConfiante(perfis(), tarefa),
     restaurar,
     guardar,
     devolver,

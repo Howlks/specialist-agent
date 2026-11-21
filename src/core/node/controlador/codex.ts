@@ -3,6 +3,7 @@
 import { join, resolve } from 'node:path'
 import { NOME_CONECTOR, NOME_ROTEADOR, skillRoteador } from '../../controlador/roteador.ts'
 import { custoListagem } from '../../controlador/tokens.ts'
+import { t } from '../../textos.ts'
 import { lerToml, tabelaPorCaminho, type TabelaToml } from '../../controlador/toml.ts'
 import type { ItemContexto } from '../../controlador/tipos.ts'
 import { type Adaptador, type Ambiente, type ConfigMcp, type Medidas, comandoDoConector, instrucoesEm, itemMcp, roteadorEm, skillsEm } from './adaptador.ts'
@@ -40,10 +41,10 @@ export function criarCodex(amb: Ambiente): Adaptador {
     const desligadas = ts.filter((t) => t.lista && t.caminho.join('.') === 'skills.config' && t.valores.enabled === false)
     const desligada = (nome: string, arquivo: string) => desligadas.some((t) => t.valores.name === nome || (typeof t.valores.path === 'string' && resolve(t.valores.path) === resolve(arquivo)))
     const custo = (nome: string, descricao: string, arquivo: string) => custoListagem(nome, descricao, { extra: arquivo })
-    const skills = (dir: string, escopo: 'usuario' | 'projeto') => skillsEm(dir, { ia: 'codex', escopo, gerenciavel: escopo === 'usuario', motivo: escopo === 'projeto' ? 'skill do projeto' : undefined, custo, desligada })
+    const skills = (dir: string, escopo: 'usuario' | 'projeto') => skillsEm(dir, { ia: 'codex', escopo, gerenciavel: escopo === 'usuario', motivo: escopo === 'projeto' ? t().motivo.skillProjeto : undefined, custo, desligada })
     const mcps = (arquivo: string, lista: TabelaToml[], escopo: 'usuario' | 'projeto') =>
       servidores(lista).map(({ nome, config }) =>
-        itemMcp(nome, config, { ia: 'codex', escopo, arquivo, gerenciavel: escopo === 'usuario', motivo: escopo === 'projeto' ? 'conector do projeto' : undefined, alavanca: (n) => ({ modo: 'toml', arquivo, tabela: ['mcp_servers', n] }) }, medidas),
+        itemMcp(nome, config, { ia: 'codex', escopo, arquivo, gerenciavel: escopo === 'usuario', motivo: escopo === 'projeto' ? t().motivo.conectorProjeto : undefined, alavanca: (n) => ({ modo: 'toml', arquivo, tabela: ['mcp_servers', n] }) }, medidas),
       )
     return [
       ...skills(p.skills, 'usuario'),

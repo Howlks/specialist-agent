@@ -5,6 +5,7 @@ import { rmdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { descricaoSemSegredo } from '../../controlador/descricao-mcp.ts'
 import { NOME_ROTEADOR } from '../../controlador/roteador.ts'
+import { t } from '../../textos.ts'
 import { acrescentarTabela, definirChave, lerToml, removerTabela, tabelaPorCaminho } from '../../controlador/toml.ts'
 import type { Alavanca, Criado, EstadoPerfil, Guardado, IA, ItemContexto, Manifesto } from '../../controlador/tipos.ts'
 import { type CopiasDaOperacao, ErroArquivo, caminhoLivre, existe, gravarConfig, gravarJson, gravarTexto, lerConfigJson, lerJson, lerTexto, lerTextoEstrito, mover, nomeSeguro } from './arquivos.ts'
@@ -43,7 +44,7 @@ function tirar(o: Obj, chave: readonly string[]): void {
 const igual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Grava o JSON com o recuo, a quebra de linha e o fim de arquivo que ele já tinha, guardando a cópia .sa-bak. */
-function gravarJsonComo(arquivo: string, dados: unknown, copias: CopiasDaOperacao): void {
+export function gravarJsonComo(arquivo: string, dados: unknown, copias: CopiasDaOperacao): void {
   const antes = lerTexto(arquivo)
   const eol = antes?.includes('\r\n') ? '\r\n' : '\n'
   const recuo = (antes && /\n([ \t]+)\S/.exec(antes)?.[1]) || '  '
@@ -98,7 +99,7 @@ export function criarBiblioteca({ raiz, agora = () => new Date() }: { raiz: stri
   function lerEstrito(): Manifesto {
     if (!existe(arquivo)) return vazio()
     const m = lerConfigJson(arquivo)
-    if (m.versao !== 1) throw new ErroArquivo(`O manifesto da biblioteca (${arquivo}) é de outra versão. Não mudei nada nele.`)
+    if (m.versao !== 1) throw new ErroArquivo(t().err.manifestoOutraVersao(arquivo))
     return normalizar(m as Partial<Manifesto>)
   }
   // A ordem das chaves de um objeto (mcpServers) antes da primeira saída: a volta deixa o arquivo igual.
@@ -116,7 +117,7 @@ export function criarBiblioteca({ raiz, agora = () => new Date() }: { raiz: stri
    */
   function guardar(item: ItemContexto): Guardado {
     const a = item.alavanca
-    if (!a || !item.gerenciavel) throw new ErroBiblioteca(`${item.id} não pode ir para a biblioteca${item.motivo ? ` (${item.motivo})` : ''}`)
+    if (!a || !item.gerenciavel) throw new ErroBiblioteca(t().err.naoPodeIr(item.id, item.motivo))
     let para: string | null = null
     let anterior: unknown
     let instrucoes = item.instrucoes
@@ -133,7 +134,7 @@ export function criarBiblioteca({ raiz, agora = () => new Date() }: { raiz: stri
       case 'json': {
         const dados = lerConfigJson(a.arquivo)
         const valor = pegar(dados, a.chave)
-        if (valor === undefined) throw new ErroBiblioteca(`não achei ${a.chave.join('.')} em ${a.arquivo}`)
+        if (valor === undefined) throw new ErroBiblioteca(t().err.naoAcheiChave(a.chave.join('.'), a.arquivo))
         const destino = caminhoLivre(join(pasta, item.ia, item.tipo, nomeSeguro(item.nome) + '.json'))
         para = destino
         const pai = a.chave.slice(0, -1)
@@ -149,7 +150,7 @@ export function criarBiblioteca({ raiz, agora = () => new Date() }: { raiz: stri
         const texto = lerTextoEstrito(a.arquivo) || ''
         const tabela = tabelaPorCaminho(lerToml(texto), a.tabela)
         const novo = tabela ? definirChave(texto, a.tabela, 'enabled', 'false') : null
-        if (!tabela || novo === null) throw new ErroBiblioteca(`não achei [${a.tabela.join('.')}] em ${a.arquivo}`)
+        if (!tabela || novo === null) throw new ErroBiblioteca(t().err.naoAcheiTabela(a.tabela.join('.'), a.arquivo))
         anterior = tabela.valores.enabled ?? null
         fazer = () => gravarConfig(a.arquivo, novo, copias)
         break
@@ -207,15 +208,15 @@ export function criarBiblioteca({ raiz, agora = () => new Date() }: { raiz: stri
     lerEstrito()
     switch (a.modo) {
       case 'arquivo':
-        if (existe(a.caminho)) throw new ErroBiblioteca(`já existe outro em ${a.caminho}; o guardado continua em ${g.para}`)
-        if (!g.para || !existe(g.para)) throw new ErroBiblioteca(`sumiu da biblioteca: ${g.para}`)
+        if (existe(a.caminho)) throw new ErroBiblioteca(t().err.jaExisteOutro(a.caminho, String(g.para)))
+        if (!g.para || !existe(g.para)) throw new ErroBiblioteca(t().err.sumiu(String(g.para)))
         mover(g.para, a.caminho)
         break
       case 'json': {
         const dados = lerConfigJson(a.arquivo)
-        if (pegar(dados, a.chave) !== undefined) throw new ErroBiblioteca(`já existe ${a.chave.join('.')} em ${a.arquivo}; o guardado continua em ${g.para}`)
+        if (pegar(dados, a.chave) !== undefined) throw new ErroBiblioteca(t().err.jaExisteChave(a.chave.join('.'), a.arquivo, String(g.para)))
         const valor = g.para ? lerJson<unknown>(g.para, undefined) : undefined
-        if (valor === undefined) throw new ErroBiblioteca(`sumiu da biblioteca: ${g.para}`)
+        if (valor === undefined) throw new ErroBiblioteca(t().err.sumiu(String(g.para)))
         gravarEm(dados, a.chave, valor)
         const ordem = ler().ordens?.[chaveOrdem(a.arquivo, a.chave.slice(0, -1))]
         if (ordem) ordenar(pegar(dados, a.chave.slice(0, -1)), ordem)

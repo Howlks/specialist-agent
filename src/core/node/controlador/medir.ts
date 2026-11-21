@@ -2,6 +2,7 @@
 // Só roda com "contexto --medir". Conectores remotos (url) ficam na estimativa: pedem login.
 import { spawn } from 'node:child_process'
 import type { FerramentaMcp } from '../../controlador/tokens.ts'
+import { t } from '../../textos.ts'
 import type { ConfigMcp, Medidas } from './adaptador.ts'
 import { digital } from './adaptador.ts'
 import { lerJson, gravarJson } from './arquivos.ts'
@@ -9,7 +10,7 @@ import { lerJson, gravarJson } from './arquivos.ts'
 const aspas = (a: string) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)
 
 export async function medirServidor(c: ConfigMcp, { tempo = 20000, env = process.env }: { tempo?: number; env?: Record<string, string | undefined> } = {}): Promise<FerramentaMcp[]> {
-  if (!c.command) throw new Error('conector remoto: não dá para medir sem login')
+  if (!c.command) throw new Error(t().err.remotoSemLogin)
   const win = process.platform === 'win32'
   // No Windows, npx e outros .cmd só rodam pelo shell.
   const filho = win
@@ -19,11 +20,11 @@ export async function medirServidor(c: ConfigMcp, { tempo = 20000, env = process
   const ferramentas: FerramentaMcp[] = []
   try {
     return await new Promise<FerramentaMcp[]>((ok, erro) => {
-      const relogio = setTimeout(() => erro(new Error('o conector não respondeu a tempo')), tempo)
+      const relogio = setTimeout(() => erro(new Error(t().err.semResposta)), tempo)
       let resto = ''
       let paginas = 0
       filho.on('error', (e) => (clearTimeout(relogio), erro(e)))
-      filho.on('exit', () => (clearTimeout(relogio), erro(new Error('o conector fechou antes de responder'))))
+      filho.on('exit', () => (clearTimeout(relogio), erro(new Error(t().err.fechou))))
       filho.stdout.on('data', (b: Buffer) => {
         resto += b.toString('utf8')
         let n
@@ -41,7 +42,7 @@ export async function medirServidor(c: ConfigMcp, { tempo = 20000, env = process
             enviar({ jsonrpc: '2.0', method: 'notifications/initialized' })
             enviar({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
           } else if (msg.id === 2) {
-            if (msg.error) return clearTimeout(relogio), erro(new Error(msg.error.message || 'erro do conector'))
+            if (msg.error) return clearTimeout(relogio), erro(new Error(msg.error.message || t().err.erroConector))
             ferramentas.push(...(msg.result?.tools || []))
             if (msg.result?.nextCursor && ++paginas < 10) enviar({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { cursor: msg.result.nextCursor } })
             else return clearTimeout(relogio), ok(ferramentas)

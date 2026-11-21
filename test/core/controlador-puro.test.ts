@@ -44,6 +44,17 @@ describe('custo de contexto', () => {
     expect(formatarTokens(1234)).toBe('1,2 mil')
     expect(formatarTokens(2000)).toBe('2 mil')
     expect(formatarTokens(150000)).toBe('150 mil')
+    const antes = process.env.SPECIALIST_LANG
+    process.env.SPECIALIST_LANG = 'en'
+    try {
+      expect(formatarTokens(950)).toBe('950')
+      expect(formatarTokens(1234)).toBe('1.2k')
+      expect(formatarTokens(2000)).toBe('2k')
+      expect(formatarTokens(150000)).toBe('150k')
+    } finally {
+      if (antes === undefined) delete process.env.SPECIALIST_LANG
+      else process.env.SPECIALIST_LANG = antes
+    }
   })
 })
 

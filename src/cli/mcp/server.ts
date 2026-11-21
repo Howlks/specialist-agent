@@ -1,6 +1,7 @@
 // Servidor MCP pelo stdin/stdout (JSON-RPC, uma mensagem por linha). Erros vão para o stderr.
 import { createInterface } from 'node:readline'
 import type { IA } from '../../core/controlador/tipos.ts'
+import { t } from '../../core/textos.ts'
 import { iaDoCliente } from '../controlador.ts'
 import { createTools, listaDeFerramentas, podar, type Tools } from './tools.ts'
 
@@ -50,7 +51,7 @@ export async function handleMessage(msg: RpcMessage, tools: Tools, version: stri
         const text = opcoes.compacto ? JSON.stringify(podar(out)) : JSON.stringify(out, null, 2)
         return reply({ content: [{ type: 'text', text }], isError: !!(out && out.error) })
       } catch (e) {
-        return reply({ content: [{ type: 'text', text: 'Error: ' + (e instanceof Error ? e.message : String(e)) }], isError: true })
+        return reply({ content: [{ type: 'text', text: t().mcp.erroConector(e instanceof Error ? e.message : String(e)) }], isError: true })
       }
     }
     default:

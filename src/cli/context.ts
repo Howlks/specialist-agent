@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { t } from '../core/textos.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -21,5 +22,5 @@ function lerPacote(): { version?: string } | null {
 /** A versão do pacote como "v4.0.0", ou um texto de desenvolvimento se não achar o package.json. */
 export function readVersion(): string {
   const v = lerPacote()?.version
-  return v && /^\d+\.\d+\.\d+/.test(v) ? 'v' + v : 'versão de desenvolvimento'
+  return v && /^\d+\.\d+\.\d+/.test(v) ? 'v' + v : t().versaoDev
 }

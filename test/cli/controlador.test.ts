@@ -61,10 +61,10 @@ describe('conector MCP: modo compacto', { timeout: 30000 }, () => {
     expect(Object.keys(tools).sort()).toEqual(['achar_skills', 'ativar_perfil', 'carregar_skill'])
     const tamanho = (x: unknown) => JSON.stringify(x).length
     expect(tamanho(curto.result.tools)).toBeLessThan(tamanho(normal.result.tools) * 0.8)
-    expect(JSON.stringify(curto.result.tools)).not.toContain('"description":"The task in a few words')
+    expect(JSON.stringify(curto.result.tools)).not.toContain('"description":"A tarefa em poucas palavras')
     // O campo curta é só nosso: não vai para o cliente.
     expect(normal.result.tools.every((t: any) => Object.keys(t).sort().join() === 'description,inputSchema,name')).toBe(true)
-    expect(listaDeFerramentas(true).find((t) => t.name === 'ativar_perfil')!.description).toMatch(/Never changes anything/)
+    expect(listaDeFerramentas(true).find((t) => t.name === 'ativar_perfil')!.description).toMatch(/Nunca muda nada/)
   })
 
   it('resposta curta: sem recuo, sem nulos e sem campos vazios', async () => {

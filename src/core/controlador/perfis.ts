@@ -1,6 +1,7 @@
 // Perfis: conjuntos de itens por tarefa (vídeo, web, dados, jogos...). Os padrões vêm dos temas do catálogo;
 // a pessoa muda ou cria outros em ~/.specialist-agent/perfis.json.
 import type { Catalog } from '../types.ts'
+import { t } from '../textos.ts'
 import { buscar, criarIndice, termos } from './ranking.ts'
 import type { ConfigPerfis, Perfil } from './tipos.ts'
 
@@ -83,8 +84,8 @@ export function perfisPadrao(catalog?: Catalog | null): Perfil[] {
     const packs = (catalog?.pacotes || []).filter((p) => b.tema && p.tema === b.tema)
     return {
       id,
-      nome: b.nome,
-      descricao: b.descricao,
+      nome: t().perfis[id]?.nome ?? b.nome,
+      descricao: t().perfis[id]?.descricao ?? b.descricao,
       palavras: lista(b.palavras),
       categorias: [...lista(b.categorias), ...(b.tema ? [b.tema] : [])],
       itensCatalogo: [...new Set(packs.flatMap((p) => p.mods))],
@@ -151,4 +152,44 @@ export function combina(perfil: Perfil, item: ItemDoPerfil): boolean {
 export function sugerirPerfil(perfis: readonly Perfil[], tarefa: string): Perfil | null {
   const indice = criarIndice(perfis.map((p) => ({ id: p.id, nome: `${p.id} ${p.nome}`, tags: p.categorias, descricao: `${p.palavras.join(' ')} ${p.descricao}`, perfil: p })))
   return buscar(indice, tarefa, { limite: 1 })[0]?.doc.perfil || null
+}
+
+/** Pontos mínimos do perfil líder para o modo automático agir: a mesma regra de 2 pontos dos itens. */
+export const PONTOS_MINIMOS_AUTO = 2
+/** Quanto o líder precisa estar à frente do segundo colocado, em pontos. */
+export const MARGEM_AUTO = 2
+
+/** Quantas palavras distintas da tarefa o perfil líder precisa casar: uma palavra genérica só ("docs", "auto") não basta. */
+export const TERMOS_MINIMOS_AUTO = 2
+
+/** Os pontos de um perfil para a tarefa e quantas palavras distintas da tarefa casaram. */
+function avaliarPerfil(perfil: Perfil, tarefa: string): { pontos: number; termos: number } {
+  const forte = new Set(termos(`${perfil.id} ${perfil.nome} ${perfil.categorias.join(' ')}`))
+  const fraco = new Set(termos(`${perfil.palavras.join(' ')} ${perfil.descricao}`))
+  let pontos = 0
+  let casadas = 0
+  for (const k of new Set(termos(tarefa))) {
+    const v = forte.has(k) ? 2 : fraco.has(k) ? 1 : 0
+    pontos += v
+    if (v) casadas++
+  }
+  return { pontos, termos: casadas }
+}
+
+/**
+ * Os pontos de um perfil para a tarefa, pela regra dos itens: cada palavra distinta da tarefa vale 2 se está no id,
+ * no nome ou nas categorias do perfil, e 1 se está nas palavras ou na descrição dele (raiz de até 6 letras).
+ */
+export const pontosDoPerfil = (perfil: Perfil, tarefa: string): number => avaliarPerfil(perfil, tarefa).pontos
+
+/**
+ * O perfil de que o modo automático tem confiança alta para a tarefa, ou null: soma pelo menos PONTOS_MINIMOS_AUTO,
+ * casa pelo menos TERMOS_MINIMOS_AUTO palavras distintas da tarefa e fica pelo menos MARGEM_AUTO pontos à frente do
+ * segundo colocado. Na dúvida, null (só sugere).
+ */
+export function perfilConfiante(perfis: readonly Perfil[], tarefa: string): Perfil | null {
+  const ordem = perfis.map((p) => ({ p, ...avaliarPerfil(p, tarefa) })).sort((a, b) => b.pontos - a.pontos)
+  const [primeiro, segundo] = ordem
+  if (!primeiro || primeiro.pontos < PONTOS_MINIMOS_AUTO || primeiro.termos < TERMOS_MINIMOS_AUTO) return null
+  return primeiro.pontos - (segundo?.pontos ?? 0) >= MARGEM_AUTO ? primeiro.p : null
 }
