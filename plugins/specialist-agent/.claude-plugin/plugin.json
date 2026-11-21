@@ -1,0 +1,13 @@
+{
+  "name": "specialist-agent",
+  "description": "MCP connector of the Specialist Agent controller: Claude finds and loads stored skills on demand and previews task profiles. Nothing on disk changes without you running the command.",
+  "author": {
+    "name": "Herbert Vicente Cotta Julio",
+    "email": "hello@howlks.com",
+    "url": "https://howlks.com"
+  },
+  "homepage": "https://github.com/Howlks/specialist-agent",
+  "repository": "https://github.com/Howlks/specialist-agent",
+  "license": "MIT",
+  "keywords": ["context", "tokens", "mcp", "skills", "profiles"]
+}
