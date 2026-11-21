@@ -1,0 +1,50 @@
+{
+  "name": "specialist-agent",
+  "version": "4.0.0",
+  "description": "Context controller for AI coding tools: take what the task does not use out of the context, apply profiles, measure the token cost and load skills on demand. Claude Code, Cursor and Codex.",
+  "type": "module",
+  "bin": {
+    "specialist-agent": "dist/specialist-agent.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.pt-BR.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/empacotar.mjs",
+    "prepack": "node scripts/empacotar.mjs",
+    "cli": "node src/cli/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "author": "Herbert Vicente Cotta Julio <hello@howlks.com> (https://howlks.com)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Howlks/specialist-agent.git"
+  },
+  "keywords": [
+    "claude-code",
+    "cursor",
+    "codex",
+    "mcp",
+    "skills",
+    "context",
+    "tokens",
+    "ai"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
+  }
+}

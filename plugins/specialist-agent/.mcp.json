@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "specialist-agent": {
+      "command": "npx",
+      "args": ["-y", "specialist-agent", "mcp"]
+    }
+  }
+}
