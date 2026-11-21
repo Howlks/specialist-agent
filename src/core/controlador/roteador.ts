@@ -12,7 +12,7 @@ The user's skills, agents and MCP servers that are not needed every day stay in 
 
 1. Before work in a new area, call the MCP tool \`achar_skills\` with the task in a few words.
 2. If an item fits, call \`carregar_skill\` with its id and follow the instructions it returns.
-3. If the task needs several items of one area, call \`ativar_perfil\` with the suggested profile: it changes nothing, it shows what the profile would turn on and the command the user runs in a terminal to apply it (MCP servers come back in a new session).
+3. If the task needs several items of one area, call \`ativar_perfil\` with the suggested profile: unless the user turned on automatic mode, it changes nothing: it shows what the profile would turn on and the command the user runs in a terminal to apply it. With automatic mode on, it really applies the profile and tells how to undo it (MCP servers come back in a new session).
 
 Skip this for simple questions.
 `

@@ -4,6 +4,7 @@
 import { join } from 'node:path'
 import { NOME_CONECTOR, NOME_ROTEADOR, regraRoteador, skillRoteador } from '../../controlador/roteador.ts'
 import { custoListagem, estimarTokens } from '../../controlador/tokens.ts'
+import { t } from '../../textos.ts'
 import type { ItemContexto } from '../../controlador/tipos.ts'
 import { type Adaptador, type Ambiente, type ConfigMcp, type Medidas, comandoDoConector, instrucoesEm, markdownsEm, mcpsDeJson, roteadorEm, skillsEm } from './adaptador.ts'
 import { existe, lerJson } from './arquivos.ts'
@@ -37,15 +38,15 @@ export function criarCursor(amb: Ambiente): Adaptador {
     const agentesDoCursor = !codexPresente()
     return [
       ...skills(p.skills, true),
-      ...skills(p.agentes, agentesDoCursor, agentesDoCursor ? undefined : 'pasta dividida com o Codex: use --ia codex'),
-      ...skills(p.claude, false, 'pasta do Claude Code: use --ia claude'),
-      ...skills(p.codex, false, 'pasta do Codex: use --ia codex'),
+      ...skills(p.agentes, agentesDoCursor, agentesDoCursor ? undefined : t().motivo.pastaDividida),
+      ...skills(p.claude, false, t().motivo.pastaClaude),
+      ...skills(p.codex, false, t().motivo.pastaCodex),
       ...mcpsDeJson(lerJson<{ mcpServers?: Record<string, ConfigMcp> }>(p.mcp, {}).mcpServers, { ia: 'cursor', escopo: 'usuario', arquivo: p.mcp, gerenciavel: true }, medidas),
       ...(proj
         ? [
-            ...['.cursor', '.agents', '.claude', '.codex'].flatMap((d) => skills(join(proj, d, 'skills'), false, 'skill do projeto', 'projeto')),
-            ...markdownsEm(join(proj, '.cursor', 'rules'), { ia: 'cursor', tipo: 'regra', escopo: 'projeto', ext: '.mdc', gerenciavel: false, motivo: 'regra do projeto', custo: custoRegra }),
-            ...mcpsDeJson(lerJson<{ mcpServers?: Record<string, ConfigMcp> }>(join(proj, '.cursor', 'mcp.json'), {}).mcpServers, { ia: 'cursor', escopo: 'projeto', arquivo: join(proj, '.cursor', 'mcp.json'), gerenciavel: false, motivo: 'conector do projeto' }, medidas),
+            ...['.cursor', '.agents', '.claude', '.codex'].flatMap((d) => skills(join(proj, d, 'skills'), false, t().motivo.skillProjeto, 'projeto')),
+            ...markdownsEm(join(proj, '.cursor', 'rules'), { ia: 'cursor', tipo: 'regra', escopo: 'projeto', ext: '.mdc', gerenciavel: false, motivo: t().motivo.regraProjeto, custo: custoRegra }),
+            ...mcpsDeJson(lerJson<{ mcpServers?: Record<string, ConfigMcp> }>(join(proj, '.cursor', 'mcp.json'), {}).mcpServers, { ia: 'cursor', escopo: 'projeto', arquivo: join(proj, '.cursor', 'mcp.json'), gerenciavel: false, motivo: t().motivo.conectorProjeto }, medidas),
             ...instrucoesEm('cursor', join(proj, 'AGENTS.md'), 'projeto'),
           ]
         : []),

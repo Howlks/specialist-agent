@@ -1,94 +1,123 @@
-// Textos de ajuda, em português.
+// Textos de ajuda, no idioma do processo (os textos ficam em src/core/textos.ts).
+import { t } from '../core/textos.ts'
 import type { Command } from './args.ts'
 import { c, say, BRAND, CLI } from './ui.ts'
 
-const row = (cmd: string, desc: string, alias = '') => say(`    ${cmd.padEnd(21)}${alias ? (desc + '  ').padEnd(46) + c.dim(alias) : desc}`)
+const row = (cmd: string, desc: string, alias = '') => say(`    ${(cmd + '  ').padEnd(24)}${alias ? (desc + '  ').padEnd(46) + c.dim(alias) : desc}`)
 
 function general(version: string) {
+  const h = t().ajuda
   say()
   say(`  ${c.bold(BRAND)} ${c.dim(version)}`)
-  say('  Controlador de contexto para IA: tira da conversa o que a tarefa não usa, aplica perfis e mede o custo em tokens.')
-  say('  Atende Claude Code, Cursor e Codex.')
+  say('  ' + h.descricao)
+  say('  ' + h.atende)
   say()
-  say('  ' + c.bold('Uso'))
-  say(`    ${CLI} <comando> [opções]`)
+  say('  ' + c.bold(h.uso))
+  say(`    ${CLI} ${h.usoArgs}`)
   say()
-  say('  ' + c.bold('Comandos'))
-  row('contexto', 'O que cada IA carrega em toda conversa e quanto custa', 'context')
-  row('biblioteca <ação>', 'Guarda e devolve skills, agentes e conectores', 'library')
-  row('perfil [nome]', 'Liga só o que a tarefa usa (video, web, dados, jogos...)', 'profile')
-  row('mcp [--compacto]', 'Conector para a IA achar e carregar skills sob demanda', 'conector')
-  row('ajuda [comando]', 'Mostra esta ajuda', 'help')
-  row('versao', 'Mostra a versão', '--version')
+  say('  ' + c.bold(h.comandos))
+  row('contexto', h.cmdContexto, 'context')
+  row('biblioteca ' + h.argAcao, h.cmdBiblioteca, 'library')
+  row('perfil ' + h.argNome, h.cmdPerfil, 'profile')
+  row('sugerir ' + h.argTarefa, h.cmdSugerir, 'suggest')
+  row('gancho ligar|desligar', h.cmdGancho, 'hook')
+  row('automatico ' + h.argAcao, h.cmdAutomatico, 'automatic')
+  row('mcp [--compacto]', h.cmdMcp, 'conector')
+  row('ajuda ' + h.argComando,h.cmdAjuda, 'help')
+  row('versao', h.cmdVersao, '--version')
   say()
-  say('  ' + c.bold('Exemplos'))
+  say('  ' + c.bold(h.exemplos))
   say(`    ${CLI} contexto`)
   say(`    ${CLI} perfil video --simular`)
   say(`    ${CLI} biblioteca guardar playwright --ia claude`)
   say()
-  say(`  Mais detalhes de um comando: ${CLI} ajuda perfil`)
+  say(`  ${h.maisDetalhes(CLI)}`)
   say()
 }
 
 const TOPICS: Partial<Record<Command, () => void>> = {
   mcp() {
+    const h = t().ajuda
     say(`  ${c.bold(`${CLI} mcp`)}  ${c.dim('conector')}`)
-    say('  Liga o controlador à IA como conector MCP. A IA acha e carrega, sob demanda, as skills guardadas na biblioteca')
-    say('  (achar_skills, carregar_skill) e vê o que um perfil ligaria (ativar_perfil). Nenhuma ferramenta muda o disco.')
+    for (const l of h.mcp) say('  ' + l)
     say()
-    say('  ' + c.bold('Para ligar no Claude Code'))
+    say('  ' + c.bold(h.mcpLigar))
     say(`    claude mcp add --scope user specialist-agent -- npx -y ${CLI} mcp`)
     say()
-    say('  ' + c.bold('Opções'))
-    row('--compacto', 'descrições e respostas curtas: gasta menos tokens', '--compact')
+    say('  ' + c.bold(h.opcoes))
+    row('--compacto', h.mcpCompacto, '--compact')
   },
   contexto() {
+    const h = t().ajuda
     say(`  ${c.bold(`${CLI} contexto [--ia <ia>] [--medir] [--todos]`)}  ${c.dim('context')}`)
-    say('  Mostra, para o Claude Code, o Cursor e o Codex, o que carrega em toda conversa (descrições de skills,')
-    say('  agentes, comandos, plugins, regras, instruções e ferramentas MCP) e quanto custa em tokens. Diz onde economizar.')
+    for (const l of h.contexto) say('  ' + l)
     say()
-    say('  ' + c.bold('Opções'))
-    row('--ia <ia>', 'claude, cursor, codex ou todas (padrão: as que estão no computador)', '--ai')
-    row('--medir', 'liga cada conector MCP do usuário e mede as ferramentas de verdade', '--measure')
-    row('--todos', 'mostra todos os itens, também os sem custo', '--all')
+    say('  ' + c.bold(h.opcoes))
+    row('--ia <ia>', h.contextoIa, '--ai')
+    row('--medir', h.contextoMedir, '--measure')
+    row('--todos', h.contextoTodos, '--all')
   },
   biblioteca() {
-    say(`  ${c.bold(`${CLI} biblioteca [guardar|devolver|roteador] [itens...] [opções]`)}  ${c.dim('library')}`)
-    say('  Guarda itens em ~/.specialist-agent/biblioteca para não carregarem em toda conversa. Nada é apagado: o')
-    say('  manifesto guarda o caminho de volta. A IA acha o que precisa pelo roteador (uma skill pequena) e pelo conector MCP.')
+    const h = t().ajuda
+    say(`  ${c.bold(`${CLI} biblioteca [guardar|devolver|roteador] ${h.argItens} ${h.argOpcoes}`)}  ${c.dim('library')}`)
+    for (const l of h.biblioteca) say('  ' + l)
     say()
-    say('  ' + c.bold('Ações'))
-    row('(nenhuma)', 'lista o que está guardado')
-    row('guardar <itens>', 'tira do contexto (ids ou nomes vistos em contexto)', 'add')
-    row('devolver <itens>', 'põe de volta onde estava', 'return')
-    row('roteador', 'instala o roteador e o conector (o guardar já faz isso)')
+    say('  ' + c.bold(h.acoes))
+    row(h.bibNenhuma, h.bibListar)
+    row('guardar ' + h.argItensObrig,h.bibGuardar, 'add')
+    row('devolver ' + h.argItensObrig,h.bibDevolver, 'return')
+    row('roteador', h.bibRoteador)
     say()
-    say('  ' + c.bold('Opções'))
-    row('--ia <ia>', 'claude, cursor, codex ou todas', '--ai')
-    row('--todos', 'tudo o que pode ser guardado (menos os fixos), ou tudo de volta', '--all')
-    row('--simular', 'só mostra o que mudaria', '--dry-run')
-    row('--projeto', 'no Cursor, o roteador vira uma regra .mdc do projeto aberto', '--project')
+    say('  ' + c.bold(h.opcoes))
+    row('--ia <ia>', h.bibIa, '--ai')
+    row('--todos', h.bibTodos, '--all')
+    row('--simular', h.bibSimular, '--dry-run')
+    row('--projeto', h.bibProjeto, '--project')
     say()
-    say('  ' + c.bold('Exemplos'))
+    say('  ' + c.bold(h.exemplos))
     say(`    ${CLI} biblioteca guardar playwright --ia claude`)
     say(`    ${CLI} biblioteca devolver --todos`)
   },
   perfil() {
-    say(`  ${c.bold(`${CLI} perfil [nome] [--ia <ia>] [--simular] [--restaurar]`)}  ${c.dim('profile')}`)
-    say('  Um perfil liga só o que uma tarefa usa e guarda o resto na biblioteca. Os padrões são video, web,')
-    say('  dados, jogos, dev, terminal, local e reversa; os seus ficam em ~/.specialist-agent/perfis.json.')
-    say('  Plugins com hooks e os itens fixos ficam sempre ligados. Sem --ia, vale para o Claude Code.')
+    const h = t().ajuda
+    say(`  ${c.bold(`${CLI} perfil ${h.argNome} [--ia <ia>] [--simular] [--restaurar]`)}  ${c.dim('profile')}`)
+    for (const l of h.perfil) say('  ' + l)
     say()
-    say('  ' + c.bold('Exemplos'))
-    say(`    ${CLI} perfil                      lista os perfis`)
-    say(`    ${CLI} perfil video --simular      mostra o que liga e o que guarda`)
+    say('  ' + c.bold(h.exemplos))
+    say(`    ${CLI} perfil                      ${h.perfilLista}`)
+    say(`    ${CLI} perfil video --simular      ${h.perfilSimular}`)
     say(`    ${CLI} perfil web --ia todas`)
-    say(`    ${CLI} perfil fixar caveman        fica ligado em todos os perfis`)
-    say(`    ${CLI} perfil --restaurar          volta ao que era antes dos perfis`)
+    say(`    ${CLI} perfil fixar caveman        ${h.perfilFixar}`)
+    say(`    ${CLI} perfil --restaurar          ${h.perfilRestaurar}`)
+  },
+  sugerir() {
+    const h = t().ajuda
+    say(`  ${c.bold(`${CLI} sugerir ${h.argTarefa} [--ia <ia>] [--gancho]`)}  ${c.dim('suggest')}`)
+    for (const l of h.sugerir) say('  ' + l)
+    say()
+    say('  ' + c.bold(h.opcoes))
+    row('--ia <ia>', h.contextoIa, '--ai')
+    row('--gancho', h.sugerirGancho, '--hook')
+  },
+  gancho() {
+    const h = t().ajuda
+    say(`  ${c.bold(`${CLI} gancho ligar|desligar|status [--sim]`)}  ${c.dim('hook')}`)
+    for (const l of h.gancho) say('  ' + l)
+    say()
+    say('  ' + c.bold(h.opcoes))
+    row('--sim', h.ganchoSim, '--yes')
+  },
+  automatico() {
+    const h = t().ajuda
+    say(`  ${c.bold(`${CLI} automatico ligar|desligar|status [--sim]`)}  ${c.dim('automatic')}`)
+    for (const l of h.automatico) say('  ' + l)
+    say()
+    say('  ' + c.bold(h.opcoes))
+    row('--sim', h.automaticoSim, '--yes')
   },
   versao() {
     say(`  ${c.bold(`${CLI} versao`)}  ${c.dim('--version')}`)
-    say('  Mostra a versão instalada.')
+    say('  ' + t().ajuda.versao)
   },
 }
 

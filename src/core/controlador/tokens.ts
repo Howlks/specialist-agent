@@ -1,6 +1,8 @@
 // Estimativa do custo de contexto em tokens. Serve para comparar e decidir o que guardar, não para cobrar:
 // ~4 caracteres por token, a média de texto em inglês e de código.
 
+import { t } from '../textos.ts'
+
 export const CHARS_POR_TOKEN = 4
 
 export const estimarTokens = (texto: unknown): number => {
@@ -34,9 +36,10 @@ export const custoMcpNomes = (servidor: string, ferramentas: readonly Ferramenta
 /** Conector ainda não medido: uma média (10 ferramentas de ~150 tokens). "contexto --medir" troca pelo valor real. */
 export const MCP_SEM_MEDIDA = { ferramentas: 10, porFerramenta: 150, porNome: 8 }
 
-/** 1234 → "1,2 mil"; 950 → "950". */
+/** 1234 → "1,2 mil" (pt) ou "1.2k" (en); 950 → "950". */
 export function formatarTokens(n: number): string {
   if (n < 1000) return String(Math.round(n))
+  const { mil, decimal } = t().tokens
   const k = n / 1000
-  return (k >= 100 ? String(Math.round(k)) : k.toFixed(1).replace('.', ',').replace(/,0$/, '')) + ' mil'
+  return (k >= 100 ? String(Math.round(k)) : k.toFixed(1).replace(/\.0$/, '').replace('.', decimal)) + mil
 }

@@ -1,8 +1,10 @@
-// Saída no terminal: cores, formatação em português e perguntas.
+// Saída no terminal: cores, formatação no idioma do processo e perguntas.
 import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { norm } from '../core/text.ts'
+import { idioma } from '../core/idioma.ts'
+import { t } from '../core/textos.ts'
 
 export { norm } from '../core/text.ts'
 
@@ -29,27 +31,29 @@ export const c = {
 export const say = (line = '') => console.log(line)
 export const fail = (line: string) => console.error(c.red(line))
 
-const NF = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
-export const fmtStars = (n: unknown) => NF.format(Number(n) || 0)
+/** O local das datas e números: o idioma do processo. */
+const local = () => (idioma() === 'pt' ? 'pt-BR' : 'en-US')
 
-const RTF = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'always' })
+export const fmtStars = (n: unknown) => new Intl.NumberFormat(local(), { notation: 'compact', maximumFractionDigits: 1 }).format(Number(n) || 0)
+
 export function relTime(iso: string | null | undefined, now = Date.now()): string {
-  const t = Date.parse(String(iso))
-  if (Number.isNaN(t)) return 'sem data'
-  const d = (t - now) / 864e5
+  const ms = Date.parse(String(iso))
+  if (Number.isNaN(ms)) return t().semData
+  const rtf = new Intl.RelativeTimeFormat(local(), { numeric: 'always' })
+  const d = (ms - now) / 864e5
   const a = Math.abs(d)
-  if (a < 1) return 'hoje'
-  if (a < 45) return RTF.format(Math.round(d), 'day')
-  if (a < 365) return RTF.format(Math.round(d / 30.4), 'month')
-  return RTF.format(Math.round(d / 365), 'year')
+  if (a < 1) return t().hoje
+  if (a < 45) return rtf.format(Math.round(d), 'day')
+  if (a < 365) return rtf.format(Math.round(d / 30.4), 'month')
+  return rtf.format(Math.round(d / 365), 'year')
 }
 
 export const daysAgo = (iso: string, now = Date.now()) => (now - Date.parse(iso)) / 864e5
 
 export function fmtDate(iso: string | null | undefined): string {
-  const t = Date.parse(String(iso))
-  if (Number.isNaN(t)) return String(iso || 'sem data')
-  return new Date(t).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
+  const ms = Date.parse(String(iso))
+  if (Number.isNaN(ms)) return String(iso || t().semData)
+  return new Date(ms).toLocaleDateString(local(), { timeZone: 'UTC' })
 }
 
 /** Mostra caminhos da pasta do usuário como ~ para ficar mais curto. */

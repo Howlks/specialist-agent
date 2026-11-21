@@ -1,6 +1,7 @@
 // Arquivos do controlador: JSON e texto gravados de forma atômica, mover sem apagar e listar pastas.
 import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
+import { t } from '../../textos.ts'
 
 export function lerTexto(arquivo: string): string | null {
   try {
@@ -38,7 +39,7 @@ export function lerTextoEstrito(arquivo: string): string | null {
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return null
-    throw new ErroArquivo(`Não consegui ler ${arquivo} (${code || (e as Error).message}). Não mudei nada nele.`)
+    throw new ErroArquivo(t().err.naoLer(arquivo, code || (e as Error).message))
   }
 }
 
@@ -48,15 +49,15 @@ export function lerTextoEstrito(arquivo: string): string | null {
  * regravar a partir de um padrão apagaria a configuração da pessoa.
  */
 export function lerConfigJson(arquivo: string): Record<string, unknown> {
-  const t = lerTextoEstrito(arquivo)
-  if (t === null) return {}
+  const texto = lerTextoEstrito(arquivo)
+  if (texto === null) return {}
   let dados: unknown
   try {
-    dados = JSON.parse(tirarBom(t))
+    dados = JSON.parse(tirarBom(texto))
   } catch (e) {
-    throw new ErroArquivo(`O JSON de ${arquivo} não é válido (${(e as Error).message}). Não mudei nada nele; conserte o arquivo e tente de novo.`)
+    throw new ErroArquivo(t().err.jsonInvalido(arquivo, (e as Error).message))
   }
-  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) throw new ErroArquivo(`O JSON de ${arquivo} não é um objeto. Não mudei nada nele.`)
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) throw new ErroArquivo(t().err.jsonNaoObjeto(arquivo))
   return dados as Record<string, unknown>
 }
 
@@ -160,7 +161,7 @@ export function caminhoLivre(p: string): string {
 
 /** Move arquivo ou pasta (atalho vai como atalho). Em outro disco, copia e só então tira a origem. */
 export function mover(de: string, para: string): void {
-  if (existe(para)) throw new Error(`já existe: ${para}`)
+  if (existe(para)) throw new Error(t().err.jaExiste(para))
   mkdirSync(dirname(para), { recursive: true })
   try {
     renameSync(de, para)

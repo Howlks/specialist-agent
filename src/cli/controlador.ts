@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { criarControlador, type Controlador } from '../core/node/controlador/controlador.ts'
 import { IAS, type IA } from '../core/controlador/tipos.ts'
 import type { Catalog } from '../core/types.ts'
+import { t } from '../core/textos.ts'
 import { UsageError } from './args.ts'
 
 /**
@@ -21,7 +22,7 @@ export function lerIa(valor: string | undefined): IA | 'todas' | undefined {
   const v = valor.toLowerCase().replace(/^claude-?code$/, 'claude')
   if (v === 'todas' || v === 'all') return 'todas'
   if ((IAS as readonly string[]).includes(v)) return v as IA
-  throw new UsageError(`IA desconhecida: ${valor}. Use claude, cursor, codex ou todas.`)
+  throw new UsageError(t().iaDesconhecida(valor))
 }
 
 /** Os clientes MCP que o controlador atende, pelo nome que mandam no initialize. */

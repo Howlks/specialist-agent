@@ -8,6 +8,7 @@ import { descricaoDeConector } from '../../controlador/descricao-mcp.ts'
 import { lerCabecalho, primeiraLinha, texto } from '../../controlador/frontmatter.ts'
 import { ARGS_CONECTOR, NOME_CONECTOR, NOME_ROTEADOR } from '../../controlador/roteador.ts'
 import { MCP_SEM_MEDIDA, custoListagem, custoMcpCheio, custoMcpNomes, estimarTokens, type FerramentaMcp } from '../../controlador/tokens.ts'
+import { t as tx } from '../../textos.ts'
 import type { Alavanca, Escopo, IA, ItemContexto, TipoItem } from '../../controlador/tipos.ts'
 import { existe, lerTexto, listarArquivos, listarPastas } from './arquivos.ts'
 
@@ -116,7 +117,7 @@ export function skillsEm(dir: string, op: OpcoesSkills): ItemContexto[] {
         custo: ligada,
         tags: [],
         gerenciavel: op.gerenciavel && !prot,
-        motivo: prot ? 'roteador do Specialist Agent' : op.motivo,
+        motivo: prot ? tx().motivo.roteador : op.motivo,
         alavanca: { modo: 'arquivo' as const, caminho: join(dir, pasta) },
         instrucoes: arquivo,
       },
@@ -159,7 +160,7 @@ export function markdownsEm(dir: string, op: OpcoesMarkdown): ItemContexto[] {
         tokens,
         tags: [],
         gerenciavel: op.gerenciavel && !prot,
-        motivo: prot ? 'roteador do Specialist Agent' : op.motivo,
+        motivo: prot ? tx().motivo.roteador : op.motivo,
         alavanca: { modo: 'arquivo' as const, caminho: arquivo },
         instrucoes: arquivo,
       },
@@ -184,7 +185,7 @@ export function instrucoesEm(ia: IA, arquivo: string, escopo: Escopo, limite = I
       tokens: estimarTokens(t.slice(0, limite)),
       tags: [],
       gerenciavel: false,
-      motivo: 'instruções da pessoa: carregam inteiras, edite o arquivo para encurtar',
+      motivo: tx().motivo.instrucoes,
     },
   ]
 }
@@ -226,7 +227,7 @@ export function itemMcp(nome: string, c: ConfigMcp, op: OpcoesMcp, medidas: Medi
     ferramentas: ferramentas?.map((f) => f.name),
     tags: [],
     gerenciavel: op.gerenciavel && !prot,
-    motivo: prot ? 'conector do Specialist Agent' : op.motivo,
+    motivo: prot ? tx().motivo.conector : op.motivo,
     alavanca: op.alavanca ? op.alavanca(nome) : { modo: 'json', arquivo: op.arquivo, chave: ['mcpServers', nome] },
   }
 }

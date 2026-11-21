@@ -1,4 +1,6 @@
 // Leitura dos argumentos: comandos em português com apelidos em inglês.
+import { t } from '../core/textos.ts'
+
 export class UsageError extends Error {
   constructor(message: string) {
     super(message)
@@ -6,18 +8,21 @@ export class UsageError extends Error {
   }
 }
 
-export type Command = 'mcp' | 'contexto' | 'biblioteca' | 'perfil' | 'ajuda' | 'versao'
+export type Command = 'mcp' | 'contexto' | 'biblioteca' | 'perfil' | 'sugerir' | 'gancho' | 'automatico' | 'ajuda' | 'versao'
 
 export const COMMANDS: Record<string, Command> = {
   mcp: 'mcp', conector: 'mcp',
   contexto: 'contexto', context: 'contexto',
   biblioteca: 'biblioteca', library: 'biblioteca',
   perfil: 'perfil', perfis: 'perfil', profile: 'perfil',
+  sugerir: 'sugerir', suggest: 'sugerir',
+  gancho: 'gancho', hook: 'gancho',
+  automatico: 'automatico', 'automático': 'automatico', automatic: 'automatico',
   ajuda: 'ajuda', help: 'ajuda',
   versao: 'versao', 'versão': 'versao', version: 'versao',
 }
 
-export type Flag = 'todos' | 'simular' | 'ajuda' | 'versao' | 'ia' | 'medir' | 'restaurar' | 'compacto' | 'projeto'
+export type Flag = 'todos' | 'simular' | 'ajuda' | 'versao' | 'ia' | 'medir' | 'restaurar' | 'compacto' | 'projeto' | 'gancho' | 'sim'
 
 const FLAGS: Record<Flag, string[]> = {
   todos: ['todos', 'all'],
@@ -29,6 +34,8 @@ const FLAGS: Record<Flag, string[]> = {
   restaurar: ['restaurar', 'restore'],
   compacto: ['compacto', 'compact'],
   projeto: ['projeto', 'project'],
+  gancho: ['gancho', 'hook'],
+  sim: ['sim', 'yes', 'y'],
 }
 const VALUE_FLAGS: Partial<Record<Flag, string>> = { ia: 'claude' }
 const LOOKUP: Record<string, Flag> = Object.fromEntries(
@@ -41,6 +48,9 @@ const ALLOWED: Record<Command, Flag[]> = {
   contexto: ['ia', 'medir', 'todos'],
   biblioteca: ['ia', 'todos', 'simular', 'projeto'],
   perfil: ['ia', 'simular', 'restaurar'],
+  sugerir: ['ia', 'gancho'],
+  gancho: ['sim'],
+  automatico: ['sim'],
   ajuda: [],
   versao: [],
 }
@@ -68,16 +78,16 @@ export function parseArgs(argv: readonly string[]): { positional: string[]; flag
       continue
     }
     const key = LOOKUP[name.toLowerCase()]
-    if (!key) throw new UsageError(`Opção desconhecida: ${a}`)
+    if (!key) throw new UsageError(t().opcaoDesconhecida(a))
     if (key in VALUE_FLAGS) {
       if (value === undefined) {
         value = argv[i + 1]
-        if (value === undefined || String(value).startsWith('--')) throw new UsageError(`Falta o valor de ${a}. Exemplo: ${a} ${VALUE_FLAGS[key]}`)
+        if (value === undefined || String(value).startsWith('--')) throw new UsageError(t().faltaValor(a, String(VALUE_FLAGS[key])))
         i++
       }
       flags[key] = String(value)
     } else {
-      if (value !== undefined) throw new UsageError(`A opção --${name} não recebe valor.`)
+      if (value !== undefined) throw new UsageError(t().opcaoSemValor(name))
       flags[key] = true
     }
   }
@@ -87,7 +97,7 @@ export function parseArgs(argv: readonly string[]): { positional: string[]; flag
 export function checkFlags(command: Command, flags: Flags): void {
   const ok = new Set<string>([...(ALLOWED[command] || []), 'ajuda', 'versao'])
   const bad = Object.keys(flags).filter((k) => !ok.has(k))
-  if (bad.length) throw new UsageError(`A opção --${bad[0]} não serve para o comando ${command}.`)
+  if (bad.length) throw new UsageError(t().opcaoNaoServe(String(bad[0]), command))
 }
 
 /** Valor de uma opção que recebe texto (ou undefined). */

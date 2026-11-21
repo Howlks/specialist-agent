@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { lerCabecalho, primeiraLinha, texto } from '../../controlador/frontmatter.ts'
 import { NOME_CONECTOR, NOME_ROTEADOR, skillRoteador } from '../../controlador/roteador.ts'
 import { custoListagem } from '../../controlador/tokens.ts'
+import { t } from '../../textos.ts'
 import type { ItemContexto, ParteDoPlugin } from '../../controlador/tipos.ts'
 import { type Adaptador, type Ambiente, type ConfigMcp, type Medidas, comandoDoConector, idItem, instrucoesEm, itemMcp, markdownsEm, mcpsDeJson, protegido, roteadorEm, skillsEm } from './adaptador.ts'
 import { existe, lerJson, lerTexto, listarArquivos, listarPastas } from './arquivos.ts'
@@ -115,7 +116,7 @@ export function criarClaude(amb: Ambiente): Adaptador {
           custo,
           tags: [],
           gerenciavel: usuario && !prot,
-          motivo: prot ? 'conector do Specialist Agent' : usuario ? (temHooks ? 'tem hooks: fica ligado nos perfis' : undefined) : 'plugin do projeto',
+          motivo: prot ? t().motivo.conector : usuario ? (temHooks ? t().motivo.temHooks : undefined) : t().motivo.pluginProjeto,
           alavanca: { modo: 'flag', arquivo: p.settings, chave: ['enabledPlugins', id] },
           partes,
           temHooks,
@@ -137,11 +138,11 @@ export function criarClaude(amb: Ambiente): Adaptador {
         ia: 'claude',
         escopo,
         gerenciavel: escopo === 'usuario',
-        motivo: escopo === 'projeto' ? 'skill do projeto' : undefined,
+        motivo: escopo === 'projeto' ? t().motivo.skillProjeto : undefined,
         desligada: (nome) => ov[nome] === 'off' || ov[nome] === 'user-invocable-only',
         soNome: (nome) => ov[nome] === 'name-only',
       })
-    const md = (dir: string, tipo: 'agente' | 'comando', escopo: 'usuario' | 'projeto') => markdownsEm(dir, { ia: 'claude', tipo, escopo, gerenciavel: escopo === 'usuario', motivo: escopo === 'projeto' ? 'do projeto' : undefined })
+    const md = (dir: string, tipo: 'agente' | 'comando', escopo: 'usuario' | 'projeto') => markdownsEm(dir, { ia: 'claude', tipo, escopo, gerenciavel: escopo === 'usuario', motivo: escopo === 'projeto' ? t().motivo.doProjeto : undefined })
     return [
       ...skills(p.skills, 'usuario'),
       ...md(p.agentes, 'agente', 'usuario'),
@@ -154,8 +155,8 @@ export function criarClaude(amb: Ambiente): Adaptador {
             ...skills(join(proj, '.claude', 'skills'), 'projeto'),
             ...md(join(proj, '.claude', 'agents'), 'agente', 'projeto'),
             ...md(join(proj, '.claude', 'commands'), 'comando', 'projeto'),
-            ...mcpsDeJson(local?.mcpServers, { ia: 'claude', escopo: 'projeto', arquivo: p.json, gerenciavel: false, motivo: 'conector local deste projeto', ...opMcp }, medidas),
-            ...mcpsDeJson(lerJson<{ mcpServers?: Record<string, ConfigMcp> }>(join(proj, '.mcp.json'), {}).mcpServers, { ia: 'claude', escopo: 'projeto', arquivo: join(proj, '.mcp.json'), gerenciavel: false, motivo: 'conector do .mcp.json do projeto', ...opMcp }, medidas),
+            ...mcpsDeJson(local?.mcpServers, { ia: 'claude', escopo: 'projeto', arquivo: p.json, gerenciavel: false, motivo: t().motivo.conectorLocal, ...opMcp }, medidas),
+            ...mcpsDeJson(lerJson<{ mcpServers?: Record<string, ConfigMcp> }>(join(proj, '.mcp.json'), {}).mcpServers, { ia: 'claude', escopo: 'projeto', arquivo: join(proj, '.mcp.json'), gerenciavel: false, motivo: t().motivo.conectorMcpJson, ...opMcp }, medidas),
             ...instrucoesEm('claude', join(proj, 'CLAUDE.md'), 'projeto'),
             ...instrucoesEm('claude', join(proj, '.claude', 'CLAUDE.md'), 'projeto'),
             ...instrucoesEm('claude', join(proj, 'CLAUDE.local.md'), 'projeto'),
