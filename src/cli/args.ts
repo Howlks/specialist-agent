@@ -8,7 +8,7 @@ export class UsageError extends Error {
   }
 }
 
-export type Command = 'mcp' | 'contexto' | 'biblioteca' | 'perfil' | 'sugerir' | 'gancho' | 'automatico' | 'ajuda' | 'versao'
+export type Command = 'mcp' | 'contexto' | 'biblioteca' | 'perfil' | 'sugerir' | 'gancho' | 'automatico' | 'uso' | 'ajuda' | 'versao'
 
 export const COMMANDS: Record<string, Command> = {
   mcp: 'mcp', conector: 'mcp',
@@ -18,11 +18,12 @@ export const COMMANDS: Record<string, Command> = {
   sugerir: 'sugerir', suggest: 'sugerir',
   gancho: 'gancho', hook: 'gancho',
   automatico: 'automatico', 'automático': 'automatico', automatic: 'automatico',
+  uso: 'uso', usage: 'uso',
   ajuda: 'ajuda', help: 'ajuda',
   versao: 'versao', 'versão': 'versao', version: 'versao',
 }
 
-export type Flag = 'todos' | 'simular' | 'ajuda' | 'versao' | 'ia' | 'medir' | 'restaurar' | 'compacto' | 'projeto' | 'gancho' | 'sim'
+export type Flag = 'todos' | 'simular' | 'ajuda' | 'versao' | 'ia' | 'medir' | 'restaurar' | 'compacto' | 'projeto' | 'gancho' | 'sim' | 'dias' | 'json' | 'doUso'
 
 const FLAGS: Record<Flag, string[]> = {
   todos: ['todos', 'all'],
@@ -36,8 +37,11 @@ const FLAGS: Record<Flag, string[]> = {
   projeto: ['projeto', 'project'],
   gancho: ['gancho', 'hook'],
   sim: ['sim', 'yes', 'y'],
+  dias: ['dias', 'days'],
+  json: ['json'],
+  doUso: ['do-uso', 'from-usage'],
 }
-const VALUE_FLAGS: Partial<Record<Flag, string>> = { ia: 'claude' }
+const VALUE_FLAGS: Partial<Record<Flag, string>> = { ia: 'claude', dias: '30', doUso: '1' }
 const LOOKUP: Record<string, Flag> = Object.fromEntries(
   (Object.entries(FLAGS) as [Flag, string[]][]).flatMap(([key, names]) => names.map((n) => [n, key])),
 )
@@ -47,10 +51,11 @@ const ALLOWED: Record<Command, Flag[]> = {
   mcp: ['compacto'],
   contexto: ['ia', 'medir', 'todos'],
   biblioteca: ['ia', 'todos', 'simular', 'projeto'],
-  perfil: ['ia', 'simular', 'restaurar'],
+  perfil: ['ia', 'simular', 'restaurar', 'dias', 'json', 'doUso', 'sim'],
   sugerir: ['ia', 'gancho'],
   gancho: ['sim'],
   automatico: ['sim'],
+  uso: ['dias', 'json', 'todos'],
   ajuda: [],
   versao: [],
 }

@@ -10,11 +10,27 @@ import { combina, mesclarPerfis, perfilConfiante, perfisPadrao, sugerirPerfil } 
 import { buscar, criarIndice } from '../../controlador/ranking.ts'
 import { ARGS_CONECTOR, NOME_CONECTOR } from '../../controlador/roteador.ts'
 import { IAS, NOME_IA, type ConfigPerfis, type EstadoPerfil, type Guardado, type IA, type ItemContexto, type ParteDoPlugin, type Perfil } from '../../controlador/tipos.ts'
+import {
+  CONVERSAS_MINIMAS,
+  DIAS_PADRAO,
+  MAX_SUGESTOES,
+  combinacoes,
+  conversasDeItens,
+  conversasDoIndice,
+  criarLigacaoDeUso,
+  idDePerfil,
+  idLivre,
+  palavrasDoPerfil,
+  porProjeto,
+  type Combinacao,
+  type Conversa,
+} from '../../controlador/uso.ts'
 import { type Adaptador, type Ambiente, type Env, protegido } from './adaptador.ts'
-import { gravarJson, lerJson, lerTexto, listarArquivos } from './arquivos.ts'
+import { ErroArquivo, gravarJson, lerConfigJson, lerJson, lerTexto, listarArquivos } from './arquivos.ts'
 import { comTrava, esperando, gravarAutomatico, lerAutomatico, type EstadoAutomatico } from './automatico.ts'
 import { ErroBiblioteca, criarBiblioteca } from './biblioteca.ts'
-import { criarClaude } from './claude.ts'
+import { criarClaude, pastasClaude } from './claude.ts'
+import { criarUso } from './uso.ts'
 import { criarCodex } from './codex.ts'
 import { criarCursor } from './cursor.ts'
 import { lerMedidas, medirTodos } from './medir.ts'
@@ -85,6 +101,63 @@ export interface Achado {
   pontos: number
 }
 
+/** Uma linha de uso: um item instalado (ou, se não está instalado, a chave do histórico). */
+export interface UsoDeItem {
+  id: string
+  nome: string
+  tipo: string
+  instalado: boolean
+  usos: number
+  conversas: number
+  ultimo: string
+}
+
+export interface CombinacaoDeUso {
+  itens: { id: string; nome: string; tipo: string }[]
+  conversas: number
+  ultimo: string
+}
+
+export interface UsoDeProjeto {
+  projeto: string | null
+  conversas: number
+  itens: UsoDeItem[]
+  combinacoes: CombinacaoDeUso[]
+}
+
+export interface ResumoDeUso {
+  dias: number
+  /** Há histórico do Claude Code para ler. */
+  historico: boolean
+  /** Pasta do histórico lido. */
+  pasta: string
+  conversas: number
+  itens: UsoDeItem[]
+  projetos: UsoDeProjeto[]
+  combinacoes: CombinacaoDeUso[]
+  /** Instalados, ligados e sem nenhum uso na janela: candidatos a ficar guardados. */
+  parados: { id: string; nome: string; tipo: string; tokens: number }[]
+  atualizadoEm: string | null
+}
+
+export interface SugestaoDeUso {
+  numero: number
+  /** Nome sugerido (livre: não existe perfil com ele). */
+  id: string
+  projeto: string | null
+  itens: { id: string; nome: string; tipo: string; tokens: number }[]
+  conversas: number
+  ultimo: string
+  /** Tokens a menos por conversa se o perfil fosse aplicado agora no Claude Code (negativo = a mais). */
+  economia: number
+  /** O perfil como seria gravado em perfis.json, com o id sugerido. */
+  perfil: Perfil
+}
+
+/** Palavras do comando perfil: não servem de nome de perfil. */
+export const NOMES_RESERVADOS = ['fixar', 'soltar', 'sugerir', 'criar', 'suggest', 'create']
+const ID_PERFIL_VALIDO = /^[a-z0-9][a-z0-9-]{0,31}$/
+
 /** Quanto o item custa ligado, em toda conversa. */
 const custo = (i: ItemContexto) => i.custo ?? i.tokens
 const ERRO = (msg: string) => Object.assign(new Error(msg), { userInput: true })
@@ -100,6 +173,7 @@ export function criarControlador(op: OpcoesControlador = {}) {
   const arquivoMedidas = join(raiz, 'mcp-medidas.json')
   const arquivoPerfis = join(raiz, 'perfis.json')
   const ligar = criarLigacao(op.catalog)
+  const uso = criarUso({ pasta: join(pastasClaude(amb).dir, 'projects'), indice: join(raiz, 'uso.json') })
 
   const presentes = (): IA[] => IAS.filter((ia) => adaptadores[ia].presente())
   const configPerfis = (): ConfigPerfis => {
@@ -210,10 +284,14 @@ export function criarControlador(op: OpcoesControlador = {}) {
   const partesComoItens = (i: ItemContexto) => (i.partes || []).map((p) => ({ id: p.id, nome: p.nome, descricao: p.descricao, tags: i.tags }))
 
   function planoPerfil(nome: string, ia: IA): Mudanca & { perfil: Perfil } {
-    const p = perfil(nome)
+    return planoDe(perfil(nome), ia)
+  }
+
+  /** O que um perfil ligaria e guardaria, mesmo que ainda não esteja gravado (perfil sugerido pelo uso). */
+  function planoDe(p: Perfil, ia: IA, itens: readonly ItemContexto[] = universo(ia)): Mudanca & { perfil: Perfil } {
     const fixos = new Set(configPerfis().fixos)
     const m: Mudanca & { perfil: Perfil } = { ia, perfil: p, ligar: [], guardar: [], fixos: [] }
-    for (const i of universo(ia)) {
+    for (const i of itens) {
       if (!i.gerenciavel) continue
       const fixo = ehFixo(i, fixos)
       const quer = fixo || combina(p, i) || partesComoItens(i).some((x) => combina(p, x))
@@ -574,6 +652,167 @@ export function criarControlador(op: OpcoesControlador = {}) {
     return [...set]
   }
 
+  // --- Uso aprendido do histórico do Claude Code. Só lê o histórico e grava o índice (uso.json); perfis.json só
+  // muda em gravarPerfilNovo, depois da confirmação de quem chama.
+
+  /** Lê o que é novo no histórico e liga as chaves aos itens instalados do Claude Code. */
+  function analisarUso(dias: number) {
+    const agoraMs = agora().getTime()
+    const indice = uso.atualizar(agoraMs)
+    const itens = universo('claude')
+    const ligarChave = criarLigacaoDeUso(itens)
+    const conversas = conversasDoIndice(indice, dias, agoraMs)
+    return { indice, itens, porId: new Map(itens.map((i) => [i.id, i] as const)), ligarChave, conversas, deItens: conversasDeItens(conversas, ligarChave) }
+  }
+
+  const comoCombinacao = (c: Combinacao, porId: ReadonlyMap<string, ItemContexto>): CombinacaoDeUso => ({
+    itens: c.itens.map((id) => ({ id, nome: porId.get(id)!.nome, tipo: porId.get(id)!.tipo })),
+    conversas: c.conversas,
+    ultimo: c.ultimo,
+  })
+
+  function linhasDeUso(conversas: readonly Conversa[], ligarChave: (chave: string) => ItemContexto | null): UsoDeItem[] {
+    const mapa = new Map<string, UsoDeItem>()
+    for (const c of conversas) {
+      const nestaConversa = new Set<string>()
+      for (const [k, v] of Object.entries(c.itens)) {
+        const item = ligarChave(k)
+        const id = item ? item.id : k
+        let l = mapa.get(id)
+        if (!l) mapa.set(id, (l = { id, nome: item ? item.nome : k, tipo: item ? item.tipo : k.slice(0, k.indexOf(':')), instalado: !!item, usos: 0, conversas: 0, ultimo: v.ultimo }))
+        l.usos += v.usos
+        if (v.ultimo > l.ultimo) l.ultimo = v.ultimo
+        if (!nestaConversa.has(id)) {
+          nestaConversa.add(id)
+          l.conversas++
+        }
+      }
+    }
+    return [...mapa.values()].sort((a, b) => b.usos - a.usos || b.conversas - a.conversas || a.id.localeCompare(b.id))
+  }
+
+  /** O que foi usado nos últimos `dias` dias: por item, por projeto, em combinações e o que está parado. */
+  function usoDoClaude(dias = DIAS_PADRAO): ResumoDeUso {
+    const pasta = join(pastasClaude(amb).dir, 'projects')
+    const historico = uso.temHistorico()
+    const a = analisarUso(dias)
+    const fixos = new Set(configPerfis().fixos)
+    const usados = new Set(a.deItens.flatMap((c) => Object.keys(c.itens)))
+    const projetos = [...porProjeto(a.conversas)].map(([projeto, cs]): UsoDeProjeto => ({
+      projeto,
+      conversas: cs.length,
+      itens: linhasDeUso(cs, a.ligarChave),
+      combinacoes: combinacoes(a.deItens.filter((c) => c.projeto === projeto)).map((c) => comoCombinacao(c, a.porId)),
+    }))
+    return {
+      dias,
+      historico,
+      pasta,
+      conversas: a.conversas.length,
+      itens: linhasDeUso(a.conversas, a.ligarChave),
+      projetos: projetos.sort((x, y) => y.conversas - x.conversas || String(x.projeto).localeCompare(String(y.projeto))),
+      combinacoes: combinacoes(a.deItens).map((c) => comoCombinacao(c, a.porId)),
+      // Sem nenhuma conversa na janela não dá para dizer que algo está parado.
+      parados: a.conversas.length
+        ? a.itens
+            .filter((i) => i.gerenciavel && i.ligado && !i.naBiblioteca && i.tokens > 0 && !ehFixo(i, fixos) && !usados.has(i.id))
+            .sort((x, y) => y.tokens - x.tokens || x.id.localeCompare(y.id))
+            .map((i) => ({ id: i.id, nome: i.nome, tipo: i.tipo, tokens: i.tokens }))
+        : [],
+      atualizadoEm: a.indice.atualizadoEm || null,
+    }
+  }
+
+  const nomeDaPasta = (caminho: string) => caminho.split(/[\\/]/).filter(Boolean).pop() || caminho
+
+  /**
+   * Até 5 perfis propostos a partir das combinações de uso (por projeto e no geral), com o nome sugerido, os itens e
+   * quanto cada um economiza em tokens por conversa. Só propõe o que economiza. A ordem é a que `criarPerfilDoUso` usa
+   * para o número da sugestão.
+   */
+  function sugerirDoUso(dias = DIAS_PADRAO): SugestaoDeUso[] {
+    const a = analisarUso(dias)
+    const candidatos = new Map<string, { c: Combinacao; projeto: string | null }>()
+    for (const c of combinacoes(a.deItens)) candidatos.set(c.itens.join('\0'), { c, projeto: null })
+    for (const [projeto, cs] of porProjeto(a.deItens)) {
+      if (!projeto) continue
+      for (const c of combinacoes(cs)) {
+        const chave = c.itens.join('\0')
+        const atual = candidatos.get(chave)
+        // O mesmo grupo no geral e num projeto só, com a mesma contagem: é daquele projeto.
+        if (!atual || (atual.projeto === null && atual.c.conversas === c.conversas)) candidatos.set(chave, { c, projeto })
+      }
+    }
+    const ordem = [...candidatos.values()]
+      .sort((x, y) => y.c.conversas - x.c.conversas || y.c.itens.length - x.c.itens.length || y.c.ultimo.localeCompare(x.c.ultimo) || x.c.itens.join().localeCompare(y.c.itens.join()))
+      .slice(0, 20)
+    const usosPorItem = new Map<string, number>()
+    for (const c of a.deItens) for (const [id, v] of Object.entries(c.itens)) usosPorItem.set(id, (usosPorItem.get(id) || 0) + v.usos)
+    const usados = new Set([...perfis().map((p) => p.id), ...NOMES_RESERVADOS])
+    const out: SugestaoDeUso[] = []
+    for (const { c, projeto } of ordem) {
+      if (out.length >= MAX_SUGESTOES) break
+      const its = c.itens.map((id) => a.porId.get(id)!)
+      const principal = [...its].sort((x, y) => (usosPorItem.get(y.id) || 0) - (usosPorItem.get(x.id) || 0) || x.id.localeCompare(y.id))[0]!
+      const base = projeto ? nomeDaPasta(projeto) : principal.nome.split('@')[0]!
+      const id = idLivre(idDePerfil(base), usados)
+      const perfilNovo: Perfil = {
+        id,
+        nome: id,
+        descricao: t().uso.descricaoPerfil(its.length, c.conversas),
+        palavras: palavrasDoPerfil(its, projeto ? nomeDaPasta(projeto) : null),
+        categorias: [],
+        itensCatalogo: [],
+        incluir: its.map((i) => i.id),
+        excluir: [],
+      }
+      const plano = planoDe(perfilNovo, 'claude', a.itens)
+      const economia = plano.guardar.reduce((s, i) => s + i.tokens, 0) - plano.ligar.reduce((s, i) => s + custo(i), 0)
+      if (economia <= 0) continue
+      usados.add(id)
+      out.push({
+        numero: out.length + 1,
+        id,
+        projeto,
+        itens: its.map((i) => ({ id: i.id, nome: i.nome, tipo: i.tipo, tokens: custo(i) })),
+        conversas: c.conversas,
+        ultimo: c.ultimo,
+        economia,
+        perfil: perfilNovo,
+      })
+    }
+    return out
+  }
+
+  /**
+   * Confere o nome e o número da sugestão e devolve o perfil que seria gravado, sem gravar nada. O número é o de
+   * `sugerirDoUso` (a mesma janela de dias).
+   */
+  function prepararPerfilDoUso(nome: string, numero: string, dias = DIAS_PADRAO) {
+    const id = String(nome || '').trim().toLowerCase()
+    if (!ID_PERFIL_VALIDO.test(id)) throw ERRO(t().uso.nomeInvalido(nome))
+    if (NOMES_RESERVADOS.includes(id)) throw ERRO(t().uso.nomeReservado(id))
+    if (perfis().some((p) => p.id === id)) throw ERRO(t().uso.jaExiste(id))
+    const sugestoes = sugerirDoUso(dias)
+    if (!sugestoes.length) throw ERRO(t().uso.semSugestoes)
+    const sugestao = /^\d+$/.test(String(numero).trim()) ? sugestoes[Number(numero) - 1] : undefined
+    if (!sugestao) throw ERRO(t().uso.numeroInvalido(String(numero), sugestoes.length))
+    return { sugestao, perfil: { ...sugestao.perfil, id, nome: id }, arquivo: arquivoPerfis }
+  }
+
+  /**
+   * Grava um perfil novo em perfis.json, sem mexer no resto do arquivo. perfis.json que não dá para ler (ou com
+   * "perfis" num formato estranho) não é regravado. Não aplica nada: quem chama já teve a confirmação.
+   */
+  function gravarPerfilNovo(p: Perfil): void {
+    const bruto = lerConfigJson(arquivoPerfis)
+    const atuais = bruto.perfis
+    if (atuais !== undefined && (!atuais || typeof atuais !== 'object' || Array.isArray(atuais))) throw new ErroArquivo(t().uso.formatoPerfis(arquivoPerfis))
+    if (atuais && Object.prototype.hasOwnProperty.call(atuais, p.id)) throw ERRO(t().uso.jaExiste(p.id))
+    const { id, ...campos } = p
+    gravarJson(arquivoPerfis, { ...bruto, versao: 1, perfis: { ...(atuais as Record<string, unknown> | undefined), [id]: campos } })
+  }
+
   async function medir(ias: readonly IA[] = presentes(), opcoes?: Parameters<typeof medirTodos>[2]) {
     const conectores = ias.flatMap((ia) => adaptadores[ia].conectores().filter((c) => c.nome !== NOME_CONECTOR))
     return medirTodos(conectores, arquivoMedidas, opcoes)
@@ -603,6 +842,10 @@ export function criarControlador(op: OpcoesControlador = {}) {
     garantirRoteador,
     achar,
     carregar,
+    usoDoClaude,
+    sugerirDoUso,
+    prepararPerfilDoUso,
+    gravarPerfilNovo,
     fixar: (ids: readonly string[]) => mudarFixos(ids, true),
     soltar: (ids: readonly string[]) => mudarFixos(ids, false),
     medir,

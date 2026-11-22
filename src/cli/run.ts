@@ -7,6 +7,7 @@ import { cmdContexto } from './commands/contexto.ts'
 import { cmdGancho } from './commands/gancho.ts'
 import { cmdPerfil } from './commands/perfil.ts'
 import { cmdSugerir, sugerirGancho } from './commands/sugerir.ts'
+import { cmdUso } from './commands/uso.ts'
 import { readVersion } from './context.ts'
 import { printHelp } from './help.ts'
 import { runMcp } from './mcp/server.ts'
@@ -48,6 +49,8 @@ async function executar(command: Command, rest: string[], flags: Flags, version:
       return cmdGancho(rest, flags)
     case 'automatico':
       return cmdAutomatico(rest, flags)
+    case 'uso':
+      return cmdUso(rest, flags)
     default:
       return 1
   }
