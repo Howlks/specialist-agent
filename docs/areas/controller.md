@@ -41,7 +41,7 @@ The manager's controller reads and writes the same files, so their names, keys a
 
 - The count is `ceil(characters / 4)`. There is no tokenizer: it is an estimate for comparing.
 - Skill: the line `- name: description`, with the description cut at 1,536 characters. With `disable-model-invocation: true` it costs 0, and so do agents and commands with it.
-- Claude Code: `skillOverrides` `off` and `user-invocable-only` count as off; `name-only` costs only the name. With tool search on (`ENABLE_TOOL_SEARCH` absent, empty, `true` or `1`), an MCP server costs only its tool names, unless `alwaysLoad: true`.
+- Claude Code: `skillOverrides` `off` and `user-invocable-only` count as off; `name-only` costs only the name. With tool search on (`ENABLE_TOOL_SEARCH` absent, empty, `true` or `1`; read from the environment, or else from the `env` of `settings.json`), an MCP server costs only its tool names, unless `alwaysLoad: true`. The recommendation to turn tool search back on reads the variable the same way.
 - A server not measured yet: an estimate of 10 tools, marked with `~`. `context --measure` starts each user server (not the remote ones), runs `initialize` and `tools/list` and keeps the measurement in `~/.specialist-agent/mcp-medidas.json`, by the fingerprint of command, arguments and address. Configuration and environment variables are never written.
 - The table hides items that cost 0 and shows 12 rows per AI; `--all` shows everything.
 

@@ -355,6 +355,18 @@ describe('context and recommendations', { timeout: 30000 }, () => {
     expect(Object.values(JSON.parse(saved))[0]).toMatchObject({ ferramentas: [{ name: 'one' }, { name: 'two' }], em: '2026-11-09T12:00:00.000Z' })
   })
 
+  it('ENABLE_TOOL_SEARCH turned off in settings.json (not in the environment) also gives the recommendation', () => {
+    const { home, ctl } = fresh()
+    const toolSearch = () => ctl.recommendations(ctl.context(['claude'])).filter((r) => /ENABLE_TOOL_SEARCH/.test(r.text))
+    expect(toolSearch()).toEqual([])
+    const settings = join(home.home, '.claude', 'settings.json')
+    write(settings, { ...json(settings), env: { ENABLE_TOOL_SEARCH: 'false' } })
+    expect(toolSearch().map((r) => r.text)).toEqual([expect.stringContaining('ENABLE_TOOL_SEARCH=false')])
+    // The environment wins over settings.json, as in the cost.
+    const env = createController({ home: home.home, project: home.project, env: { ENABLE_TOOL_SEARCH: 'true' }, os: 'linux', catalog, now: NOW })
+    expect(env.recommendations(env.context(['claude'])).filter((r) => /ENABLE_TOOL_SEARCH/.test(r.text))).toEqual([])
+  })
+
   it('the meter refuses a remote server and says when the server does not answer', async () => {
     await expect(measureServer({ url: 'https://x' })).rejects.toThrow(/remote/)
     await expect(measureServer({ command: process.execPath, args: ['-e', 'setTimeout(()=>{},5000)'] }, { timeout: 300 })).rejects.toThrow(/in time/)

@@ -14,7 +14,7 @@ import { type Adapter, type Env, type Environment, isProtected } from './adapter
 import { listFiles, readJson, readText, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
-import { createClaudeAdapter } from './claude.ts'
+import { claudePaths, createClaudeAdapter } from './claude.ts'
 import { createCodexAdapter } from './codex.ts'
 import { createCursorAdapter } from './cursor.ts'
 import { MEASUREMENTS_FILE, measureAll, readMeasurements } from './measure.ts'
@@ -204,7 +204,8 @@ export function createController(op: ControllerOptions = {}) {
       const config = server ? adapters[r.ai].servers().find((c) => c.name === SERVER_NAME)?.config : undefined
       const line = config ? [config.command, ...(config.args || [])].filter(Boolean).join(' ') : ''
       if (server && !/--compact(o)?\b/.test(line) && new RegExp(`${SERVER_NAME}\\b.*\\bmcp\\b`).test(line)) out.push({ ai: r.ai, text: t().rec.notCompact, command: undefined, savings: 0 })
-      const toolSearch = environment.env.ENABLE_TOOL_SEARCH
+      // The same reading as the cost: the environment, or the env of Claude Code's settings.json.
+      const toolSearch = r.ai === 'claude' ? (environment.env.ENABLE_TOOL_SEARCH ?? readJson<{ env?: Record<string, string> }>(claudePaths(environment).settings, {}).env?.ENABLE_TOOL_SEARCH) : undefined
       if (r.ai === 'claude' && toolSearch && toolSearch !== 'true' && toolSearch !== '1' && r.items.some((i) => i.kind === 'mcp' && i.enabled)) {
         out.push({ ai: r.ai, text: t().rec.toolSearch(toolSearch), savings: 0 })
       }
