@@ -319,6 +319,17 @@ describe('router on demand: find and load', { timeout: 30000 }, () => {
     expect(ctl.load('nothing', { ai: 'claude' })).toEqual({ error: 'Could not find "nothing". Call find_skills first.' })
   })
 
+  it('a .mcp.json server waiting for approval in Claude Code is not offered; one turned off in /mcp is', () => {
+    const { home, ctl } = fresh()
+    const found = () => ctl.find('shared server', { ai: 'claude' }).items.map((i) => i.id)
+    expect(found()).not.toContain('claude:projeto:mcp:shared')
+    write(join(home.project, '.claude', 'settings.local.json'), { enabledMcpjsonServers: ['shared'] })
+    const cfg = json(join(home.home, '.claude.json'))
+    cfg.projects[home.project.replace(/\\/g, '/')].disabledMcpServers = ['shared']
+    write(join(home.home, '.claude.json'), cfg)
+    expect(found()).toContain('claude:projeto:mcp:shared')
+  })
+
   it('finds and loads a skill from inside a turned-off plugin', () => {
     const { ctl } = fresh()
     ctl.store(['vid@mkt'], { ai: 'claude' })

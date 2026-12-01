@@ -533,7 +533,8 @@ export function createController(op: ControllerOptions = {}) {
     type Doc = { id: string; name: string; description: string; tags: string[]; kind: string; enabled: boolean }
     const docs: Doc[] = []
     for (const i of items(ai)) {
-      if (isProtected(i.kind, i.name) || i.kind === 'instructions') continue
+      // A project server waiting for approval is the person's decision in Claude Code, not something to load.
+      if (isProtected(i.kind, i.name) || i.kind === 'instructions' || i.pendingApproval) continue
       const out = !i.enabled || !!i.inLibrary
       if (all || out) docs.push({ id: i.id, name: i.name, description: i.description, tags: i.tags, kind: i.kind, enabled: !out })
       if (i.kind === 'plugin' && (all || out)) for (const p of i.parts || []) docs.push({ id: p.id, name: p.name, description: p.description, tags: i.tags, kind: p.kind, enabled: !out })

@@ -90,6 +90,33 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
     expect(i['claude:mcp:a']!.enabled).toBe(false)
   })
 
+  it(".mcp.json servers load only once approved (enableAllProjectMcpServers, enabledMcpjsonServers), never if in disabledMcpjsonServers", () => {
+    const h = makeHome()
+    const full = UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool
+    const shared = () => byId(createClaudeAdapter({ home: h.home, project: h.project, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:projeto:mcp:shared']!
+    // Not approved yet: it does not load, and the reason says so.
+    expect(shared()).toMatchObject({ enabled: false, tokens: 0, pendingApproval: true, reason: expect.stringMatching(/approval/) })
+    // Approved by name in the project's settings.local.json.
+    write(join(h.project, '.claude', 'settings.local.json'), { enabledMcpjsonServers: ['shared'] })
+    expect(shared()).toMatchObject({ enabled: true, tokens: full })
+    expect(shared().pendingApproval).toBeUndefined()
+    // Approved by name in the project entry of ~/.claude.json.
+    write(join(h.project, '.claude', 'settings.local.json'), {})
+    const claudeJson = join(h.home, '.claude.json')
+    const cfg = readJsonFile(claudeJson)
+    cfg.projects[h.project.replace(/\\/g, '/')].enabledMcpjsonServers = ['shared']
+    write(claudeJson, cfg)
+    expect(shared().tokens).toBe(full)
+    // All approved in the user settings, but this one turned down: it does not load.
+    cfg.projects[h.project.replace(/\\/g, '/')].enabledMcpjsonServers = []
+    write(claudeJson, cfg)
+    write(join(h.home, '.claude', 'settings.json'), { enableAllProjectMcpServers: true })
+    expect(shared().tokens).toBe(full)
+    write(join(h.project, '.claude', 'settings.json'), { disabledMcpjsonServers: ['shared'] })
+    expect(shared()).toMatchObject({ enabled: false, tokens: 0 })
+    expect(shared().pendingApproval).toBeUndefined()
+  })
+
   it('CLAUDE_CONFIG_DIR changes the folder', () => {
     const h3 = makeHome()
     const other = join(h3.root, 'other')

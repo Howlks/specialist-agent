@@ -11,15 +11,36 @@ import { type Adapter, type Environment, type McpConfig, type Measurements, inst
 import { exists, listFiles, listFolders, readJson, readText } from './files.ts'
 import { pluginServers } from './plugin-servers.ts'
 
-interface ClaudeJson {
-  mcpServers?: Record<string, McpConfig>
-  projects?: Record<string, { mcpServers?: Record<string, McpConfig>; disabledMcpServers?: string[] }>
+/** The keys with which Claude Code approves the servers of a project's .mcp.json (settings and the ~/.claude.json project entry). */
+interface McpJsonApproval {
+  enableAllProjectMcpServers?: boolean
+  enabledMcpjsonServers?: string[]
+  disabledMcpjsonServers?: string[]
 }
 
-interface Settings {
+interface ClaudeJson {
+  mcpServers?: Record<string, McpConfig>
+  projects?: Record<string, { mcpServers?: Record<string, McpConfig>; disabledMcpServers?: string[] } & McpJsonApproval>
+}
+
+interface Settings extends McpJsonApproval {
   enabledPlugins?: Record<string, boolean>
   skillOverrides?: Record<string, string>
   env?: Record<string, string>
+}
+
+const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/**
+ * Claude Code loads a server of the project's .mcp.json only once approved: enableAllProjectMcpServers, or its name in
+ * enabledMcpjsonServers, and not in disabledMcpjsonServers (any of the settings files or the project entry of
+ * ~/.claude.json). Not approved yet: 'pending'.
+ */
+function mcpJsonState(sources: readonly McpJsonApproval[]): (name: string) => 'on' | 'off' | 'pending' {
+  const all = sources.some((s) => s.enableAllProjectMcpServers === true)
+  const on = new Set(sources.flatMap((s) => names(s.enabledMcpjsonServers)))
+  const off = new Set(sources.flatMap((s) => names(s.disabledMcpjsonServers)))
+  return (name) => (off.has(name) ? 'off' : all || on.has(name) ? 'on' : 'pending')
 }
 
 interface PluginRecord {
@@ -147,6 +168,13 @@ export function createClaudeAdapter(env: Environment): Adapter {
         nameOnly: (name) => ov[name] === 'name-only',
       })
     const md = (dir: string, kind: 'agent' | 'command', scope: 'user' | 'project') => markdownsIn(dir, { ai: 'claude', kind, scope, manageable: scope === 'user', reason: scope === 'project' ? t().reason.fromProject : undefined })
+    const mcpJson = (): ContextItem[] => {
+      const file = join(proj!, '.mcp.json')
+      const state = mcpJsonState([readJson<Settings>(p.settings, {}), ...projectSettings(), local || {}])
+      return mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(file, {}).mcpServers, { ai: 'claude', scope: 'project', file, manageable: false, reason: t().reason.mcpJsonServer, ...mcpOp, disabled: (n) => disabledServers.has(n) || state(n) !== 'on' }, measurements).map((i) =>
+        state(i.name) === 'pending' ? { ...i, reason: t().reason.mcpJsonPending, pendingApproval: true } : i,
+      )
+    }
     return [
       ...skills(p.skills, 'user'),
       ...md(p.agents, 'agent', 'user'),
@@ -160,7 +188,7 @@ export function createClaudeAdapter(env: Environment): Adapter {
             ...md(join(proj, '.claude', 'agents'), 'agent', 'project'),
             ...md(join(proj, '.claude', 'commands'), 'command', 'project'),
             ...mcpItemsFromJson(local?.mcpServers, { ai: 'claude', scope: 'project', file: p.json, manageable: false, reason: t().reason.localServer, ...mcpOp }, measurements),
-            ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.mcp.json'), {}).mcpServers, { ai: 'claude', scope: 'project', file: join(proj, '.mcp.json'), manageable: false, reason: t().reason.mcpJsonServer, ...mcpOp }, measurements),
+            ...mcpJson(),
             ...instructionsIn('claude', join(proj, 'CLAUDE.md'), 'project'),
             ...instructionsIn('claude', join(proj, '.claude', 'CLAUDE.md'), 'project'),
             ...instructionsIn('claude', join(proj, 'CLAUDE.local.md'), 'project'),
