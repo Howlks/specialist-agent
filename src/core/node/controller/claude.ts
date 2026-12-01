@@ -61,6 +61,7 @@ export function claudePaths(env: Environment) {
     agents: join(dir, 'agents'),
     commands: join(dir, 'commands'),
     plugins: join(dir, 'plugins', 'installed_plugins.json'),
+    marketplaces: join(dir, 'plugins', 'known_marketplaces.json'),
   }
 }
 
@@ -105,8 +106,24 @@ export function createClaudeAdapter(env: Environment): Adapter {
     return out
   }
 
+  /**
+   * The plugin's entry in its marketplace (`<name>@<marketplace>`: known_marketplaces.json gives the folder, and its
+   * .claude-plugin/marketplace.json lists the plugins). It can declare mcpServers of its own (strict: false). Null if
+   * any of it is missing.
+   */
+  function marketplaceEntry(id: string, known: Record<string, { installLocation?: unknown }>): Record<string, unknown> | null {
+    const at = id.lastIndexOf('@')
+    if (at <= 0) return null
+    const folder = known[id.slice(at + 1)]?.installLocation
+    if (typeof folder !== 'string' || !folder) return null
+    const list = readJson<{ plugins?: unknown }>(join(folder, '.claude-plugin', 'marketplace.json'), {}).plugins
+    const entry = Array.isArray(list) ? list.find((e) => !!e && typeof e === 'object' && (e as { name?: unknown }).name === id.slice(0, at)) : null
+    return (entry as Record<string, unknown>) || null
+  }
+
   function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
     const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
+    const known = readJson<Record<string, { installLocation?: unknown }>>(p.marketplaces, {})
     const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
     const inProject = Object.assign({}, ...projectSettings().map((s) => s.enabledPlugins || {})) as Record<string, boolean>
     const out: ContextItem[] = []
@@ -119,7 +136,8 @@ export function createClaudeAdapter(env: Environment): Adapter {
         const root = r.installPath
         const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
         const parts = pluginParts(id, root)
-        const mcp = pluginServers(root, manifest.mcpServers)
+        // plugin.json and the marketplace entry both declare servers; paths in either resolve against the plugin folder.
+        const mcp = pluginServers(root, [manifest.mcpServers, marketplaceEntry(id, known)?.mcpServers].flat())
         const servers = Object.entries(mcp || {}).map(([n, c]) => mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements))
         const mcpCost = servers.reduce((s, x) => s + x.tokens, 0)
         const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost

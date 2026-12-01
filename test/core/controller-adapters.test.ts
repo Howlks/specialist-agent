@@ -315,6 +315,28 @@ describe('MCP servers a Claude Code plugin declares', { timeout: 30000 }, () => 
     expect(plugin.estimated).toBe(true)
   })
 
+  it('connectors declared only in the marketplace entry (strict: false) count too, with paths inside the plugin', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'fromentry')
+    const market = join(home.home, '.claude', 'plugins', 'marketplaces', 'mkt')
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'fromentry' })
+    write(join(root, 'servers.json'), { mcpServers: { byPath: { command: 'npx', args: ['by-path'] } } })
+    write(join(market, '.claude-plugin', 'marketplace.json'), {
+      name: 'mkt',
+      plugins: [
+        { name: 'other', source: './other', mcpServers: { wrong: { command: 'x' } } },
+        { name: 'fromentry', source: './fromentry', strict: false, mcpServers: [{ entry: { command: 'uvx', args: ['entry'] } }, './servers.json'] },
+      ],
+    })
+    write(join(home.home, '.claude', 'plugins', 'known_marketplaces.json'), { mkt: { source: { source: 'github', repo: 'x/mkt' }, installLocation: market } })
+    write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'fromentry@mkt': [{ scope: 'user', installPath: root }] } })
+    const plugin = byId(createClaudeAdapter({ home: home.home, project: null, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:plugin:fromentry@mkt']!
+    expect(plugin.tokens).toBe(2 * UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
+    // Without the marketplace list, only plugin.json counts (nothing here).
+    write(join(home.home, '.claude', 'plugins', 'known_marketplaces.json'), {})
+    expect(byId(createClaudeAdapter({ home: home.home, project: null, env: {}, os: 'linux' }).inventory({}))['claude:plugin:fromentry@mkt']!.tokens).toBe(0)
+  })
+
   it('a plugin whose connectors are all measured, or that has none, is not an estimate', () => {
     const home = makeHome()
     const root = join(home.cache, 'measured')
