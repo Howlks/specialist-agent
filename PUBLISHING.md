@@ -2,7 +2,7 @@
 
 The package is published to npm as `specialist-context`. The npm name `specialist-agent` belongs to the manager's CLI: never publish this repository under it.
 
-Releases go through the `Publish` workflow (`.github/workflows/publish.yml`), by npm trusted publishing: GitHub Actions proves who it is to npm with a short-lived OIDC token, so no npm token is stored anywhere, and npm attaches a provenance statement that links the package to the commit and the workflow run that built it.
+Releases go through the `Publish` workflow (`.github/workflows/publish.yml`), by npm trusted publishing: GitHub Actions proves who it is to npm with a short-lived OIDC token, so no npm token is stored anywhere. While the repository is public, npm also attaches a provenance statement that links the package to the commit and the workflow run that built it.
 
 npm can only configure a trusted publisher for a package that already exists. So the first publish of the name is done once, by hand, by the owner; every release after it goes through the workflow.
 
@@ -39,9 +39,9 @@ Then, in the same settings, set Publishing access to "Require two-factor authent
 
 1. Merge the changes to `main` (the `Validate` workflow must be green).
 2. On GitHub, Actions, `Publish`, "Run workflow", and type the new version (for example `1.0.1`).
-3. The workflow checks the version is new, runs the typecheck and the tests, sets the version (not committed), builds, publishes with provenance and pushes the tag `v<version>`.
+3. The workflow checks the version is new, runs the typecheck and the tests, sets the version (not committed), builds, publishes and pushes the tag `v<version>`.
 
-Provenance needs the repository to be public. While it is private, publish by hand as in step 1, without `--provenance`.
+Provenance needs the repository to be public: npm refuses `--provenance` for a private source repository. The workflow reads the repository's visibility on each run and passes `--provenance` only when it is public, so releases go through the workflow either way; while the repository is private they are published by trusted publishing without a provenance statement.
 
 ## Who depends on it
 

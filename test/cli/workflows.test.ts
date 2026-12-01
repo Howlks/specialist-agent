@@ -1,5 +1,5 @@
 // The GitHub workflows: actions pinned by commit, validation runs the checks, publishing goes by trusted publishing
-// with provenance under the specialist-context name.
+// under the specialist-context name, with provenance only when the repository is public.
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,12 +24,14 @@ describe('GitHub workflows', () => {
     for (const step of ['npm ci', 'npm run typecheck', 'npm test', 'npm run build']) expect(v).toContain(`run: ${step}`)
   })
 
-  it('publish runs by hand, with OIDC and provenance, under specialist-context, after the checks', () => {
+  it('publish runs by hand, with OIDC, under specialist-context, after the checks', () => {
     const p = read('publish.yml')
     expect(p).toMatch(/on:\s*\n\s*workflow_dispatch:/)
     expect(p).not.toMatch(/\n\s*(push|pull_request|release):/)
     expect(p).toContain('id-token: write')
-    expect(p).toContain('npm publish --provenance --access public')
+    // npm refuses --provenance for a private repository (this one is private today): the flag depends on visibility.
+    expect(p).toContain('PRIVATE_REPO: ${{ github.event.repository.private }}')
+    expect(p).toMatch(/if \[ "\$PRIVATE_REPO" = "true" \]; then\s*\n\s*npm publish --access public\s*\n\s*else\s*\n\s*npm publish --provenance --access public\s*\n\s*fi/)
     expect(p).toContain('npm view "specialist-context@$VERSION"')
     expect(p).not.toMatch(/NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./)
     const order = ['npm run typecheck', 'npm test', 'npm run build', 'npm publish'].map((x) => p.indexOf(x))

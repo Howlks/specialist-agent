@@ -1,8 +1,9 @@
 name: Publish
 
 # Manual only. Sets the version (not committed), checks, builds and publishes specialist-context to npm by trusted
-# publishing (OIDC), with provenance: no token is stored. The very first publish of the name is done once by hand
-# (see PUBLISHING.md); after it, the trusted publisher is configured on npmjs.com and every release goes through here.
+# publishing (OIDC): no token is stored. Provenance is added only while the repository is public (npm refuses it for a
+# private one). The very first publish of the name is done once by hand (see PUBLISHING.md); after it, the trusted
+# publisher is configured on npmjs.com and every release goes through here.
 on:
   workflow_dispatch:
     inputs:
@@ -49,7 +50,15 @@ jobs:
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
       - run: npm run build
       - name: Publish to npm
-        run: npm publish --provenance --access public
+        env:
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        # npm refuses --provenance for a private source repository; trusted publishing itself still works there.
+        run: |
+          if [ "$PRIVATE_REPO" = "true" ]; then
+            npm publish --access public
+          else
+            npm publish --provenance --access public
+          fi
       - name: Tag the release
         env:
           VERSION: ${{ inputs.version }}
