@@ -273,5 +273,10 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.claude', 'skills', 'sql-helper', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video'))).toBe(false)
     expect(run(home, 'perfil', 'soltar', 'caveman').out).toContain('Pinned: none')
+    // A pin that matches nothing warns, stays on the list and is not an error.
+    const unknown = run(home, 'profile', 'pin', 'nothing-like-it')
+    expect(unknown.code).toBe(0)
+    expect(unknown.out).toContain('Could not find nothing-like-it in any AI; it stays on the list.')
+    expect(unknown.out).toContain('Pinned: nothing-like-it')
   })
 })

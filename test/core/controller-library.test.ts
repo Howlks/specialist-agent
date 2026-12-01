@@ -294,6 +294,23 @@ describe('profiles: turn on, turn off and restore', { timeout: 30000 }, () => {
     expect(inLib).toEqual(['claude:mcp:postgres', 'claude:skill:sql-helper'])
   })
 
+  it('a pin matches like a target: a plugin by its name before the @, an item by the end of its id', () => {
+    const { home, ctl } = fresh()
+    const root = join(home.cache, 'caveman-plugin')
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'caveman', description: 'Terse answers' })
+    write(join(root, 'skills', 'talk', 'SKILL.md'), '---\nname: talk\ndescription: Talk with fewer words.\n---\n\nTalk.\n')
+    const installed = join(home.home, '.claude', 'plugins', 'installed_plugins.json')
+    const data = json(installed)
+    data.plugins['caveman@other-mkt'] = [{ scope: 'user', installPath: root }]
+    write(installed, data)
+    ctl.pin(['caveman', 'agente:game-designer'])
+    const r = ctl.applyProfile('video', 'claude')
+    expect(ids(r.store)).not.toContain('claude:plugin:caveman@other-mkt')
+    expect(ids(r.store)).not.toContain('claude:agente:game-designer')
+    expect(ids(r.pinned)).toEqual(expect.arrayContaining(['claude:plugin:caveman@other-mkt', 'claude:skill:caveman', 'claude:agente:game-designer']))
+    expect(ctl.unmatchedPins(['caveman', 'nothing-like-it'])).toEqual(['nothing-like-it'])
+  })
+
   it('a profile in Codex uses enabled = false and comes back; the English alias finds it', () => {
     const { ctl, snap } = fresh()
     const before = snap()

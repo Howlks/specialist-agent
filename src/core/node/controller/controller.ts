@@ -213,7 +213,15 @@ export function createController(op: ControllerOptions = {}) {
     return out.sort((a, b) => b.savings - a.savings)
   }
 
-  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => pinned.has(i.id) || pinned.has(i.name) || (i.kind === 'plugin' && !!i.hasHooks)
+  /** A pinned entry points to the item like a target does: the whole id, the name or the end of the id; for a plugin, also its name before the @. */
+  const pinMatches = (i: ContextItem, pin: string) => {
+    const a = String(pin).trim().toLowerCase()
+    if (!a) return false
+    const id = i.id.toLowerCase()
+    const name = i.name.toLowerCase()
+    return id === a || name === a || id.endsWith(':' + a) || (i.kind === 'plugin' && name.split('@')[0] === a)
+  }
+  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => (i.kind === 'plugin' && !!i.hasHooks) || [...pinned].some((p) => pinMatches(i, p))
   const partsAsItems = (i: ContextItem) => (i.parts || []).map((p) => ({ id: p.id, name: p.name, description: p.description, tags: i.tags }))
 
   function profilePlan(name: string, ai: Ai): Change & { profile: Profile } {
@@ -669,6 +677,11 @@ export function createController(op: ControllerOptions = {}) {
     load,
     pin: (ids: readonly string[]) => changePinned(ids, true),
     unpin: (ids: readonly string[]) => changePinned(ids, false),
+    /** The pin targets that point to no item of any present AI (they still go on the list: the item may come later). */
+    unmatchedPins: (ids: readonly string[]): string[] => {
+      const all = present().flatMap((ai) => items(ai))
+      return ids.filter((p) => !all.some((i) => pinMatches(i, p)))
+    },
     measure,
     serverArgs: SERVER_ARGS,
   }

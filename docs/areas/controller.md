@@ -64,7 +64,7 @@ The manager's controller reads and writes the same files, so their names, keys a
 
 - Defaults, in the code: `video`, `web`, `dados`, `jogos`, `dev`, `terminal`, `local`, `reversa`. The person changes or creates profiles in `~/.specialist-agent/perfis.json`; theirs wins, field by field. Id: `^[a-z0-9][a-z0-9-]{0,31}$`.
 - An item belongs to the profile, in this order: it is not in `exclude`; it is in `include`; it is a catalog item in `catalogItems`; it has a tag in `categories`; it scores 2 points or more with the keywords (2 per word in the name or tags, 1 in the description, comparing the stem of up to 6 letters). A plugin also belongs when one of its parts matches.
-- Always on: the pinned ones (`profile pin` and `profile unpin`) and plugins with hooks.
+- Always on: the pinned ones (`profile pin` and `profile unpin`) and plugins with hooks. A pinned entry matches like a target (the whole id, the name or the end of the id, without case), and a plugin also by its name before the `@` (`caveman` pins `caveman@any-marketplace`). Pinning a name that matches no item of any present AI warns and keeps it on the list.
 - Applying brings back what matches and is in the library, and stores what does not match, is manageable, is on and costs more than 0. Before the first profile, the previous state is noted; `profile --restore` goes back to it.
 - Without `--ai`, it applies to Claude Code (or the first present AI); `--ai all` applies to all of them. MCP servers, plugins and agents only change in a new session.
 - `pin` and `unpin` (and `fixar`, `soltar`) are reserved words. An unknown profile name is an error and exits with 1.
@@ -118,6 +118,5 @@ The manager's controller reads and writes the same files, so their names, keys a
 ## Known limits
 
 - The plugin's `.mcp.json` uses plain `npx` (it cannot know the system).
-- Pinned entries are texts compared with the exact id or name: `profile pin caveman` does not match `caveman@marketplace`.
 - Without a bundled catalog, installed items are not recognized by name and profiles depend only on their words.
 - Library and profiles do not sync between computers.
