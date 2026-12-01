@@ -85,7 +85,27 @@ export {
   type AutoState,
   type Measurements,
 } from './core/node/controller/store-format.ts'
-export { FileError, readConfigJson, readJson, readText, readTextStrict, writeJson, writeText } from './core/node/controller/files.ts'
+export {
+  FileError,
+  ChangedMeanwhileError,
+  SourceLeftError,
+  checkUnchanged,
+  move,
+  readConfigJson,
+  readJson,
+  readText,
+  readTextStrict,
+  writeConfig,
+  writeJson,
+  writeText,
+  type MoveOps,
+  type OperationBackups,
+  type WriteOptions,
+} from './core/node/controller/files.ts'
+// Deleting and copying folders safely on Windows paths with non-ASCII letters, and the MCP servers of a Claude Code plugin.
+export { remove } from './core/node/controller/remove.ts'
+export { copyTree, fsyncFile, fsyncFolder, type CopyOptions } from './core/node/controller/copy.ts'
+export { pluginServers, serversOfMcpFile } from './core/node/controller/plugin-servers.ts'
 
 // --- profiles
 export {
