@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require('child_process').spawnSync('specialist-context suggest --hook',{shell:true,stdio:['inherit','inherit','ignore']})\""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-// Ajudantes de texto usados na busca: sem acento, minúsculo e espaços normais.
+// Text helpers used by the search: no accents, lower case and plain spaces.
 
 export const noAccents = (s: unknown): string => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
 

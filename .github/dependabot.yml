@@ -15,7 +15,7 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
-      desenvolvimento:
+      development:
         dependency-type: development
         update-types: [minor, patch]
   - package-ecosystem: github-actions

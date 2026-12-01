@@ -1,21 +1,27 @@
 {
-  "name": "specialist-agent",
+  "name": "specialist-context",
   "owner": {
     "name": "Howlks",
     "email": "hello@howlks.com"
   },
   "metadata": {
-    "description": "Specialist Agent controller for Claude Code: keeps unused skills out of the context and loads them on demand."
+    "description": "Specialist Context controller for Claude Code: keeps unused skills out of the context and loads them on demand."
   },
   "plugins": [
     {
-      "name": "specialist-agent",
-      "source": "./plugins/specialist-agent",
-      "description": "MCP connector of the Specialist Agent controller: Claude finds and loads stored skills on demand and previews task profiles. Nothing on disk changes without you running the command.",
+      "name": "specialist-context",
+      "source": "./plugins/specialist-context",
+      "description": "MCP connector of the Specialist Context controller: Claude finds and loads stored skills on demand and previews task profiles. Nothing on disk changes without you running the command, unless you turn on automatic mode.",
       "license": "MIT",
       "homepage": "https://github.com/Howlks/specialist-agent",
       "repository": "https://github.com/Howlks/specialist-agent",
-      "keywords": ["context", "tokens", "mcp", "skills", "profiles"],
+      "keywords": [
+        "context",
+        "tokens",
+        "mcp",
+        "skills",
+        "profiles"
+      ],
       "category": "productivity"
     }
   ]

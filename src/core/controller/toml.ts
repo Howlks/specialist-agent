@@ -1,0 +1,196 @@
+// Minimal TOML for the Codex config.toml: reads tables and simple values and changes one key by touching only its
+// line, without rewriting the file (comments and order stay as the person left them).
+
+export interface TomlTable {
+  path: string[]
+  /** [[table]] (array of tables). */
+  isList: boolean
+  /** Header line (-1 at the root). */
+  line: number
+  values: Record<string, unknown>
+}
+
+/** "a.b.\"c d\"" → ["a", "b", "c d"] */
+export function keyParts(s: string): string[] {
+  const out: string[] = []
+  let i = 0
+  const t = s.trim()
+  while (i < t.length) {
+    while (t[i] === ' ' || t[i] === '\t') i++
+    if (t[i] === '"' || t[i] === "'") {
+      const q = t[i]!
+      let j = i + 1
+      let v = ''
+      while (j < t.length && t[j] !== q) {
+        if (q === '"' && t[j] === '\\') j++
+        v += t[j]
+        j++
+      }
+      out.push(v)
+      i = j + 1
+    } else {
+      let j = i
+      while (j < t.length && t[j] !== '.' && t[j] !== ' ' && t[j] !== '\t') j++
+      out.push(t.slice(i, j))
+      i = j
+    }
+    while (t[i] === ' ' || t[i] === '\t') i++
+    if (t[i] === '.') i++
+  }
+  return out
+}
+
+const header = (line: string): { path: string[]; isList: boolean } | null => {
+  const m = /^\s*(\[\[?)\s*(.+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)
+  return m ? { path: keyParts(m[2]!), isList: m[1] === '[[' } : null
+}
+
+/** Reads a simple TOML value starting at i. Returns the value and where it stopped. */
+function readValue(s: string, i: number): [unknown, number] {
+  while (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === '\r') i++
+  const c = s[i]
+  if (s.startsWith('"""', i) || s.startsWith("'''", i)) {
+    const q = s.slice(i, i + 3)
+    const end = s.indexOf(q, i + 3)
+    return [s.slice(i + 3, end < 0 ? s.length : end).replace(/^\r?\n/, ''), end < 0 ? s.length : end + 3]
+  }
+  if (c === '"') {
+    let j = i + 1
+    let v = ''
+    while (j < s.length && s[j] !== '"') {
+      if (s[j] === '\\') {
+        const e = s[j + 1]
+        v += e === 'n' ? '\n' : e === 't' ? '\t' : e === '\\' ? '\\' : e === '"' ? '"' : e || ''
+        j += 2
+        continue
+      }
+      v += s[j]
+      j++
+    }
+    return [v, j + 1]
+  }
+  if (c === "'") {
+    const end = s.indexOf("'", i + 1)
+    return [s.slice(i + 1, end), end + 1]
+  }
+  if (c === '[') {
+    const arr: unknown[] = []
+    i++
+    for (;;) {
+      while (/[\s,]/.test(s[i] || '') || s[i] === '#') {
+        if (s[i] === '#') while (i < s.length && s[i] !== '\n') i++
+        else i++
+      }
+      if (i >= s.length || s[i] === ']') return [arr, i + 1]
+      const [v, j] = readValue(s, i)
+      arr.push(v)
+      i = j
+    }
+  }
+  if (c === '{') {
+    const obj: Record<string, unknown> = {}
+    i++
+    for (;;) {
+      while (/[\s,]/.test(s[i] || '')) i++
+      if (i >= s.length || s[i] === '}') return [obj, i + 1]
+      const eq = s.indexOf('=', i)
+      if (eq < 0) return [obj, s.length]
+      const key = keyParts(s.slice(i, eq)).join('.')
+      const [v, j] = readValue(s, eq + 1)
+      obj[key] = v
+      i = j
+    }
+  }
+  const m = /^[^\s,\]}#]+/.exec(s.slice(i))
+  const raw = m ? m[0] : ''
+  const v = raw === 'true' ? true : raw === 'false' ? false : /^[+-]?\d[\d_]*(\.\d+)?$/.test(raw) ? Number(raw.replace(/_/g, '')) : raw
+  return [v, i + raw.length]
+}
+
+export function parseToml(text: string): TomlTable[] {
+  const s = String(text || '').replace(/\r\n/g, '\n')
+  const lines = s.split('\n')
+  const starts: number[] = []
+  let pos = 0
+  for (const l of lines) {
+    starts.push(pos)
+    pos += l.length + 1
+  }
+  const tables: TomlTable[] = [{ path: [], isList: false, line: -1, values: {} }]
+  let current = tables[0]!
+  for (let n = 0; n < lines.length; n++) {
+    const l = lines[n]!
+    if (!l.trim() || l.trim().startsWith('#')) continue
+    const h = header(l)
+    if (h && l.trim().startsWith('[')) {
+      current = { ...h, line: n, values: {} }
+      tables.push(current)
+      continue
+    }
+    const eq = l.indexOf('=')
+    if (eq < 0) continue
+    const key = keyParts(l.slice(0, eq)).join('.')
+    const [v, end] = readValue(s, starts[n]! + eq + 1)
+    current.values[key] = v
+    // Multi-line value (list or long text): skips the lines it took.
+    while (n + 1 < lines.length && starts[n + 1]! < end) n++
+  }
+  return tables
+}
+
+const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i])
+
+/** Where the table starts and ends (the next header line), or null. */
+function range(lines: string[], path: readonly string[]): [number, number] | null {
+  let start = -1
+  for (let n = 0; n < lines.length; n++) {
+    const l = lines[n]!
+    if (!l.trim().startsWith('[')) continue
+    const h = header(l)
+    if (!h) continue
+    if (start >= 0) return [start, n]
+    if (!h.isList && same(h.path, path)) start = n
+  }
+  return start >= 0 ? [start, lines.length] : null
+}
+
+/**
+ * Changes (or removes, with value null) one key of a table: only its line changes. The value comes already in TOML
+ * ("false"). Returns the new text, or null if the table does not exist.
+ */
+export function setKey(text: string, path: readonly string[], key: string, tomlValue: string | null): string | null {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/)
+  const r = range(lines, path)
+  if (!r) return null
+  const re = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}\\s*=`)
+  const n = lines.slice(r[0] + 1, r[1]).findIndex((l) => re.test(l))
+  if (n >= 0) {
+    if (tomlValue === null) lines.splice(r[0] + 1 + n, 1)
+    else lines[r[0] + 1 + n] = `${key} = ${tomlValue}`
+  } else if (tomlValue !== null) lines.splice(r[0] + 1, 0, `${key} = ${tomlValue}`)
+  return lines.join(eol)
+}
+
+/** A TOML key: without quotes when possible. */
+export const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k))
+
+/** Appends a simple table at the end (values as text, number, boolean or list of texts). */
+export function appendTable(text: string, path: readonly string[], values: Record<string, string | number | boolean | string[]>): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = [`[${path.map(tomlKey).join('.')}]`, ...Object.entries(values).map(([k, v]) => `${tomlKey(k)} = ${JSON.stringify(v).replace(/","/g, '", "')}`)]
+  const base = text.replace(/\s*$/, '')
+  return (base ? base + eol + eol : '') + lines.join(eol) + eol
+}
+
+/** Removes the whole table (header and keys, up to the next header). Returns null if it does not exist. */
+export function removeTable(text: string, path: readonly string[]): string | null {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/)
+  const r = range(lines, path)
+  if (!r) return null
+  lines.splice(r[0], r[1] - r[0])
+  return lines.join(eol).replace(/(\r?\n){3,}$/, eol)
+}
+
+export const tableByPath = (tables: readonly TomlTable[], path: readonly string[]) => tables.find((t) => !t.isList && same(t.path, path))

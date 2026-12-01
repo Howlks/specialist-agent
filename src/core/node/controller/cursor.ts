@@ -1,0 +1,75 @@
+// Cursor: skills in ~/.cursor/skills and ~/.agents/skills (and the Claude Code and Codex ones, which it also reads),
+// .mdc rules in .cursor/rules, AGENTS.md and MCP servers in ~/.cursor/mcp.json and .cursor/mcp.json.
+// User rules live in Cursor's settings, not in a file: they cannot be read or changed.
+import { join } from 'node:path'
+import { ROUTER_NAME, SERVER_NAME, routerRule, routerSkill } from '../../controller/router.ts'
+import { estimateTokens, listingCost } from '../../controller/tokens.ts'
+import { t } from '../../texts.ts'
+import type { ContextItem } from '../../controller/types.ts'
+import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, markdownsIn, mcpItemsFromJson, routerIn, serverCommand, skillsIn } from './adapter.ts'
+import { exists, readJson } from './files.ts'
+
+export function cursorPaths(env: Environment) {
+  const dir = join(env.home, '.cursor')
+  return {
+    dir,
+    mcp: join(dir, 'mcp.json'),
+    skills: join(dir, 'skills'),
+    agents: join(env.home, '.agents', 'skills'),
+    claude: join(env.home, '.claude', 'skills'),
+    codex: join(env.home, '.codex', 'skills'),
+  }
+}
+
+/** Cost of a rule: always applied = the whole text; applied by the AI = the description; by file or manual = 0. */
+export function ruleCost(name: string, description: string, fields: Record<string, unknown>, body: string): number {
+  if (fields.alwaysApply === true) return estimateTokens(body) + estimateTokens(description)
+  if (description && !fields.globs) return listingCost(name, description)
+  return 0
+}
+
+export function createCursorAdapter(env: Environment): Adapter {
+  const p = cursorPaths(env)
+  const proj = env.project
+  const codexPresent = () => exists(env.env.CODEX_HOME || join(env.home, '.codex'))
+
+  function inventory(measurements: Measurements): ContextItem[] {
+    const skills = (dir: string, manageable: boolean, reason?: string, scope: 'user' | 'project' = 'user') => skillsIn(dir, { ai: 'cursor', scope, manageable, reason })
+    const agentsAreCursors = !codexPresent()
+    return [
+      ...skills(p.skills, true),
+      ...skills(p.agents, agentsAreCursors, agentsAreCursors ? undefined : t().reason.sharedFolder),
+      ...skills(p.claude, false, t().reason.claudeFolder),
+      ...skills(p.codex, false, t().reason.codexFolder),
+      ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers, { ai: 'cursor', scope: 'user', file: p.mcp, manageable: true }, measurements),
+      ...(proj
+        ? [
+            ...['.cursor', '.agents', '.claude', '.codex'].flatMap((d) => skills(join(proj, d, 'skills'), false, t().reason.projectSkill, 'project')),
+            ...markdownsIn(join(proj, '.cursor', 'rules'), { ai: 'cursor', kind: 'rule', scope: 'project', ext: '.mdc', manageable: false, reason: t().reason.projectRule, cost: ruleCost }),
+            ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.cursor', 'mcp.json'), {}).mcpServers, { ai: 'cursor', scope: 'project', file: join(proj, '.cursor', 'mcp.json'), manageable: false, reason: t().reason.projectServer }, measurements),
+            ...instructionsIn('cursor', join(proj, 'AGENTS.md'), 'project'),
+          ]
+        : []),
+    ]
+  }
+
+  return {
+    ai: 'cursor',
+    name: 'Cursor',
+    folder: p.dir,
+    present: () => exists(p.dir),
+    inventory,
+    servers: () => Object.entries(readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers || {}).map(([name, config]) => ({ name, config })),
+    router({ project = false } = {}) {
+      const hasServer = !!readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers?.[SERVER_NAME]
+      const registration = { lever: { mode: 'json' as const, file: p.mcp, key: ['mcpServers', SERVER_NAME] }, value: serverCommand(env.os) as McpConfig }
+      const server = hasServer ? null : registration
+      // With --project, it becomes a project rule (.cursor/rules); without it, a user skill (valid in every project).
+      if (project && proj) {
+        const file = join(proj, '.cursor', 'rules', `${ROUTER_NAME}.mdc`)
+        return { file, text: routerRule(), alreadyVisible: exists(file), server, registration }
+      }
+      return { file: join(p.skills, ROUTER_NAME, 'SKILL.md'), text: routerSkill(), alreadyVisible: routerIn([p.skills, p.agents, p.claude, p.codex]), server, registration }
+    },
+  }
+}

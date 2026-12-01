@@ -1,20 +1,20 @@
-// Distribui o comando digitado para o módulo certo e trata os erros de uso.
-import { t } from '../core/textos.ts'
+// Sends the typed command to the right module and handles usage errors.
+import { t } from '../core/texts.ts'
 import { COMMANDS, UsageError, checkFlags, parseArgs, type Command, type Flags } from './args.ts'
-import { cmdAutomatico } from './commands/automatico.ts'
-import { cmdBiblioteca } from './commands/biblioteca.ts'
-import { cmdContexto } from './commands/contexto.ts'
-import { cmdGancho } from './commands/gancho.ts'
-import { cmdPerfil } from './commands/perfil.ts'
-import { cmdSugerir, sugerirGancho } from './commands/sugerir.ts'
-import { readVersion } from './context.ts'
+import { cmdAuto } from './commands/auto.ts'
+import { cmdContext } from './commands/context.ts'
+import { cmdHook } from './commands/hook.ts'
+import { cmdLibrary } from './commands/library.ts'
+import { cmdProfile } from './commands/profile.ts'
+import { cmdSuggest, suggestHook } from './commands/suggest.ts'
+import { readVersion } from './version.ts'
 import { printHelp } from './help.ts'
 import { runMcp } from './mcp/server.ts'
 import { BRAND, CLI, fail, say } from './ui.ts'
 
-/** Sem comando: mostra a ajuda (ou a versão, com --versao). */
-function semComando(flags: Flags, version: string): number {
-  if (flags.versao && !flags.ajuda) {
+/** No command: shows the help (or the version, with --version). */
+function noCommand(flags: Flags, version: string): number {
+  if (flags.version && !flags.help) {
     say(`${BRAND} ${version}`)
     return 0
   }
@@ -22,68 +22,68 @@ function semComando(flags: Flags, version: string): number {
   return 0
 }
 
-function comandoDesconhecido(first: string): number {
-  fail(`  ${t().comandoDesconhecido(first)}`)
-  say(`  ${t().vejaComandos(CLI)}`)
+function unknownCommand(first: string): number {
+  fail(`  ${t().unknownCommand(first)}`)
+  say(`  ${t().seeCommands(CLI)}`)
   return 1
 }
 
-async function executar(command: Command, rest: string[], flags: Flags, version: string): Promise<number> {
+async function execute(command: Command, rest: string[], flags: Flags, version: string): Promise<number> {
   switch (command) {
-    case 'versao':
+    case 'version':
       say(`${BRAND} ${version}`)
       return 0
     case 'mcp':
-      return runMcp(version, { compacto: !!flags.compacto })
-    case 'contexto':
-      if (rest.length) throw new UsageError(t().contextoNaoRecebe(String(rest[0])))
-      return cmdContexto(rest, flags)
-    case 'biblioteca':
-      return cmdBiblioteca(rest, flags)
-    case 'perfil':
-      return cmdPerfil(rest, flags)
-    case 'sugerir':
-      return flags.gancho ? sugerirGancho() : cmdSugerir(rest, flags)
-    case 'gancho':
-      return cmdGancho(rest, flags)
-    case 'automatico':
-      return cmdAutomatico(rest, flags)
+      return runMcp(version, { compact: !!flags.compact })
+    case 'context':
+      if (rest.length) throw new UsageError(t().contextTakesNoArgs(String(rest[0])))
+      return cmdContext(rest, flags)
+    case 'library':
+      return cmdLibrary(rest, flags)
+    case 'profile':
+      return cmdProfile(rest, flags)
+    case 'suggest':
+      return flags.hook ? suggestHook() : cmdSuggest(rest, flags)
+    case 'hook':
+      return cmdHook(rest, flags)
+    case 'auto':
+      return cmdAuto(rest, flags)
     default:
       return 1
   }
 }
 
-/** `sugerir --gancho`: o Claude Code chama a cada mensagem e nunca pode ser bloqueado, nem por opção errada. */
-const ehGancho = (argv: readonly string[]) => COMMANDS[String(argv[0] ?? '').toLowerCase()] === 'sugerir' && argv.some((a) => a === '--gancho' || a === '--hook')
+/** `suggest --hook`: Claude Code calls it on every message and it can never block, not even on a wrong option. */
+const isHookCall = (argv: readonly string[]) => COMMANDS[String(argv[0] ?? '').toLowerCase()] === 'suggest' && argv.some((a) => a === '--hook' || a === '--gancho')
 
 export async function run(argv: readonly string[]): Promise<number> {
-  if (ehGancho(argv)) return sugerirGancho()
+  if (isHookCall(argv)) return suggestHook()
   let parsed
   try {
     parsed = parseArgs(argv)
   } catch (err) {
     fail('  ' + (err instanceof Error ? err.message : String(err)))
-    say(`  ${t().vejaAjuda(CLI)}`)
+    say(`  ${t().seeHelp(CLI)}`)
     return 1
   }
   const { positional, flags } = parsed
   const [first, ...rest] = positional
   const version = readVersion()
-  if (!first) return semComando(flags, version)
+  if (!first) return noCommand(flags, version)
   const command = COMMANDS[first.toLowerCase()]
-  if (!command) return comandoDesconhecido(first)
-  if (command === 'ajuda' || flags.ajuda) {
-    const topic = command === 'ajuda' ? COMMANDS[String(rest[0] || '').toLowerCase()] : command
+  if (!command) return unknownCommand(first)
+  if (command === 'help' || flags.help) {
+    const topic = command === 'help' ? COMMANDS[String(rest[0] || '').toLowerCase()] : command
     printHelp(topic, { version })
     return 0
   }
   try {
     checkFlags(command, flags)
-    return await executar(command, rest, flags, version)
+    return await execute(command, rest, flags, version)
   } catch (err) {
     if (err instanceof UsageError) {
       fail('  ' + err.message)
-      say(`  ${t().vejaAjuda(CLI, command)}`)
+      say(`  ${t().seeHelp(CLI, command)}`)
       return 1
     }
     if (err instanceof Error && 'userInput' in err) {

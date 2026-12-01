@@ -1,0 +1,168 @@
+// Types of the context controller: what each AI loads in every conversation, the library and the profiles.
+// Runs in the browser and in Node (no node:* imports). Disk access lives in ../node/controller.
+
+/** The supported AIs. */
+export type Ai = 'claude' | 'cursor' | 'codex'
+export const AIS: readonly Ai[] = ['claude', 'cursor', 'codex']
+export const AI_NAME: Record<Ai, string> = { claude: 'Claude Code', cursor: 'Cursor', codex: 'Codex' }
+
+export type ItemKind = 'skill' | 'agent' | 'command' | 'plugin' | 'mcp' | 'rule' | 'instructions'
+export type Scope = 'user' | 'project'
+
+/**
+ * The kind as it appears in item ids, library folders and the shared manifest. These words are a contract with the
+ * manager's controller, which reads the same files, so they stay as they were first written.
+ */
+export const KIND_SEGMENT: Record<ItemKind, string> = {
+  skill: 'skill',
+  agent: 'agente',
+  command: 'comando',
+  plugin: 'plugin',
+  mcp: 'mcp',
+  rule: 'regra',
+  instructions: 'instrucoes',
+}
+
+/** The id segment of a project item ("claude:projeto:skill:x"). Part of the same contract. */
+export const PROJECT_SEGMENT = 'projeto'
+
+/**
+ * How to take an item out of the context without deleting anything:
+ * - file: moves the file or folder to the library;
+ * - json: takes the entry (for example mcpServers.name) out of the file and keeps it in the library;
+ * - toml: sets enabled = false in the table (Codex accepts it) and keeps the previous value;
+ * - flag: writes false to the key (Claude Code enabledPlugins) and keeps the previous value.
+ */
+export type Lever =
+  | { mode: 'file'; path: string }
+  | { mode: 'json'; file: string; key: string[] }
+  | { mode: 'toml'; file: string; table: string[] }
+  | { mode: 'flag'; file: string; key: string[] }
+
+/** A part of a plugin (skill, agent or command) that can be found and loaded on its own. */
+export interface PluginPart {
+  id: string
+  kind: 'skill' | 'agent' | 'command'
+  name: string
+  description: string
+  file: string
+}
+
+export interface ContextItem {
+  /** "ai:kind:name" (in the project, "ai:projeto:kind:name"), with the kind segment of KIND_SEGMENT. */
+  id: string
+  ai: Ai
+  kind: ItemKind
+  name: string
+  description: string
+  scope: Scope
+  /** The item's file or folder (or the configuration file, for MCP servers and plugins). */
+  path: string
+  /** Loads in the context now. */
+  enabled: boolean
+  /** Tokens that enter every conversation (estimate, ~4 characters per token). 0 when off. */
+  tokens: number
+  /** What it would cost in every conversation if it were on (equal to tokens when it is on). */
+  cost?: number
+  /** Tokens with everything loaded (MCP: the full tool schemas). */
+  fullTokens?: number
+  /** MCP server not measured yet: the cost is an average estimate. */
+  estimated?: boolean
+  tags: string[]
+  /** Can go to the library (user items only; never the router or the connector). */
+  manageable: boolean
+  /** Why it is not manageable, or why it always stays on. */
+  reason?: string
+  /** Stored in the library. */
+  inLibrary?: boolean
+  lever?: Lever
+  /** File with the instructions (SKILL.md, the agent's or command's .md). */
+  instructionsFile?: string
+  /** Plugin: what comes inside. */
+  parts?: PluginPart[]
+  /** Plugin with hooks: turning it off would change behavior, so profiles keep it on. */
+  hasHooks?: boolean
+  /** MCP: tool names, when measured. */
+  tools?: string[]
+  /** The item's id in a catalog, when recognized. */
+  catalogId?: string
+}
+
+/** An item stored in the library, with the way back. */
+export interface StoredItem {
+  id: string
+  ai: Ai
+  kind: ItemKind
+  name: string
+  description: string
+  tags: string[]
+  /** What the item costs when on, in every conversation. */
+  tokens: number
+  /** MCP: the full schemas. */
+  fullTokens?: number
+  lever: Lever
+  /** Where it went in the library (file, folder or the copy of the configuration). */
+  storedPath: string | null
+  /** toml and flag: the previous value (null = the key did not exist). */
+  previous?: unknown
+  instructionsFile?: string
+  catalogId?: string
+  at: string
+}
+
+/** Something the controller created (the router and the connector registration), removed on restore. */
+export interface CreatedEntry {
+  ai: Ai
+  lever: Lever
+  /** The content written: it is removed only if it is still the same. */
+  value: unknown
+  /** The file, or the parent key (mcpServers), did not exist: they go too if they end up empty. */
+  newlyCreated?: { file: boolean; parent: boolean }
+}
+
+export interface ProfileState {
+  active: string
+  /** Ids that were in the library before the first profile: restoring goes back to this. */
+  before: string[]
+  at: string
+}
+
+export interface Manifest {
+  version: 1
+  stored: StoredItem[]
+  created: CreatedEntry[]
+  profiles: Partial<Record<Ai, ProfileState>>
+  /** The key order of the objects connectors left ("file#mcpServers"), so the way back keeps the file the same. */
+  keyOrders?: Record<string, string[]>
+  /**
+   * Entries on disk this code cannot decode (for example a lever mode a later manager version added). They are never
+   * used, and a rewrite of the manifest puts them back unchanged, so their records and library copies are not lost.
+   */
+  opaque?: { stored: unknown[]; created: unknown[] }
+}
+
+export interface Profile {
+  id: string
+  name: string
+  description: string
+  /** Task words that pull the profile and its items. */
+  keywords: string[]
+  /** Catalog categories (cats) that belong to the profile. */
+  categories: string[]
+  /** Catalog ids of the theme's packs. */
+  catalogItems: string[]
+  /** Ids or names that always / never belong. */
+  include: string[]
+  exclude: string[]
+}
+
+/** perfis.json: the person's profiles (over the defaults) and what always stays on. */
+export interface ProfilesConfig {
+  version: 1
+  pinned: string[]
+  profiles: Record<string, Partial<Profile>>
+}
+
+/** The id of an item, with the contract segments for the kind and the project scope. */
+export const itemId = (ai: Ai, kind: ItemKind, name: string, scope: Scope): string =>
+  scope === 'project' ? `${ai}:${PROJECT_SEGMENT}:${KIND_SEGMENT[kind]}:${name}` : `${ai}:${KIND_SEGMENT[kind]}:${name}`

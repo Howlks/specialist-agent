@@ -1,15 +1,15 @@
 # Security
 
-The Specialist Agent controller moves files and edits the configuration of other tools (Claude Code, Cursor, Codex) on your computer, so any flaw matters. Thank you for reporting with care.
+The Specialist Context controller moves files and edits the configuration of other tools (Claude Code, Cursor, Codex) on your computer, so any flaw matters. Thank you for reporting with care.
 
 ## How to report
 
 **Do not open a public issue.**
 
 1. Prefer GitHub's private report: **Security > Report a vulnerability** in this repository.
-2. If that is not available, email **hello@howlks.com** with the subject "Security: Specialist Agent".
+2. If that is not available, email **hello@howlks.com** with the subject "Security: Specialist Context".
 
-Tell us what happens, the steps to reproduce, the version (`specialist-agent versao`) and your system. Do not send other people's personal data.
+Tell us what happens, the steps to reproduce, the version (`specialist-context version`) and your system. Do not send other people's personal data.
 
 ## What to expect
 
@@ -29,10 +29,4 @@ Out of scope: flaws in third-party skills, plugins or MCP servers the controller
 
 ## Supported versions
 
-Only the latest 4.x release receives fixes.
-
----
-
-## Em português
-
-**Não abra issue pública.** Use o relato privado do GitHub (**Security > Report a vulnerability**) ou escreva para **hello@howlks.com** com o assunto "Segurança: Specialist Agent". Respondemos em até 7 dias, combinamos o prazo de correção com você e damos o crédito, se quiser. Só a versão 4.x mais nova recebe correções.
+Only the latest release receives fixes.

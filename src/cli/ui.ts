@@ -1,15 +1,15 @@
-// Saída no terminal: cores, formatação no idioma do processo e perguntas.
+// Terminal output: colors, formatting in the process language and questions.
 import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { norm } from '../core/text.ts'
-import { idioma } from '../core/idioma.ts'
-import { t } from '../core/textos.ts'
+import { language } from '../core/language.ts'
+import { t } from '../core/texts.ts'
 
 export { norm } from '../core/text.ts'
 
-export const BRAND = 'Specialist Agent'
-export const CLI = 'specialist-agent'
+export const BRAND = 'Specialist Context'
+export const CLI = 'specialist-context'
 
 const colorOn = (() => {
   const env = process.env
@@ -31,18 +31,18 @@ export const c = {
 export const say = (line = '') => console.log(line)
 export const fail = (line: string) => console.error(c.red(line))
 
-/** O local das datas e números: o idioma do processo. */
-const local = () => (idioma() === 'pt' ? 'pt-BR' : 'en-US')
+/** The locale of dates and numbers: the process language. */
+const locale = () => (language() === 'pt' ? 'pt-BR' : 'en-US')
 
-export const fmtStars = (n: unknown) => new Intl.NumberFormat(local(), { notation: 'compact', maximumFractionDigits: 1 }).format(Number(n) || 0)
+export const fmtStars = (n: unknown) => new Intl.NumberFormat(locale(), { notation: 'compact', maximumFractionDigits: 1 }).format(Number(n) || 0)
 
 export function relTime(iso: string | null | undefined, now = Date.now()): string {
   const ms = Date.parse(String(iso))
-  if (Number.isNaN(ms)) return t().semData
-  const rtf = new Intl.RelativeTimeFormat(local(), { numeric: 'always' })
+  if (Number.isNaN(ms)) return t().noDate
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'always' })
   const d = (ms - now) / 864e5
   const a = Math.abs(d)
-  if (a < 1) return t().hoje
+  if (a < 1) return t().today
   if (a < 45) return rtf.format(Math.round(d), 'day')
   if (a < 365) return rtf.format(Math.round(d / 30.4), 'month')
   return rtf.format(Math.round(d / 365), 'year')
@@ -52,11 +52,11 @@ export const daysAgo = (iso: string, now = Date.now()) => (now - Date.parse(iso)
 
 export function fmtDate(iso: string | null | undefined): string {
   const ms = Date.parse(String(iso))
-  if (Number.isNaN(ms)) return String(iso || t().semData)
-  return new Date(ms).toLocaleDateString(local(), { timeZone: 'UTC' })
+  if (Number.isNaN(ms)) return String(iso || t().noDate)
+  return new Date(ms).toLocaleDateString(locale(), { timeZone: 'UTC' })
 }
 
-/** Mostra caminhos da pasta do usuário como ~ para ficar mais curto. */
+/** Shows paths in the user's home folder as ~ to keep them short. */
 export function tilde(p: string): string {
   const h = homedir()
   if (p === h) return '~'
@@ -68,7 +68,7 @@ function termWidth(): number {
   return Math.max(60, Math.min(110, cols))
 }
 
-/** Quebra um texto longo em linhas, com recuo. */
+/** Wraps a long text in lines, with indentation. */
 export function wrap(text: unknown, indent = 4, max = termWidth()): string {
   const room = Math.max(30, max - indent)
   const lines: string[] = []
@@ -85,7 +85,7 @@ export function wrap(text: unknown, indent = 4, max = termWidth()): string {
   return lines.map((l) => ' '.repeat(indent) + l).join('\n')
 }
 
-/** Linha "rótulo  valor" com o rótulo alinhado. */
+/** A "label  value" line with the label aligned. */
 export function field(label: string, value: unknown, pad = 16): void {
   if (value === undefined || value === null || value === '') return
   const first = '  ' + c.dim(label.padEnd(pad))
@@ -97,7 +97,7 @@ export function isInteractive(): boolean {
   return !!(process.stdin && process.stdin.isTTY && process.stdout && process.stdout.isTTY)
 }
 
-/** Pergunta no terminal. Se a entrada acabar sem resposta, devolve vazio. */
+/** Asks in the terminal. If the input ends without an answer, returns empty. */
 export function ask(question: string): Promise<string> {
   return new Promise((resolve) => {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
@@ -120,7 +120,7 @@ export function ask(question: string): Promise<string> {
 
 export const isYes = (a: unknown) => /^(s|sim|y|yes)$/.test(norm(a))
 
-/** Mostra um comando de forma copiável, com aspas onde precisa. */
+/** Shows a command in a copyable way, with quotes where needed. */
 export function quoteArg(a: unknown): string {
   const s = String(a)
   if (/^[\w@%+=:,./\\~-]+$/.test(s)) return s

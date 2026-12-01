@@ -1,0 +1,173 @@
+// The library API of specialist-context: the context controller for other programs (the manager uses it in place of
+// its own copy). The CLI and the MCP connector are built on the same functions.
+//
+// Node only: the controller reads and writes the AI configuration folders and ~/.specialist-agent.
+
+// --- the controller
+export {
+  createController,
+  LibraryError,
+  HOME_FOLDER,
+  PROFILES_FILE,
+  type Controller,
+  type ControllerOptions,
+  type Summary,
+  type Recommendation,
+  type Change,
+  type ChangeResult,
+  type AutoResult,
+  type Match,
+  type StoreOptions,
+} from './core/node/controller/controller.ts'
+
+// --- types shared by every part
+export {
+  AIS,
+  AI_NAME,
+  KIND_SEGMENT,
+  PROJECT_SEGMENT,
+  itemId,
+  type Ai,
+  type ItemKind,
+  type Scope,
+  type Lever,
+  type PluginPart,
+  type ContextItem,
+  type StoredItem,
+  type CreatedEntry,
+  type ProfileState,
+  type Manifest,
+  type Profile,
+  type ProfilesConfig,
+} from './core/controller/types.ts'
+export type { Catalog, CatalogItem, Pack, InstallSpec, OS } from './core/types.ts'
+
+// --- the AI adapters
+export {
+  fingerprint,
+  isProtected,
+  serverCommand,
+  skillsIn,
+  markdownsIn,
+  instructionsIn,
+  mcpItem,
+  mcpItemsFromJson,
+  routerIn,
+  type Adapter,
+  type Environment,
+  type Env,
+  type McpConfig,
+  type RouterPlan,
+  type SkillsOptions,
+  type MarkdownOptions,
+  type McpOptions,
+} from './core/node/controller/adapter.ts'
+export { createClaudeAdapter, claudePaths } from './core/node/controller/claude.ts'
+export { createCursorAdapter, cursorPaths, ruleCost } from './core/node/controller/cursor.ts'
+export { createCodexAdapter, codexPaths } from './core/node/controller/codex.ts'
+
+// --- the library and the shared home-folder format
+export { createLibrary, writeJsonLike, LIBRARY_FOLDER, MANIFEST_FILE, type Library } from './core/node/controller/library.ts'
+export {
+  MANIFEST_VERSION,
+  manifestFromDisk,
+  manifestToDisk,
+  profilesConfigFromDisk,
+  withPinned,
+  autoStateFromDisk,
+  autoStateToDisk,
+  measurementsFromDisk,
+  measurementsToDisk,
+  kindFromDisk,
+  kindToDisk,
+  leverFromDisk,
+  leverToDisk,
+  type AutoState,
+  type Measurements,
+} from './core/node/controller/store-format.ts'
+export {
+  FileError,
+  ChangedMeanwhileError,
+  SourceLeftError,
+  checkUnchanged,
+  move,
+  readConfigJson,
+  readJson,
+  readText,
+  readTextStrict,
+  writeConfig,
+  writeJson,
+  writeText,
+  type MoveOps,
+  type OperationBackups,
+  type WriteOptions,
+} from './core/node/controller/files.ts'
+// Deleting and copying folders safely on Windows paths with non-ASCII letters, and the MCP servers of a Claude Code plugin.
+export { remove } from './core/node/controller/remove.ts'
+export { copyTree, fsyncFile, fsyncFolder, type CopyOptions } from './core/node/controller/copy.ts'
+export { pluginServers, serversOfMcpFile } from './core/node/controller/plugin-servers.ts'
+
+// --- profiles
+export {
+  defaultProfiles,
+  mergeProfiles,
+  findProfile,
+  matches,
+  suggestProfile,
+  confidentProfile,
+  profileScore,
+  PROFILE_ALIASES,
+  AUTO_MIN_SCORE,
+  AUTO_MARGIN,
+  AUTO_MIN_TERMS,
+  type ProfileCandidate,
+} from './core/controller/profiles.ts'
+
+// --- automatic mode
+export { readAutoState, writeAutoState, inCooldown, withLock, AUTO_FILE, LOCK_FILE } from './core/node/controller/auto.ts'
+
+// --- measuring MCP servers and token cost
+export { measureServer, measureAll, readMeasurements, MEASUREMENTS_FILE } from './core/node/controller/measure.ts'
+export {
+  estimateTokens,
+  listingCost,
+  toolCost,
+  fullMcpCost,
+  mcpNamesCost,
+  formatTokens,
+  CHARS_PER_TOKEN,
+  SKILL_DESCRIPTION_LIMIT,
+  UNMEASURED_MCP,
+  type McpTool,
+} from './core/controller/tokens.ts'
+
+// --- the router, the connector names and the old names
+export { ROUTER_NAME, SERVER_NAME, SERVER_ARGS, LEGACY_ROUTER_NAME, LEGACY_SERVER_NAME, ROUTER_DESCRIPTION, routerSkill, routerRule } from './core/controller/router.ts'
+export { LEGACY_ROUTER_MARKER, isLegacyRouterEntry, isLegacyServerEntry, isOwnLegacyRouter, ownLegacyEntries } from './core/controller/legacy.ts'
+
+// --- the per-message hook
+export {
+  HOOK_COMMAND,
+  PORTABLE_HOOK_COMMAND,
+  UNDO_COMMAND,
+  MAX_HOOK_CONTEXT,
+  AUTO_COOLDOWN_MIN,
+  hookPrompt,
+  hookContext,
+  hookOutput,
+  autoContext,
+  undoCommand,
+  type Suggestion,
+} from './core/controller/hook.ts'
+export { hookState, setHook, type HookState } from './core/node/controller/hook.ts'
+
+// --- ranking, front matter, TOML, server descriptions and the catalog link
+export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'
+export { parseFrontmatter, asText, firstLine, type Frontmatter, type FrontmatterValue } from './core/controller/frontmatter.ts'
+export { parseToml, setKey, appendTable, removeTable, tableByPath, keyParts, tomlKey, type TomlTable } from './core/controller/toml.ts'
+export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf } from './core/controller/mcp-description.ts'
+export { createCatalogLinker, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
+
+// --- texts and language
+export { t, type Texts } from './core/texts.ts'
+export { language, type Language } from './core/language.ts'
