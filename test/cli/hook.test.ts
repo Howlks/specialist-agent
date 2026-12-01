@@ -45,7 +45,7 @@ describe('suggest --hook: format and silence', { timeout: 60000 }, () => {
     expect(text).toContain('claude:skill:remotion-video')
     expect(text).toContain('load_skill')
     expect(text).toContain('activate_profile')
-    expect(text).toContain('specialist-agent')
+    expect(text).toContain('specialist-context')
     expect(text).toMatch(/Suggested profile: video/)
     expect(output).not.toContain('\n')
   })
@@ -204,15 +204,36 @@ describe('hook on, off and status', { timeout: 60000 }, () => {
     expect(run(home, ['hook', 'status']).out).toContain('is not on')
   })
 
-  it('a hook entry with the old Portuguese command counts as ours and goes with off', () => {
+  it('a hook entry with the Portuguese option names counts as ours and goes with off', () => {
     const home = makeHome()
     const s = readSettings(home)
-    const old = `node -e "require('child_process').spawnSync('specialist-agent sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})"`
-    s.hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: old }] }] }
+    const pt = `node -e "require('child_process').spawnSync('specialist-context sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})"`
+    s.hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: pt }] }] }
     write(settingsOf(home), s)
     expect(run(home, ['hook', 'status']).out).toContain('Hook turned on')
     expect(run(home, ['hook', 'off', '--yes']).code).toBe(0)
     expect(readSettings(home).hooks).toBeUndefined()
+  })
+
+  it('the entry an older build wrote with the old command is replaced by on and removed by off; other tools stay', () => {
+    const home = makeHome()
+    const s = readSettings(home)
+    const old = `node -e "require('child_process').spawnSync('specialist-agent sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})"`
+    const other = { hooks: [{ type: 'command', command: 'echo specialist-agent-like but another tool' }] }
+    s.hooks = { UserPromptSubmit: [other, { hooks: [{ type: 'command', command: old }] }] }
+    write(settingsOf(home), s)
+    const status = run(home, ['hook', 'status']).out
+    expect(status).toContain('is not on')
+    expect(status).toContain('old command')
+    expect(run(home, ['hook', 'on', '--yes']).code).toBe(0)
+    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([other, { hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }])
+    expect(run(home, ['hook', 'on', '--yes']).out).toContain('already on')
+    // off with only the old entry also removes it
+    const s2 = readSettings(home)
+    s2.hooks.UserPromptSubmit = [other, { hooks: [{ type: 'command', command: old }] }]
+    write(settingsOf(home), s2)
+    expect(run(home, ['hook', 'off', '--yes']).code).toBe(0)
+    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([other])
   })
 
   it('without other hooks, off brings the file back to what it was (without the hooks key)', () => {
@@ -267,11 +288,11 @@ describe('hook on, off and status', { timeout: 60000 }, () => {
     expect(existsSync(settingsOf(home) + '.sa-bak')).toBe(false)
   })
 
-  it('with the specialist-agent plugin installed and on, on does not write (the hook comes from it)', () => {
+  it('with the specialist-context plugin installed and on, on does not write (the hook comes from it)', () => {
     const home = makeHome()
     const list = join(home.home, '.claude', 'plugins', 'installed_plugins.json')
     const installed = JSON.parse(readFileSync(list, 'utf8'))
-    installed.plugins['specialist-agent@specialist-agent'] = [{ scope: 'user', installPath: join(home.cache, 'sa'), version: '1.0.0' }]
+    installed.plugins['specialist-context@specialist-context'] = [{ scope: 'user', installPath: join(home.cache, 'sa'), version: '1.0.0' }]
     write(list, installed)
     const before = snapshot(home.root)
     const r = run(home, ['hook', 'on', '--yes'])
@@ -289,10 +310,10 @@ describe('hook on, off and status', { timeout: 60000 }, () => {
 })
 
 describe('the plugin hook', { timeout: 60000 }, () => {
-  const hooks = JSON.parse(readFileSync(join(ROOT, 'plugins', 'specialist-agent', 'hooks', 'hooks.json'), 'utf8'))
+  const hooks = JSON.parse(readFileSync(join(ROOT, 'plugins', 'specialist-context', 'hooks', 'hooks.json'), 'utf8'))
   const command: string = hooks.hooks.UserPromptSubmit[0].hooks[0].command
 
-  /** The environment with only the given folders on the PATH (node and, if asked, a fake specialist-agent). */
+  /** The environment with only the given folders on the PATH (node and, if asked, a fake specialist-context). */
   const envWithPath = (...folders: string[]) => {
     const env: Record<string, string | undefined> = { ...process.env }
     for (const k of Object.keys(env)) if (/^path$/i.test(k)) delete env[k]
@@ -306,23 +327,23 @@ describe('the plugin hook', { timeout: 60000 }, () => {
     expect(hooks.hooks.UserPromptSubmit[0].hooks[0].type).toBe('command')
     expect(command).toBe(PORTABLE_HOOK_COMMAND)
     expect(command).toContain(HOOK_COMMAND)
-    expect(HOOK_COMMAND).toBe('specialist-agent suggest --hook')
+    expect(HOOK_COMMAND).toBe('specialist-context suggest --hook')
   })
 
-  it('without specialist-agent on the PATH, the command exits quietly with 0', () => {
+  it('without specialist-context on the PATH, the command exits quietly with 0', () => {
     const p = spawnSync(command, { shell: true, encoding: 'utf8', env: envWithPath(dirname(process.execPath)), input: prompt('edit a video'), timeout: 30000 })
     expect(p.status).toBe(0)
     expect(p.stdout).toBe('')
   })
 
-  it('with specialist-agent on the PATH, the command calls it with suggest --hook and passes the output on', () => {
+  it('with specialist-context on the PATH, the command calls it with suggest --hook and passes the output on', () => {
     const home = makeHome()
     const fake = join(home.root, 'bin')
     mkdirSync(fake, { recursive: true })
-    if (process.platform === 'win32') writeFileSync(join(fake, 'specialist-agent.cmd'), '@echo off\r\necho ARGS:%*\r\n')
+    if (process.platform === 'win32') writeFileSync(join(fake, 'specialist-context.cmd'), '@echo off\r\necho ARGS:%*\r\n')
     else {
-      writeFileSync(join(fake, 'specialist-agent'), '#!/bin/sh\necho "ARGS:$@"\n')
-      chmodSync(join(fake, 'specialist-agent'), 0o755)
+      writeFileSync(join(fake, 'specialist-context'), '#!/bin/sh\necho "ARGS:$@"\n')
+      chmodSync(join(fake, 'specialist-context'), 0o755)
     }
     const p = spawnSync(command, { shell: true, encoding: 'utf8', env: envWithPath(fake, dirname(process.execPath)), input: prompt('x'), timeout: 30000 })
     expect(p.status).toBe(0)
@@ -334,20 +355,20 @@ describe('the plugin hook', { timeout: 60000 }, () => {
     const installedAt = join(home.cache, 'sa')
     mkdirSync(join(installedAt, 'hooks'), { recursive: true })
     mkdirSync(join(installedAt, '.claude-plugin'), { recursive: true })
-    copyFileSync(join(ROOT, 'plugins', 'specialist-agent', 'hooks', 'hooks.json'), join(installedAt, 'hooks', 'hooks.json'))
-    copyFileSync(join(ROOT, 'plugins', 'specialist-agent', '.claude-plugin', 'plugin.json'), join(installedAt, '.claude-plugin', 'plugin.json'))
+    copyFileSync(join(ROOT, 'plugins', 'specialist-context', 'hooks', 'hooks.json'), join(installedAt, 'hooks', 'hooks.json'))
+    copyFileSync(join(ROOT, 'plugins', 'specialist-context', '.claude-plugin', 'plugin.json'), join(installedAt, '.claude-plugin', 'plugin.json'))
     write(join(installedAt, 'skills', 'help', 'SKILL.md'), '---\nname: help\ndescription: Help with video tools and captions.\n---\n\nx\n')
     const list = join(home.home, '.claude', 'plugins', 'installed_plugins.json')
     const installed = JSON.parse(readFileSync(list, 'utf8'))
-    installed.plugins['specialist-agent@specialist-agent'] = [{ scope: 'user', installPath: installedAt, version: '1.0.0' }]
+    installed.plugins['specialist-context@specialist-context'] = [{ scope: 'user', installPath: installedAt, version: '1.0.0' }]
     write(list, installed)
     const ctl = controller(home)
-    const id = 'claude:plugin:specialist-agent@specialist-agent'
+    const id = 'claude:plugin:specialist-context@specialist-context'
     const item = ctl.items('claude').find((i) => i.id === id)!
     expect(item.hasHooks).toBe(true)
     expect(item.manageable).toBe(false)
     for (const profile of ['video', 'web', 'dados']) expect(ctl.profilePlan(profile, 'claude').store.map((i) => i.id)).not.toContain(id)
-    expect(() => ctl.store(['specialist-agent@specialist-agent'], { ai: 'claude' })).toThrow()
+    expect(() => ctl.store(['specialist-context@specialist-context'], { ai: 'claude' })).toThrow()
     expect(ctl.items('claude').find((i) => i.id === id)!.inLibrary).toBeFalsy()
   })
 })

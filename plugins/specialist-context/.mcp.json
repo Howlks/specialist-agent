@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "specialist-context": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "specialist-context",
+        "mcp"
+      ]
+    }
+  }
+}

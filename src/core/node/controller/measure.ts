@@ -52,7 +52,7 @@ export async function measureServer(c: McpConfig, { timeout = 20000, env = proce
           }
         }
       })
-      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'specialist-agent-meter', version: '1' } } })
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'specialist-context-meter', version: '1' } } })
     })
   } finally {
     child.stdin.end()

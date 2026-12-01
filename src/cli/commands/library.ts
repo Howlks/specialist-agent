@@ -1,4 +1,4 @@
-// specialist-agent library: stores items out of the context (~/.specialist-agent/biblioteca) and returns them on request.
+// specialist-context library: stores items out of the context (~/.specialist-agent/biblioteca) and returns them on request.
 // Nothing is deleted: each item goes with its way back in the manifest.
 import { formatTokens } from '../../core/controller/tokens.ts'
 import { AI_NAME, type Ai, type ContextItem } from '../../core/controller/types.ts'

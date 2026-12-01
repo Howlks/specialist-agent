@@ -1,12 +1,12 @@
 # Contributing
 
-Thanks for wanting to help the Specialist Agent controller. By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md).
+Thanks for wanting to help the Specialist Context controller. By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to help
 
 | I want to... | Where |
 |---|---|
-| Report a bug | A GitHub issue with the version (`specialist-agent version`), your system and the steps |
+| Report a bug | A GitHub issue with the version (`specialist-context version`), your system and the steps |
 | Suggest a feature | A GitHub issue or discussion |
 | Report a security flaw | **Never in a public issue.** See [SECURITY.md](SECURITY.md) |
 | Change code or docs | A pull request (below) |
@@ -20,7 +20,7 @@ npm install
 npm run cli -- context    # run the terminal from the source
 npm test                  # run the tests
 npm run typecheck         # check the types
-npm run build             # build dist/specialist-agent.mjs
+npm run build             # build dist/specialist-context.mjs
 ```
 
 Tests use a temporary fake home folder. They must never touch the real `~/.claude`, `~/.cursor`, `~/.codex` or `~/.specialist-agent`.

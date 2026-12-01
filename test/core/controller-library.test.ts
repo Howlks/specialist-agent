@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseToml, tableByPath } from '../../src/core/controller/toml.ts'
+import { appendTable, parseToml, tableByPath } from '../../src/core/controller/toml.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { measureServer } from '../../src/core/node/controller/measure.ts'
 import { makeHome, snapshot, write } from './fake-home.ts'
@@ -40,8 +40,8 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(summary.library.items).toBe(3)
     expect(r!.savings).toBeGreaterThan(0)
     // The router came in with the server.
-    expect(existsSync(join(home.home, '.claude', 'skills', 'specialist-roteador', 'SKILL.md'))).toBe(true)
-    expect(json(join(home.home, '.claude.json')).mcpServers['specialist-agent'].args).toContain('--compact')
+    expect(existsSync(join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md'))).toBe(true)
+    expect(json(join(home.home, '.claude.json')).mcpServers['specialist-context'].args).toContain('--compact')
     const [d] = ctl.unstore([], { ai: 'claude', all: true })
     expect(ids(d!.enable)).toEqual(['claude:agente:game-designer', 'claude:comando:deploy', 'claude:skill:remotion-video'])
     // Empty library: the router and the server go, and everything is as before, byte by byte.
@@ -80,8 +80,8 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(tableByPath(parseToml(toml), ['mcp_servers', 'blender'])!.values.enabled).toBe(false)
     expect(toml).toContain('# servers')
     // The Codex router: a skill in ~/.agents/skills and the server table.
-    expect(tableByPath(parseToml(toml), ['mcp_servers', 'specialist-agent'])!.values.args).toContain('--compact')
-    expect(existsSync(join(home.home, '.agents', 'skills', 'specialist-roteador', 'SKILL.md'))).toBe(true)
+    expect(tableByPath(parseToml(toml), ['mcp_servers', 'specialist-context'])!.values.args).toContain('--compact')
+    expect(existsSync(join(home.home, '.agents', 'skills', 'specialist-context-router', 'SKILL.md'))).toBe(true)
     ctl.unstore(['codex:mcp:blender'])
     expect(snap()).toEqual(before)
   })
@@ -91,7 +91,7 @@ describe('library: store and return', { timeout: 30000 }, () => {
     const before = snap()
     ctl.store(['figma', 'cursor-web'], { ai: 'cursor' })
     expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers.figma).toBeUndefined()
-    expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers['specialist-agent']).toBeTruthy()
+    expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers['specialist-context']).toBeTruthy()
     ctl.unstore([], { ai: 'cursor', all: true })
     expect(snap()).toEqual(before)
   })
@@ -99,7 +99,7 @@ describe('library: store and return', { timeout: 30000 }, () => {
   it('does not touch what is not manageable and does not overwrite whoever took the place', () => {
     const { home, ctl } = fresh()
     expect(() => ctl.store(['claude:projeto:skill:proj-skill'], { ai: 'claude' })).toThrow(/Could not find/)
-    expect(() => ctl.store(['specialist-roteador'], { ai: 'claude' })).toThrow(/Could not find/)
+    expect(() => ctl.store(['specialist-context-router'], { ai: 'claude' })).toThrow(/Could not find/)
     ctl.store(['frontend-ui'], { ai: 'claude' })
     write(join(home.home, '.claude', 'skills', 'frontend-ui', 'SKILL.md'), 'another version')
     const [r] = ctl.unstore(['frontend-ui'], { ai: 'claude' })
@@ -391,12 +391,12 @@ describe('configuration: never lose it and always have a way back (R1, R2)', { t
     const { home, ctl } = fresh()
     const mcp = join(home.home, '.cursor', 'mcp.json')
     writeFileSync(mcp, '{ "mcpServers": // x\n }')
-    expect(() => ctl.library.create({ ai: 'cursor', lever: { mode: 'json', file: mcp, key: ['mcpServers', 'specialist-agent'] }, value: { command: 'npx' } })).toThrow(mcp)
+    expect(() => ctl.library.create({ ai: 'cursor', lever: { mode: 'json', file: mcp, key: ['mcpServers', 'specialist-context'] }, value: { command: 'npx' } })).toThrow(mcp)
     expect(read(mcp)).toBe('{ "mcpServers": // x\n }')
     const toml = join(home.home, '.codex', 'config.toml')
     rmSync(toml)
     mkdirSync(toml)
-    expect(() => ctl.library.create({ ai: 'codex', lever: { mode: 'toml', file: toml, table: ['mcp_servers', 'specialist-agent'] }, value: { command: 'npx' } })).toThrow(toml)
+    expect(() => ctl.library.create({ ai: 'codex', lever: { mode: 'toml', file: toml, table: ['mcp_servers', 'specialist-context'] }, value: { command: 'npx' } })).toThrow(toml)
     expect(ctl.library.read().created).toEqual([])
   })
 
@@ -516,7 +516,7 @@ describe('store and return without --ai check the targets as with a single AI (R
 describe('the npx server registration on Windows (R14) and the secret out of the description (R16)', { timeout: 30000 }, () => {
   const read = (p: string) => readFileSync(p, 'utf8')
   const withOs = (home: ReturnType<typeof fresh>['home'], os: 'win' | 'linux') => createController({ home: home.home, project: home.project, env: {}, os, catalog, now: NOW })
-  const WIN_ARGS = ['/c', 'npx', '-y', 'specialist-agent', 'mcp', '--compact']
+  const WIN_ARGS = ['/c', 'npx', '-y', 'specialist-context', 'mcp', '--compact']
 
   it('the npx registration the controller created becomes cmd /c npx; the manifest follows and removal still finds it', () => {
     const { home } = fresh()
@@ -525,12 +525,12 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     linux.ensureRouter('codex')
     const cursorMcp = join(home.home, '.cursor', 'mcp.json')
     const toml = join(home.home, '.codex', 'config.toml')
-    expect(json(cursorMcp).mcpServers['specialist-agent'].command).toBe('npx')
+    expect(json(cursorMcp).mcpServers['specialist-context'].command).toBe('npx')
     const win = withOs(home, 'win')
     win.ensureRouter('cursor')
     win.ensureRouter('codex')
-    expect(json(cursorMcp).mcpServers['specialist-agent']).toEqual({ command: 'cmd', args: WIN_ARGS })
-    const table = tableByPath(parseToml(read(toml)), ['mcp_servers', 'specialist-agent'])!
+    expect(json(cursorMcp).mcpServers['specialist-context']).toEqual({ command: 'cmd', args: WIN_ARGS })
+    const table = tableByPath(parseToml(read(toml)), ['mcp_servers', 'specialist-context'])!
     expect(table.values.command).toBe('cmd')
     expect(table.values.args).toEqual(WIN_ARGS)
     expect(read(toml)).toContain('# servers')
@@ -542,7 +542,7 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     // Everything the controller created goes, in the new format, and the files are back to what they were.
     const r = win.library.removeCreated('cursor')
     expect(r.removed.length).toBeGreaterThan(0)
-    expect(json(cursorMcp).mcpServers['specialist-agent']).toBeUndefined()
+    expect(json(cursorMcp).mcpServers['specialist-context']).toBeUndefined()
   })
 
   it("an npx registration the person created or changed stays as it is", () => {
@@ -550,16 +550,16 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     const cursorMcp = join(home.home, '.cursor', 'mcp.json')
     const toml = join(home.home, '.codex', 'config.toml')
     // Nothing in the manifest: the registration is the person's.
-    writeFileSync(cursorMcp, JSON.stringify({ mcpServers: { 'specialist-agent': { command: 'npx', args: ['-y', 'specialist-agent', 'mcp'] } } }))
+    writeFileSync(cursorMcp, JSON.stringify({ mcpServers: { 'specialist-context': { command: 'npx', args: ['-y', 'specialist-context', 'mcp'] } } }))
     withOs(home, 'win').ensureRouter('cursor')
-    expect(json(cursorMcp).mcpServers['specialist-agent']).toEqual({ command: 'npx', args: ['-y', 'specialist-agent', 'mcp'] })
+    expect(json(cursorMcp).mcpServers['specialist-context']).toEqual({ command: 'npx', args: ['-y', 'specialist-context', 'mcp'] })
     // The controller created it, the person changed it later: it stays.
     rmSync(cursorMcp)
     withOs(home, 'linux').ensureRouter('cursor')
-    const edited = { command: 'npx', args: ['-y', 'specialist-agent', 'mcp', '--compact', '--extra'] }
-    writeFileSync(cursorMcp, JSON.stringify({ mcpServers: { 'specialist-agent': edited } }))
+    const edited = { command: 'npx', args: ['-y', 'specialist-context', 'mcp', '--compact', '--extra'] }
+    writeFileSync(cursorMcp, JSON.stringify({ mcpServers: { 'specialist-context': edited } }))
     withOs(home, 'win').ensureRouter('cursor')
-    expect(json(cursorMcp).mcpServers['specialist-agent']).toEqual(edited)
+    expect(json(cursorMcp).mcpServers['specialist-context']).toEqual(edited)
     withOs(home, 'linux').ensureRouter('codex')
     writeFileSync(toml, read(toml).replace('"--compact"', '"--compact", "--extra"'))
     const before = read(toml)
@@ -628,20 +628,115 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     const file = join(home.home, '.claude.json')
     const build = (args: string[]) => {
       const cfg = json(file)
-      cfg.mcpServers['specialist-agent'] = { type: 'stdio', command: 'npx', args }
+      cfg.mcpServers['specialist-context'] = { type: 'stdio', command: 'npx', args }
       writeFileSync(file, JSON.stringify(cfg))
       const ctl = withOs(home, 'linux')
       return ctl.recommendations(ctl.context(['claude'])).filter((r) => /--compact/.test(r.text))
     }
-    expect(build(['-y', 'specialist-agent', 'mcp'])).toHaveLength(1)
-    expect(build(['-y', 'specialist-agent', 'mcp', '--compact'])).toHaveLength(0)
+    expect(build(['-y', 'specialist-context', 'mcp'])).toHaveLength(1)
+    expect(build(['-y', 'specialist-context', 'mcp', '--compact'])).toHaveLength(0)
     // The old option name still counts as compact.
-    expect(build(['-y', 'specialist-agent', 'mcp', '--compacto'])).toHaveLength(0)
+    expect(build(['-y', 'specialist-context', 'mcp', '--compacto'])).toHaveLength(0)
     // On Windows the command is cmd /c npx: the configuration tells.
     const cfg = json(file)
-    cfg.mcpServers['specialist-agent'] = { type: 'stdio', command: 'cmd', args: ['/c', 'npx', '-y', 'specialist-agent', 'mcp'] }
+    cfg.mcpServers['specialist-context'] = { type: 'stdio', command: 'cmd', args: ['/c', 'npx', '-y', 'specialist-context', 'mcp'] }
     writeFileSync(file, JSON.stringify(cfg))
     const ctl = withOs(home, 'win')
     expect(ctl.recommendations(ctl.context(['claude'])).filter((r) => /--compact/.test(r.text))).toHaveLength(1)
+  })
+})
+
+describe('entries of an older build under the old names (specialist-roteador, specialist-agent)', { timeout: 30000 }, () => {
+  const OLD_DESCRIPTION = JSON.stringify('Task needs a skill, agent or tool not loaded (video, web, data, games...)? Call achar_skills (specialist-agent MCP).')
+  const body = (auto: boolean) =>
+    `# Specialist Agent: router\n\n1. Call \`achar_skills\`.\n2. Call \`carregar_skill\`.\n3. Call \`ativar_perfil\`: it changes nothing.${auto ? ' With automatic mode on, it really applies the profile and tells how to undo it.' : ''}\n`
+  const oldRouter = (auto: boolean) => `---\nname: specialist-roteador\ndescription: ${OLD_DESCRIPTION}\n---\n\n${body(auto)}`
+  const OLD_SERVER = { type: 'stdio', command: 'npx', args: ['-y', 'specialist-agent', 'mcp', '--compacto'] }
+  const OLD_CURSOR = { command: 'npx', args: ['-y', 'specialist-agent', 'mcp', '--compacto'] }
+
+  /** Writes the old router and connector entries in the three AIs and the manifest that records them as created. */
+  function withLegacy(home: ReturnType<typeof fresh>['home'], { auto = true, cursorServer = OLD_CURSOR }: { auto?: boolean; cursorServer?: object } = {}) {
+    const routerFile = join(home.home, '.claude', 'skills', 'specialist-roteador', 'SKILL.md')
+    write(routerFile, oldRouter(auto))
+    const claudeJson = join(home.home, '.claude.json')
+    const cfg = json(claudeJson)
+    cfg.mcpServers['specialist-agent'] = OLD_SERVER
+    write(claudeJson, cfg)
+    const cursorJson = join(home.home, '.cursor', 'mcp.json')
+    const cur = json(cursorJson)
+    cur.mcpServers['specialist-agent'] = cursorServer
+    write(cursorJson, cur)
+    const toml = join(home.home, '.codex', 'config.toml')
+    writeFileSync(toml, appendTable(readFileSync(toml, 'utf8'), ['mcp_servers', 'specialist-agent'], { command: 'npx', args: OLD_CURSOR.args }))
+    write(join(home.home, '.specialist-agent', 'biblioteca', 'manifesto.json'), {
+      versao: 1,
+      guardados: [],
+      criados: [
+        { ia: 'claude', alavanca: { modo: 'arquivo', caminho: routerFile }, valor: oldRouter(auto) },
+        { ia: 'claude', alavanca: { modo: 'json', arquivo: claudeJson, chave: ['mcpServers', 'specialist-agent'] }, valor: OLD_SERVER, novo: { arquivo: false, pai: false } },
+        { ia: 'cursor', alavanca: { modo: 'json', arquivo: cursorJson, chave: ['mcpServers', 'specialist-agent'] }, valor: OLD_CURSOR, novo: { arquivo: false, pai: false } },
+        { ia: 'codex', alavanca: { modo: 'toml', arquivo: toml, tabela: ['mcp_servers', 'specialist-agent'] }, valor: { command: 'npx', args: OLD_CURSOR.args }, novo: { arquivo: false, pai: false } },
+      ],
+      perfis: {},
+    })
+    return { routerFile, claudeJson, cursorJson, toml }
+  }
+
+  it('the ones this controller made go in every AI, the AI that still uses the library gets the current ones, and nothing else changes', () => {
+    const { home, ctl } = fresh()
+    const before = snapshot(home.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak') || rel.endsWith('config.toml'))
+    const tomlBefore = readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')
+    const f = withLegacy(home)
+    const [r] = ctl.store(['cursor-web'], { ai: 'cursor' })
+    expect(r!.router.filter((x) => x.startsWith('- '))).toHaveLength(4)
+    expect(existsSync(join(home.home, '.claude', 'skills', 'specialist-roteador'))).toBe(false)
+    expect(json(f.claudeJson).mcpServers['specialist-agent']).toBeUndefined()
+    expect(parseToml(readFileSync(f.toml, 'utf8')).some((x) => x.path.join('.') === 'mcp_servers.specialist-agent')).toBe(false)
+    // Cursor stores something: it gets the current router and connector. Claude Code and Codex store nothing: nothing new there.
+    expect(json(f.cursorJson).mcpServers).toMatchObject({ 'specialist-context': { command: 'npx', args: ['-y', 'specialist-context', 'mcp', '--compact'] } })
+    expect(json(f.cursorJson).mcpServers['specialist-agent']).toBeUndefined()
+    expect(existsSync(join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md'))).toBe(true)
+    expect(json(f.claudeJson).mcpServers['specialist-context']).toBeUndefined()
+    expect(ctl.library.read().created.map((c) => c.ai)).toEqual(['cursor', 'cursor'])
+    // Returning the last item takes the current ones away too, and the files are back to before the old build.
+    ctl.unstore(['cursor-web'], { ai: 'cursor' })
+    expect(snapshot(home.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak') || rel.endsWith('config.toml'))).toEqual(before)
+    expect(readFileSync(f.toml, 'utf8').trimEnd()).toBe(tomlBefore.trimEnd())
+  })
+
+  it('the Claude Code ones are replaced when Claude Code uses the library', () => {
+    const { home, ctl } = fresh()
+    const f = withLegacy(home)
+    ctl.store(['frontend-ui'], { ai: 'claude' })
+    expect(existsSync(f.routerFile)).toBe(false)
+    expect(readFileSync(join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md'), 'utf8')).toContain('name: specialist-context-router')
+    expect(json(f.claudeJson).mcpServers['specialist-agent']).toBeUndefined()
+    expect(json(f.claudeJson).mcpServers['specialist-context'].args).toEqual(['-y', 'specialist-context', 'mcp', '--compact'])
+  })
+
+  it('the ones the manager made (its router has no automatic mode) stay, and are never stored', () => {
+    const { home, ctl } = fresh()
+    const f = withLegacy(home, { auto: false })
+    ctl.store(['frontend-ui'], { ai: 'claude' })
+    expect(readFileSync(f.routerFile, 'utf8')).toBe(oldRouter(false))
+    expect(json(f.claudeJson).mcpServers['specialist-agent']).toEqual(OLD_SERVER)
+    expect(json(f.cursorJson).mcpServers['specialist-agent']).toEqual(OLD_CURSOR)
+    expect(ctl.library.read().created.filter((c) => c.lever.mode === 'json' && c.lever.key[1] === 'specialist-agent')).toHaveLength(2)
+    // The current ones come in beside them.
+    expect(json(f.claudeJson).mcpServers['specialist-context']).toBeTruthy()
+    const items = ctl.items('claude')
+    expect(items.find((i) => i.id === 'claude:skill:specialist-roteador')!.manageable).toBe(false)
+    expect(items.find((i) => i.id === 'claude:mcp:specialist-agent')!.manageable).toBe(false)
+    expect(() => ctl.store(['specialist-roteador'], { ai: 'claude' })).toThrow(/Could not find/)
+  })
+
+  it('an old entry the person changed afterwards stays as it is', () => {
+    const { home, ctl } = fresh()
+    const edited = { command: 'npx', args: ['-y', 'specialist-agent', 'mcp', '--compacto', '--extra'] }
+    const f = withLegacy(home, { cursorServer: edited })
+    const [r] = ctl.store(['frontend-ui'], { ai: 'claude' })
+    expect(json(f.cursorJson).mcpServers['specialist-agent']).toEqual(edited)
+    expect(r!.router.filter((x) => x.startsWith('- '))).toHaveLength(3)
+    expect(ctl.library.read().created.some((c) => c.ai === 'cursor')).toBe(false)
   })
 })

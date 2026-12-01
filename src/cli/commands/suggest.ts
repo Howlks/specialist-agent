@@ -1,4 +1,4 @@
-// specialist-agent suggest: says the profile and the stored items that fit a task. With --hook, it answers in the
+// specialist-context suggest: says the profile and the stored items that fit a task. With --hook, it answers in the
 // format of the Claude Code UserPromptSubmit event. Read only (library, profiles and what the adapter already reads):
 // no network, no server measuring, no history, and it never changes the disk, except with automatic mode turned on by
 // the person (`auto on`): then the hook applies the high-confidence profile by itself (see applyAuto).

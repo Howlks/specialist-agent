@@ -1,4 +1,4 @@
-# Specialist Agent
+# Specialist Context
 
 **Take what the task does not use out of your AI's context.** A free, open-source context controller for Claude Code, Cursor and Codex.
 
@@ -18,14 +18,14 @@ Nothing is deleted: every stored item keeps a way back, and `profile --restore` 
 Run it with no install:
 
 ```bash
-npx specialist-agent
+npx specialist-context
 ```
 
 Or add it to Claude Code as a plugin:
 
 ```text
 /plugin marketplace add Howlks/specialist-agent
-/plugin install specialist-agent@specialist-agent
+/plugin install specialist-context@specialist-context
 ```
 
 Requires Node.js 20 or newer. The plugin registers the MCP connector and a per-message hook (see [The per-message hook](#the-per-message-hook)); the commands below come from the npm package.
@@ -36,23 +36,23 @@ The terminal messages and the MCP tool descriptions come in English or Portugues
 
 | Command | What it does |
 |---|---|
-| `specialist-agent context` | Shows what each AI loads in every conversation and the token cost, and where to save. `--measure` measures MCP servers for real. |
-| `specialist-agent library store <items>` | Takes items out of the context (ids from `context`). `return` puts them back. |
-| `specialist-agent profile <name>` | Keeps on only what the task uses. `--simulate` previews, `--restore` undoes. |
-| `specialist-agent suggest <task>` | Says the profile and up to 5 stored items that fit the task. Says nothing if none fits. Read only. |
-| `specialist-agent hook on\|off\|status` | Turns the per-message hook on or off in `~/.claude/settings.json` (asks first; `--yes` confirms in advance). |
-| `specialist-agent auto on\|off\|status` | Automatic mode: when on, the hook applies a profile by itself, with high confidence only (asks first; `--yes` confirms in advance). Off by default. |
-| `specialist-agent mcp` | The MCP connector (stdio). `--compact` shortens descriptions and answers. |
-| `specialist-agent help [command]` | Help. |
-| `specialist-agent version` | Version. |
+| `specialist-context context` | Shows what each AI loads in every conversation and the token cost, and where to save. `--measure` measures MCP servers for real. |
+| `specialist-context library store <items>` | Takes items out of the context (ids from `context`). `return` puts them back. |
+| `specialist-context profile <name>` | Keeps on only what the task uses. `--simulate` previews, `--restore` undoes. |
+| `specialist-context suggest <task>` | Says the profile and up to 5 stored items that fit the task. Says nothing if none fits. Read only. |
+| `specialist-context hook on\|off\|status` | Turns the per-message hook on or off in `~/.claude/settings.json` (asks first; `--yes` confirms in advance). |
+| `specialist-context auto on\|off\|status` | Automatic mode: when on, the hook applies a profile by itself, with high confidence only (asks first; `--yes` confirms in advance). Off by default. |
+| `specialist-context mcp` | The MCP connector (stdio). `--compact` shortens descriptions and answers. |
+| `specialist-context help [command]` | Help. |
+| `specialist-context version` | Version. |
 
 Use `--ai claude`, `--ai cursor`, `--ai codex` or `--ai all` to pick the AI. Examples:
 
 ```bash
-specialist-agent context
-specialist-agent profile video --simulate
-specialist-agent library store playwright --ai claude
-specialist-agent profile --restore
+specialist-context context
+specialist-context profile video --simulate
+specialist-context library store playwright --ai claude
+specialist-context profile --restore
 ```
 
 ## The MCP connector
@@ -67,20 +67,20 @@ Three tools, all local, with no network and no model:
 
 ## The per-message hook
 
-In Claude Code, a `UserPromptSubmit` hook runs `specialist-agent suggest --hook` on every message. It reads the message, and when a stored item or a profile fits, it hands the AI a short note (at most 600 characters) with the ids, so the AI can call `load_skill` or `activate_profile`. When nothing fits it says nothing, and it never blocks your message: on any error it exits with 0 and no output. It reads only local files (no network) and changes the disk only if you turned on automatic mode (see below).
+In Claude Code, a `UserPromptSubmit` hook runs `specialist-context suggest --hook` on every message. It reads the message, and when a stored item or a profile fits, it hands the AI a short note (at most 600 characters) with the ids, so the AI can call `load_skill` or `activate_profile`. When nothing fits it says nothing, and it never blocks your message: on any error it exits with 0 and no output. It reads only local files (no network) and changes the disk only if you turned on automatic mode (see below).
 
-- With the plugin, the hook is already there. If `specialist-agent` is not on your `PATH` it exits quietly, so the plugin hook needs the package installed: `npm i -g specialist-agent`.
-- Without the plugin, run `specialist-agent hook on` (after `npm i -g specialist-agent`). It adds only the hook entry to `~/.claude/settings.json`, keeps a `.sa-bak` copy, and asks you to confirm. `hook off` removes it. An unreadable `settings.json` is never rewritten.
+- With the plugin, the hook is already there. If `specialist-context` is not on your `PATH` it exits quietly, so the plugin hook needs the package installed: `npm i -g specialist-context`.
+- Without the plugin, run `specialist-context hook on` (after `npm i -g specialist-context`). It adds only the hook entry to `~/.claude/settings.json`, keeps a `.sa-bak` copy, and asks you to confirm. `hook off` removes it. An unreadable `settings.json` is never rewritten.
 
 ## Automatic mode
 
-Off by default: the hook only suggests. `specialist-agent auto on` asks you to confirm (`--yes` is the confirmation in advance) and writes `{"automatico": true, "desde": ...}` to `~/.specialist-agent/controlador.json`. From then on, when the hook is highly confident about a profile that is not the active one, it applies it the way `profile` does (stores what goes out, brings back what comes in) and tells the AI which profile was turned on, that it takes full effect in the next conversation, and to use `load_skill` for what it needs.
+Off by default: the hook only suggests. `specialist-context auto on` asks you to confirm (`--yes` is the confirmation in advance) and writes `{"automatico": true, "desde": ...}` to `~/.specialist-agent/controlador.json`. From then on, when the hook is highly confident about a profile that is not the active one, it applies it the way `profile` does (stores what goes out, brings back what comes in) and tells the AI which profile was turned on, that it takes full effect in the next conversation, and to use `load_skill` for what it needs.
 
 - High confidence: the profile scores at least 2 points on the task (2 for a word in its id, name or categories, 1 for a word in its keywords or description), matches at least 2 distinct words of the task (one generic word such as "docs" is not enough) and is at least 2 points ahead of the runner-up. When in doubt, it only suggests.
 - It never touches pinned items, plugins with hooks or project items, and switches profile at most once every 10 minutes (a failed attempt counts too).
 - If applying fails halfway, it undoes what it did and does not say the profile was turned on.
-- To undo: `specialist-agent profile --restore`. To turn it off: `specialist-agent auto off`. An unreadable `controlador.json` counts as off.
-- The MCP tool `activate_profile` follows the same switch: off, it only simulates; on, it really applies the profile the AI picks (Claude Code, Cursor or Codex), without the confidence threshold, with the other limits, and says how to undo (for Cursor and Codex: `specialist-agent profile --restore --ai <ai>`). Two switches at the same time are serialized by a lock file, so the 10-minute rule holds across processes.
+- To undo: `specialist-context profile --restore`. To turn it off: `specialist-context auto off`. An unreadable `controlador.json` counts as off.
+- The MCP tool `activate_profile` follows the same switch: off, it only simulates; on, it really applies the profile the AI picks (Claude Code, Cursor or Codex), without the confidence threshold, with the other limits, and says how to undo (for Cursor and Codex: `specialist-context profile --restore --ai <ai>`). Two switches at the same time are serialized by a lock file, so the 10-minute rule holds across processes.
 
 ## Supported AIs
 

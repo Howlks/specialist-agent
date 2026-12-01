@@ -106,7 +106,7 @@ const baseId = (id: string) => id.replace(/#\d+$/, '')
 export function createController(op: ControllerOptions = {}) {
   const home = op.home || homedir()
   const environment: Environment = { home, project: op.project === undefined ? process.cwd() : op.project, env: op.env || process.env, os: op.os || currentOS(process.platform) }
-  const cli = op.cli || 'specialist-agent'
+  const cli = op.cli || SERVER_NAME
   const factories = { claude: createClaudeAdapter, cursor: createCursorAdapter, codex: createCodexAdapter, ...op.adapters }
   const adapters = Object.fromEntries(AIS.map((ai) => [ai, factories[ai](environment)])) as Record<Ai, Adapter>
   const root = join(home, HOME_FOLDER)
@@ -237,6 +237,29 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   function ensureRouterNow(ai: Ai, { project }: { project: boolean }): string[] {
+    return [...replaceLegacy(), ...createCurrent(ai, { project })]
+  }
+
+  /**
+   * What an older build of this controller created under the old names (specialist-roteador, specialist-agent) goes,
+   * in every AI at once, and each present AI that had it and still has something stored (or an active profile) gets
+   * the current router and connector in its place (a Cursor project rule stays a project rule). Entries the manager
+   * created under the same names stay.
+   */
+  function replaceLegacy(): string[] {
+    const done = lib.removeLegacy()
+    const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
+    const manifest = done.length ? lib.read() : null
+    for (const ai of new Set(done.map((d) => d.ai))) {
+      if (!adapters[ai].present() || !(manifest!.stored.some((g) => g.ai === ai) || manifest!.profiles[ai])) continue
+      const proj = environment.project
+      const projectRule = !!proj && done.some((d) => d.ai === ai && d.lever.mode === 'file' && d.lever.path.endsWith('.mdc') && d.lever.path.startsWith(proj))
+      lines.push(...createCurrent(ai, { project: projectRule }))
+    }
+    return lines
+  }
+
+  function createCurrent(ai: Ai, { project }: { project: boolean }): string[] {
     const plan = adapters[ai].router({ project })
     const created: string[] = []
     if (!plan.alreadyVisible && lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text })) created.push(plan.file)

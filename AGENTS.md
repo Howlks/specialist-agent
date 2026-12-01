@@ -1,4 +1,4 @@
-# Specialist Agent (controller)
+# Specialist Context (controller)
 
 Context controller for AI: takes out of the conversation what the task does not use, applies profiles, measures the token cost and gives the AI a router and an MCP connector to load on demand. Serves Claude Code, Cursor and Codex. The map of the code is in `docs/ARCHITECTURE.md`; the rules the code does not make clear, in `docs/areas/controller.md`.
 

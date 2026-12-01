@@ -1,6 +1,6 @@
 # Code of conduct
 
-The Specialist Agent controller adopts the **Contributor Covenant, version 2.1**, reproduced below. In short: treat everyone with respect, no harassment, no personal attacks and no exposing anyone's data. It applies to issues, pull requests, discussions and any project space. To report a problem, write to **hello@howlks.com**. Reports are handled in confidence.
+The Specialist Context controller adopts the **Contributor Covenant, version 2.1**, reproduced below. In short: treat everyone with respect, no harassment, no personal attacks and no exposing anyone's data. It applies to issues, pull requests, discussions and any project space. To report a problem, write to **hello@howlks.com**. Reports are handled in confidence.
 
 *Em português:* o projeto adota o Contributor Covenant 2.1: trate todos com respeito. Relatos: hello@howlks.com.
 

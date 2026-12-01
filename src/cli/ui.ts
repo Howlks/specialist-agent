@@ -8,8 +8,8 @@ import { t } from '../core/texts.ts'
 
 export { norm } from '../core/text.ts'
 
-export const BRAND = 'Specialist Agent'
-export const CLI = 'specialist-agent'
+export const BRAND = 'Specialist Context'
+export const CLI = 'specialist-context'
 
 const colorOn = (() => {
   const env = process.env

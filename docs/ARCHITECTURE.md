@@ -1,6 +1,6 @@
 # Architecture
 
-A single package (`specialist-agent`), strict TypeScript, with no runtime dependency. `esbuild` bundles everything into `dist/specialist-agent.mjs`, the file the `bin` points to.
+A single package (`specialist-context`), strict TypeScript, with no runtime dependency. `esbuild` bundles everything into `dist/specialist-context.mjs`, the file the `bin` points to.
 
 ```
 src/
@@ -19,7 +19,7 @@ src/
     ├── commands/          profile, library, context, suggest, hook, auto
     └── mcp/               the stdio MCP server and the three tools
 test/                      Vitest; the user folder is fake
-plugins/specialist-agent/  Claude Code plugin (MCP connector and per-message hook)
+plugins/specialist-context/  Claude Code plugin (MCP connector and per-message hook)
 .claude-plugin/            Claude Code marketplace
 scripts/build.mjs          builds dist
 ```
@@ -41,7 +41,7 @@ scripts/build.mjs          builds dist
 | `npm test` | runs the tests |
 | `npm run typecheck` | checks the types of the code and the tests |
 | `npm run cli -- context` | runs the terminal straight from the source |
-| `npm run build` | builds `dist/specialist-agent.mjs` |
+| `npm run build` | builds `dist/specialist-context.mjs` |
 
 ## Publishing
 

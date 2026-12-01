@@ -5,7 +5,7 @@ import { language } from './language.ts'
 
 const en = {
   // --- entry and general errors
-  oldNode: 'specialist-agent needs Node.js 20 or newer. Download it at https://nodejs.org',
+  oldNode: 'specialist-context needs Node.js 20 or newer. Download it at https://nodejs.org',
   somethingWrong: (msg: string) => `Something went wrong: ${msg}`,
   devVersion: 'development version',
   noDate: 'no date',
@@ -94,16 +94,16 @@ const en = {
     ],
     suggestHook: 'reads the Claude Code UserPromptSubmit event JSON from stdin and answers in its format (never blocks: an error exits quietly with 0)',
     hook: [
-      'Turns on, in ~/.claude/settings.json, the UserPromptSubmit hook that runs "specialist-agent suggest --hook" on every message.',
+      'Turns on, in ~/.claude/settings.json, the UserPromptSubmit hook that runs "specialist-context suggest --hook" on every message.',
       'It touches only the hook entry, keeps the .sa-bak copy and asks for confirmation. The Claude Code plugin already has the hook.',
-      'Needs the package installed: npm i -g specialist-agent.',
+      'Needs the package installed: npm i -g specialist-context.',
     ],
     hookYes: 'confirms in advance, without asking',
     auto: [
       'With automatic mode on, when the hook is highly confident that a profile fits the task, the profile is applied for you,',
       'the way the profile command does (stores what goes out, brings back what comes in; it never touches pinned or project items).',
       'The activate_profile MCP tool also starts applying for real (in any supported AI), without that confidence threshold.',
-      'At most one switch every 10 minutes. To undo: specialist-agent profile --restore (Cursor and Codex: with --ai). Off is the default: it only suggests.',
+      'At most one switch every 10 minutes. To undo: specialist-context profile --restore (Cursor and Codex: with --ai). Off is the default: it only suggests.',
     ],
     autoYes: 'confirms in advance, without asking',
   },
@@ -114,7 +114,7 @@ const en = {
     profile: (id: string, name: string) => `Profile that fits: ${id} (${name})`,
     apply: (cli: string, id: string) => `To see what changes: ${cli} profile ${id} --simulate`,
     items: 'Stored items that fit:',
-    load: 'The AI loads them with load_skill (specialist-agent connector).',
+    load: 'The AI loads them with load_skill (specialist-context connector).',
   },
   hook: {
     unknownAction: (a: string) => `Unknown action: ${a}. Use on, off or status.`,
@@ -123,13 +123,14 @@ const en = {
     off: (file: string) => `Hook turned off (${file}).`,
     alreadyOn: (file: string) => `The hook is already on in ${file}.`,
     notOn: (file: string) => `The hook is not on in ${file}.`,
-    plugin: 'The specialist-agent plugin is installed and on: the hook comes from it. I wrote nothing.',
+    plugin: 'The specialist-context plugin is installed and on: the hook comes from it. I wrote nothing.',
     confirmOn: (file: string) => `I will add the UserPromptSubmit hook to ${file} (copy in .sa-bak). Continue? [y/N] `,
     confirmOff: (file: string) => `I will remove the hook from ${file} (copy in .sa-bak). Continue? [y/N] `,
     noTerminal: 'There is no terminal to confirm. Run it again with --yes.',
     nothing: 'Nothing changed.',
     unexpectedFormat: (file: string) => `The "hooks" field of ${file} is in a format I do not recognize. I changed nothing in it.`,
-    needsPackage: 'The hook needs the package installed: npm i -g specialist-agent',
+    needsPackage: 'The hook needs the package installed: npm i -g specialist-context',
+    legacy: (cli: string) => `There is also a hook entry with the old command (specialist-agent sugerir --gancho), which no longer works: ${cli} hook on replaces it, ${cli} hook off removes it.`,
   },
   auto: {
     sayAction: (cli: string) => `Say the action: ${cli} auto on|off|status`,
@@ -253,8 +254,8 @@ const en = {
 
   // --- why an item cannot go to the library
   reason: {
-    router: 'Specialist Agent router',
-    connector: 'Specialist Agent connector',
+    router: 'Specialist Context router',
+    connector: 'Specialist Context connector',
     instructions: "the person's instructions: they load whole, edit the file to shorten",
     hasHooks: 'has hooks: stays on in profiles',
     projectPlugin: 'project plugin',
@@ -273,7 +274,7 @@ const en = {
   rec: {
     serverCosts: (name: string, tokens: number, estimated: boolean, profile?: string) =>
       `The ${name} server costs ~${tokens} tokens per conversation${estimated ? ' (estimate)' : ''}${profile ? ` and is not in the ${profile} profile` : ''}.`,
-    notCompact: 'The Specialist Agent server runs without --compact: its replies come out longer.',
+    notCompact: 'The Specialist Context server runs without --compact: its replies come out longer.',
     toolSearch: (value: string) => `ENABLE_TOOL_SEARCH=${value}: MCP tools load in full. Without this variable, Claude Code loads only the names.`,
   },
 
@@ -281,7 +282,7 @@ const en = {
   mcp: {
     find: {
       description:
-        "Find the user's stored skills, subagents, commands and MCP servers that fit a task. They live in the Specialist Agent library, out of the context, to save tokens. Local ranking, no network. Call it before work in a new area (video, web, data, games...); then call load_skill with an id.",
+        "Find the user's stored skills, subagents, commands and MCP servers that fit a task. They live in the Specialist Context library, out of the context, to save tokens. Local ranking, no network. Call it before work in a new area (video, web, data, games...); then call load_skill with an id.",
       short: 'Find stored skills, agents and MCP servers for a task (local, no network).',
       task: 'The task in a few words, e.g. "edit a video with captions"',
     },
@@ -321,7 +322,7 @@ const en = {
 export type Texts = typeof en
 
 const pt: Texts = {
-  oldNode: 'O specialist-agent precisa do Node.js 20 ou mais novo. Baixe em https://nodejs.org',
+  oldNode: 'O specialist-context precisa do Node.js 20 ou mais novo. Baixe em https://nodejs.org',
   somethingWrong: (msg) => `Algo deu errado: ${msg}`,
   devVersion: 'versão de desenvolvimento',
   noDate: 'sem data',
@@ -407,16 +408,16 @@ const pt: Texts = {
     ],
     suggestHook: 'lê do stdin o JSON do evento UserPromptSubmit do Claude Code e responde no formato dele (nunca bloqueia: erro sai calado, com 0)',
     hook: [
-      'Liga, no ~/.claude/settings.json, o gancho UserPromptSubmit que roda "specialist-agent suggest --hook" a cada mensagem.',
+      'Liga, no ~/.claude/settings.json, o gancho UserPromptSubmit que roda "specialist-context suggest --hook" a cada mensagem.',
       'Mexe só na entrada do gancho, guarda a cópia .sa-bak e pede confirmação. Quem usa o plugin do Claude Code já tem o gancho.',
-      'Precisa do pacote instalado: npm i -g specialist-agent.',
+      'Precisa do pacote instalado: npm i -g specialist-context.',
     ],
     hookYes: 'confirma de antemão, sem perguntar',
     auto: [
       'Com o modo automático ligado, quando o gancho tem confiança alta de que um perfil serve à tarefa, o perfil é aplicado sozinho,',
       'como o comando profile faz (guarda o que sai, devolve o que entra; nunca mexe nos itens fixos nem nos do projeto).',
       'A ferramenta MCP activate_profile também passa a aplicar de verdade (em qualquer IA atendida), sem esse limiar de confiança.',
-      'No máximo uma troca a cada 10 minutos. Para desfazer: specialist-agent profile --restore (Cursor e Codex: com --ai). Desligado é o padrão: só sugere.',
+      'No máximo uma troca a cada 10 minutos. Para desfazer: specialist-context profile --restore (Cursor e Codex: com --ai). Desligado é o padrão: só sugere.',
     ],
     autoYes: 'confirma de antemão, sem perguntar',
   },
@@ -426,7 +427,7 @@ const pt: Texts = {
     profile: (id, name) => `Perfil que combina: ${id} (${name})`,
     apply: (cli, id) => `Para ver o que muda: ${cli} profile ${id} --simulate`,
     items: 'Guardados que combinam:',
-    load: 'A IA carrega com load_skill (conector specialist-agent).',
+    load: 'A IA carrega com load_skill (conector specialist-context).',
   },
   hook: {
     unknownAction: (a) => `Ação desconhecida: ${a}. Use on, off ou status.`,
@@ -435,13 +436,14 @@ const pt: Texts = {
     off: (file) => `Gancho desligado (${file}).`,
     alreadyOn: (file) => `O gancho já está ligado em ${file}.`,
     notOn: (file) => `O gancho não está ligado em ${file}.`,
-    plugin: 'O plugin specialist-agent está instalado e ligado: o gancho vem dele. Não gravei nada.',
+    plugin: 'O plugin specialist-context está instalado e ligado: o gancho vem dele. Não gravei nada.',
     confirmOn: (file) => `Vou acrescentar o gancho UserPromptSubmit a ${file} (cópia em .sa-bak). Continuar? [s/N] `,
     confirmOff: (file) => `Vou tirar o gancho de ${file} (cópia em .sa-bak). Continuar? [s/N] `,
     noTerminal: 'Não há terminal para confirmar. Rode de novo com --yes.',
     nothing: 'Nada mudou.',
     unexpectedFormat: (file) => `O campo "hooks" de ${file} está num formato que não reconheço. Não mudei nada nele.`,
-    needsPackage: 'O gancho precisa do pacote instalado: npm i -g specialist-agent',
+    needsPackage: 'O gancho precisa do pacote instalado: npm i -g specialist-context',
+    legacy: (cli) => `Há também uma entrada do gancho com o comando antigo (specialist-agent sugerir --gancho), que não funciona mais: ${cli} hook on a troca, ${cli} hook off a tira.`,
   },
   auto: {
     sayAction: (cli) => `Diga a ação: ${cli} auto on|off|status`,
@@ -558,8 +560,8 @@ const pt: Texts = {
   },
 
   reason: {
-    router: 'roteador do Specialist Agent',
-    connector: 'conector do Specialist Agent',
+    router: 'roteador do Specialist Context',
+    connector: 'conector do Specialist Context',
     instructions: 'instruções da pessoa: carregam inteiras, edite o arquivo para encurtar',
     hasHooks: 'tem hooks: fica ligado nos perfis',
     projectPlugin: 'plugin do projeto',
@@ -577,14 +579,14 @@ const pt: Texts = {
   rec: {
     serverCosts: (name, tokens, estimated, profile) =>
       `O conector ${name} custa ~${tokens} tokens por conversa${estimated ? ' (estimativa)' : ''}${profile ? ` e não está no perfil ${profile}` : ''}.`,
-    notCompact: 'O conector do Specialist Agent roda sem --compact: as respostas dele saem mais longas.',
+    notCompact: 'O conector do Specialist Context roda sem --compact: as respostas dele saem mais longas.',
     toolSearch: (value) => `ENABLE_TOOL_SEARCH=${value}: as ferramentas MCP carregam inteiras. Sem essa variável, o Claude Code carrega só os nomes.`,
   },
 
   mcp: {
     find: {
       description:
-        'Acha as skills, subagentes, comandos e conectores MCP guardados do usuário que servem a uma tarefa. Ficam na biblioteca do Specialist Agent, fora do contexto, para gastar menos tokens. Ranking local, sem rede. Chame antes de trabalhar numa área nova (vídeo, web, dados, jogos...); depois chame load_skill com um id.',
+        'Acha as skills, subagentes, comandos e conectores MCP guardados do usuário que servem a uma tarefa. Ficam na biblioteca do Specialist Context, fora do contexto, para gastar menos tokens. Ranking local, sem rede. Chame antes de trabalhar numa área nova (vídeo, web, dados, jogos...); depois chame load_skill com um id.',
       short: 'Acha skills, agentes e conectores MCP guardados para uma tarefa (local, sem rede).',
       task: 'A tarefa em poucas palavras, por exemplo "editar um vídeo com legendas"',
     },

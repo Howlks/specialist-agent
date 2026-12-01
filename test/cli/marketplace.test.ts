@@ -25,9 +25,9 @@ describe('Claude Code marketplace', () => {
   })
 
   it('the plugin only turns on the MCP connector of the npm package, the same one as the terminal help', () => {
-    const mcp = read('plugins/specialist-agent/.mcp.json')
-    expect(mcp).toEqual({ mcpServers: { 'specialist-agent': { command: 'npx', args: ['-y', 'specialist-agent', 'mcp'] } } })
+    const mcp = read('plugins/specialist-context/.mcp.json')
+    expect(mcp).toEqual({ mcpServers: { 'specialist-context': { command: 'npx', args: ['-y', 'specialist-context', 'mcp'] } } })
     expect(readFileSync(join(ROOT, 'src', 'cli', 'help.ts'), 'utf8')).toContain('npx -y ${CLI} mcp')
-    expect(read('package.json').name).toBe('specialist-agent')
+    expect(read('package.json').name).toBe('specialist-context')
   })
 })

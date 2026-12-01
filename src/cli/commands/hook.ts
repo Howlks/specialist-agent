@@ -1,4 +1,4 @@
-// specialist-agent hook on|off|status: the UserPromptSubmit hook in ~/.claude/settings.json, for people who use Claude
+// specialist-context hook on|off|status: the UserPromptSubmit hook in ~/.claude/settings.json, for people who use Claude
 // Code without the plugin. The file changes only after the person confirms in the terminal (or with --yes).
 import { hookState, setHook } from '../../core/node/controller/hook.ts'
 import type { Environment } from '../../core/node/controller/adapter.ts'
@@ -41,6 +41,7 @@ export async function hook(env: Environment, rest: string[], flags: Flags): Prom
   const file = tilde(s.file)
   if (action === 'status') {
     say(`  ${s.on ? c.green(g.on(file)) : g.notOn(file)}`)
+    if (s.legacy) say(c.yellow(`  ${g.legacy(CLI)}`))
     if (s.plugin) say(c.dim(`  ${g.plugin}`))
     if (s.on) say(c.dim(`  ${g.needsPackage}`))
     return 0
@@ -50,7 +51,7 @@ export async function hook(env: Environment, rest: string[], flags: Flags): Prom
       say(c.dim(`  ${g.plugin}`))
       return 0
     }
-    if (s.on) {
+    if (s.on && !s.legacy) {
       say(c.dim(`  ${g.alreadyOn(file)}`))
       return 0
     }
@@ -60,7 +61,7 @@ export async function hook(env: Environment, rest: string[], flags: Flags): Prom
     say(c.dim(`  ${g.needsPackage}`))
     return 0
   }
-  if (!s.on) {
+  if (!s.on && !s.legacy) {
     say(c.dim(`  ${g.notOn(file)}`))
     return 0
   }

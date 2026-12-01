@@ -1,4 +1,4 @@
-// specialist-agent auto on|off|status: automatic mode. When on, the hook applies the high-confidence profile by itself.
+// specialist-context auto on|off|status: automatic mode. When on, the hook applies the high-confidence profile by itself.
 // Turning it on asks for confirmation in the terminal (or --yes, the confirmation in advance); turning it off does not.
 import { hookState } from '../../core/node/controller/hook.ts'
 import type { Controller } from '../../core/node/controller/controller.ts'

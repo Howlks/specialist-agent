@@ -6,7 +6,7 @@ import { basename, join, relative } from 'node:path'
 import type { OS } from '../../types.ts'
 import { serverDescription } from '../../controller/mcp-description.ts'
 import { asText, firstLine, parseFrontmatter } from '../../controller/frontmatter.ts'
-import { ROUTER_NAME, SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
+import { LEGACY_ROUTER_NAME, LEGACY_SERVER_NAME, ROUTER_NAME, SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
 import { itemId, type Ai, type ContextItem, type ItemKind, type Lever, type Scope } from '../../controller/types.ts'
@@ -69,9 +69,13 @@ export interface Adapter {
   router(options?: { project?: boolean }): RouterPlan
 }
 
-/** The controller's own router and connector never go to the library. */
+/**
+ * The controller's own router and connector never go to the library, and neither do the ones under the old names
+ * (an older build of this controller, or the manager, which still uses them).
+ */
 export const isProtected = (kind: ItemKind, name: string) =>
-  ((kind === 'skill' || kind === 'rule') && name === ROUTER_NAME) || (kind === 'mcp' && name === SERVER_NAME) || (kind === 'plugin' && name.split('@')[0] === SERVER_NAME)
+  ((kind === 'skill' || kind === 'rule') && (name === ROUTER_NAME || name === LEGACY_ROUTER_NAME)) ||
+  ((kind === 'mcp' || kind === 'plugin') && [SERVER_NAME, LEGACY_SERVER_NAME].includes(kind === 'plugin' ? name.split('@')[0]! : name))
 
 export interface SkillsOptions {
   ai: Ai

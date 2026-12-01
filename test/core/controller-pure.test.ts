@@ -142,7 +142,7 @@ describe('YAML front matter', () => {
 
   it('the router is small and reads back', () => {
     expect(estimateTokens(ROUTER_DESCRIPTION)).toBeLessThan(40)
-    expect(parseFrontmatter(routerSkill()).fields).toEqual({ name: 'specialist-roteador', description: ROUTER_DESCRIPTION })
+    expect(parseFrontmatter(routerSkill()).fields).toEqual({ name: 'specialist-context-router', description: ROUTER_DESCRIPTION })
     expect(parseFrontmatter(routerRule()).fields).toEqual({ description: ROUTER_DESCRIPTION, alwaysApply: false })
     for (const tool of ['find_skills', 'load_skill', 'activate_profile']) expect(routerSkill()).toContain(tool)
   })
@@ -198,11 +198,11 @@ describe('Codex TOML', () => {
   })
 
   it('appends and removes a whole table', () => {
-    const withIt = appendTable(text, ['mcp_servers', 'specialist-agent'], { command: 'npx', args: ['-y', 'specialist-agent', 'mcp'] })
-    expect(tableByPath(parseToml(withIt), ['mcp_servers', 'specialist-agent'])!.values).toEqual({ command: 'npx', args: ['-y', 'specialist-agent', 'mcp'] })
-    expect(withIt).toContain('args = ["-y", "specialist-agent", "mcp"]')
-    const without = removeTable(withIt, ['mcp_servers', 'specialist-agent'])!
-    expect(tableByPath(parseToml(without), ['mcp_servers', 'specialist-agent'])).toBeUndefined()
+    const withIt = appendTable(text, ['mcp_servers', 'specialist-context'], { command: 'npx', args: ['-y', 'specialist-context', 'mcp'] })
+    expect(tableByPath(parseToml(withIt), ['mcp_servers', 'specialist-context'])!.values).toEqual({ command: 'npx', args: ['-y', 'specialist-context', 'mcp'] })
+    expect(withIt).toContain('args = ["-y", "specialist-context", "mcp"]')
+    const without = removeTable(withIt, ['mcp_servers', 'specialist-context'])!
+    expect(tableByPath(parseToml(without), ['mcp_servers', 'specialist-context'])).toBeUndefined()
     expect(without.trimEnd()).toBe(text.trimEnd())
     expect(appendTable('', ['a'], { x: true })).toBe('[a]\nx = true\n')
   })
@@ -291,7 +291,7 @@ describe('a server description without secrets (R16)', () => {
     expect(serverDescription({ command: 'pnpm', args: ['dlx', '--silent', 'package', '--key', 'SEC'] })).toBe('pnpm dlx package')
     expect(serverDescription({ command: 'docker', args: ['run', '-e', 'KEY=SEC', 'image'] })).toBe('docker')
     expect(serverDescription({ command: 'node', args: ['server.js', '--password=SEC'] })).toBe('node')
-    expect(serverDescription({ command: 'cmd', args: ['/c', 'npx', '-y', 'specialist-agent', 'mcp'] })).toBe('npx specialist-agent')
+    expect(serverDescription({ command: 'cmd', args: ['/c', 'npx', '-y', 'specialist-context', 'mcp'] })).toBe('npx specialist-context')
     expect(serverDescription({ command: 'npx' })).toBe('npx')
     expect(serverDescription({})).toBe('')
   })

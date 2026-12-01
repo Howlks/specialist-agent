@@ -147,7 +147,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(text).toMatch(/MCP connectors and skills load at the start/)
     expect(text).toContain('load_skill')
     expect(text).toContain(UNDO_COMMAND)
-    expect(UNDO_COMMAND).toBe('specialist-agent profile --restore')
+    expect(UNDO_COMMAND).toBe('specialist-context profile --restore')
     // the disk changed as with the profile command: what fits came back, what does not went out, the pinned and the project stayed
     expect(active(home)).toBe('video')
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video', 'SKILL.md'))).toBe(true)
@@ -317,7 +317,7 @@ describe('activate_profile in the MCP connector', { timeout: 60000 }, () => {
     const call = await connector(ctl)
     const before = snapshot(home.root)
     const simulated = await call('video')
-    expect(simulated.command).toBe('specialist-agent profile video')
+    expect(simulated.command).toBe('specialist-context profile video')
     expect(simulated.applied).toBeUndefined()
     expect(snapshot(home.root)).toEqual(before)
 
@@ -335,7 +335,7 @@ describe('activate_profile in the MCP connector', { timeout: 60000 }, () => {
     // another switch within the 10 minutes: only simulates, with the notice
     const early = await call('web')
     expect(early.applied).toBeUndefined()
-    expect(early.command).toBe('specialist-agent profile web')
+    expect(early.command).toBe('specialist-context profile web')
     expect(early.notice).toMatch(/10 minutes/)
     expect(active(home)).toBe('video')
     // the profile that is already active is not applied again
@@ -465,10 +465,10 @@ describe('fixes from the automatic mode review', { timeout: 60000 }, () => {
     const before = process.env.SPECIALIST_LANG
     try {
       process.env.SPECIALIST_LANG = 'pt'
-      const pt = t().auto.confirmOn('specialist-agent')
+      const pt = t().auto.confirmOn('specialist-context')
       for (const x of ['activate_profile', 'Cursor', 'Codex', '--ai', 'confiança']) expect(pt).toContain(x)
       process.env.SPECIALIST_LANG = 'en'
-      const en = t().auto.confirmOn('specialist-agent')
+      const en = t().auto.confirmOn('specialist-context')
       for (const x of ['activate_profile', 'Cursor', 'Codex', '--ai', 'confidence']) expect(en).toContain(x)
     } finally {
       if (before === undefined) delete process.env.SPECIALIST_LANG

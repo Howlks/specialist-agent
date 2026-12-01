@@ -2,7 +2,7 @@
 // turns the hook on. Pure rules: nothing here touches the disk.
 
 /** The hook command. It is what the person would type. */
-export const HOOK_COMMAND = 'specialist-agent suggest --hook'
+export const HOOK_COMMAND = 'specialist-context suggest --hook'
 
 /**
  * The command that goes into the plugin and settings.json: runs HOOK_COMMAND and always exits with 0, quietly, even
@@ -12,7 +12,7 @@ export const HOOK_COMMAND = 'specialist-agent suggest --hook'
 export const PORTABLE_HOOK_COMMAND = `node -e "require('child_process').spawnSync('${HOOK_COMMAND}',{shell:true,stdio:['inherit','inherit','ignore']})"`
 
 /** The command that undoes an applied profile. */
-export const UNDO_COMMAND = 'specialist-agent profile --restore'
+export const UNDO_COMMAND = 'specialist-context profile --restore'
 
 /** The text for the AI has at most this many characters. */
 export const MAX_HOOK_CONTEXT = 600
@@ -46,10 +46,10 @@ export function hookContext({ items, profile }: Suggestion, { auto = false }: { 
   if (!items.length && !profile) return ''
   const suggested = profile ? ` Suggested profile: ${profile.id}.` : ''
   const end = auto
-    ? ' Load an item with load_skill (id) from the specialist-agent connector.'
-    : ' Load an item with load_skill (id) or preview a profile with activate_profile (name), both from the specialist-agent connector.'
+    ? ' Load an item with load_skill (id) from the specialist-context connector.'
+    : ' Load an item with load_skill (id) or preview a profile with activate_profile (name), both from the specialist-context connector.'
   const build = (ids: readonly string[]) =>
-    (ids.length ? `Specialist Agent library items that may fit this task: ${ids.join(', ')}.` : 'Specialist Agent has a profile that may fit this task.') + suggested + end
+    (ids.length ? `Specialist Context library items that may fit this task: ${ids.join(', ')}.` : 'Specialist Context has a profile that may fit this task.') + suggested + end
   const ids = items.map((i) => i.id)
   // Drops ids from the end until it fits: the text never goes over the limit.
   while (ids.length > 1 && build(ids).length > MAX_HOOK_CONTEXT) ids.pop()
@@ -68,8 +68,8 @@ export const AUTO_COOLDOWN_MIN = 10
  */
 export function autoContext(profile: string): string {
   return (
-    `Specialist Agent automatic mode (turned on by the user) just switched the context profile to "${profile}" for this task. ` +
-    'It takes full effect in the next conversation, because MCP connectors and skills load at the start; until then, use load_skill (id) from the specialist-agent connector for anything you need. ' +
+    `Specialist Context automatic mode (turned on by the user) just switched the context profile to "${profile}" for this task. ` +
+    'It takes full effect in the next conversation, because MCP connectors and skills load at the start; until then, use load_skill (id) from the specialist-context connector for anything you need. ' +
     `Tell the user briefly. To undo: ${UNDO_COMMAND}`
   ).slice(0, MAX_HOOK_CONTEXT)
 }

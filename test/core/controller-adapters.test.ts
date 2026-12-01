@@ -97,16 +97,16 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
 
   it('router: a skill in ~/.claude/skills and the server in ~/.claude.json (cmd /c on Windows)', () => {
     const r = claude.router()
-    expect(r.file).toBe(join(home.home, '.claude', 'skills', 'specialist-roteador', 'SKILL.md'))
+    expect(r.file).toBe(join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md'))
     expect(r.alreadyVisible).toBe(false)
-    expect(r.server!.lever).toEqual({ mode: 'json', file: join(home.home, '.claude.json'), key: ['mcpServers', 'specialist-agent'] })
+    expect(r.server!.lever).toEqual({ mode: 'json', file: join(home.home, '.claude.json'), key: ['mcpServers', 'specialist-context'] })
     expect(r.server!.value.args).toContain('--compact')
     expect(createClaudeAdapter({ ...env, os: 'win' }).router().server!.value.command).toBe('cmd')
   })
 
   it('with the controller plugin on, it does not register the server again', () => {
     const h4 = makeHome()
-    write(join(h4.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'specialist-agent@specialist-agent': [{ scope: 'user', installPath: join(h4.cache, 'sa') }] } })
+    write(join(h4.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'specialist-context@specialist-context': [{ scope: 'user', installPath: join(h4.cache, 'sa') }] } })
     expect(createClaudeAdapter({ home: h4.home, project: null, env: {}, os: 'linux' }).router().server).toBeNull()
   })
 })
@@ -140,15 +140,15 @@ describe('Cursor adapter', { timeout: 30000 }, () => {
 
   it('router: a user skill, or a project .mdc rule with --project', () => {
     const r = cursor.router()
-    expect(r.file).toBe(join(home.home, '.cursor', 'skills', 'specialist-roteador', 'SKILL.md'))
-    expect(r.server!.lever).toEqual({ mode: 'json', file: join(home.home, '.cursor', 'mcp.json'), key: ['mcpServers', 'specialist-agent'] })
+    expect(r.file).toBe(join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md'))
+    expect(r.server!.lever).toEqual({ mode: 'json', file: join(home.home, '.cursor', 'mcp.json'), key: ['mcpServers', 'specialist-context'] })
     const rule = cursor.router({ project: true })
-    expect(rule.file).toBe(join(home.project, '.cursor', 'rules', 'specialist-roteador.mdc'))
+    expect(rule.file).toBe(join(home.project, '.cursor', 'rules', 'specialist-context-router.mdc'))
     expect(rule.text).toMatch(/alwaysApply: false/)
   })
 
   it('does not create another router if it already sees the Claude Code one', () => {
-    write(join(home.home, '.claude', 'skills', 'specialist-roteador', 'SKILL.md'), skill('specialist-roteador', 'x'))
+    write(join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md'), skill('specialist-context-router', 'x'))
     expect(cursor.router().alreadyVisible).toBe(true)
   })
 })
@@ -187,8 +187,8 @@ describe('Codex adapter', { timeout: 30000 }, () => {
     const c2 = createCodexAdapter({ home: home.home, project: null, env: { CODEX_HOME: other }, os: 'linux' })
     expect(c2.servers().map((c) => c.name)).toEqual(['only-here'])
     const r = codex.router()
-    expect(r.file).toBe(join(home.home, '.agents', 'skills', 'specialist-roteador', 'SKILL.md'))
-    expect(r.server!.lever).toEqual({ mode: 'toml', file: join(home.home, '.codex', 'config.toml'), table: ['mcp_servers', 'specialist-agent'] })
+    expect(r.file).toBe(join(home.home, '.agents', 'skills', 'specialist-context-router', 'SKILL.md'))
+    expect(r.server!.lever).toEqual({ mode: 'toml', file: join(home.home, '.codex', 'config.toml'), table: ['mcp_servers', 'specialist-context'] })
   })
 
   it('without the AI folder, it is not present', () => {
@@ -202,7 +202,7 @@ describe('Codex adapter', { timeout: 30000 }, () => {
 })
 
 describe('the controller server on Windows: cmd /c npx (R14)', () => {
-  const ARGS = ['-y', 'specialist-agent', 'mcp', '--compact']
+  const ARGS = ['-y', 'specialist-context', 'mcp', '--compact']
 
   it('Cursor and Codex with os: win register cmd /c npx, like Claude Code; outside Windows it stays npx', () => {
     const home = makeHome()

@@ -1,4 +1,4 @@
-// specialist-agent context: what each AI loads in every conversation, what it costs in tokens and where to save.
+// specialist-context context: what each AI loads in every conversation, what it costs in tokens and where to save.
 import { formatTokens } from '../../core/controller/tokens.ts'
 import { AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, type Ai, type ContextItem } from '../../core/controller/types.ts'
 import type { Controller, Summary } from '../../core/node/controller/controller.ts'

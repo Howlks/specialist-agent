@@ -4,7 +4,8 @@
 import { rmdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
-import { ROUTER_NAME } from '../../controller/router.ts'
+import { ownLegacyEntries } from '../../controller/legacy.ts'
+import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { appendTable, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
@@ -332,7 +333,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     if (l.mode === 'file') {
       if (readText(l.path) !== String(c.value)) return false
       rmSync(l.path, { force: true })
-      if (basename(dirname(l.path)) === ROUTER_NAME) {
+      if ([ROUTER_NAME, LEGACY_ROUTER_NAME].includes(basename(dirname(l.path)))) {
         try {
           rmdirSync(dirname(l.path))
         } catch {
@@ -373,6 +374,22 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return { removed, kept }
   }
 
+  /**
+   * Removes, in every AI at once, the router and connector entries an older build of this controller created under
+   * the old names (see legacy.ts), so the current ones can take their place. Only entries still exactly as created
+   * leave the disk; their records go either way. Entries the manager created stay. Every file is checked before
+   * anything changes.
+   */
+  function removeLegacy(): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
+    const legacy = ownLegacyEntries(readStrict().created)
+    if (!legacy.length) return []
+    for (const c of legacy) if (c.lever.mode === 'json' || c.lever.mode === 'flag') readConfigJson(c.lever.file)
+    else if (c.lever.mode === 'toml') readTextStrict(c.lever.file)
+    const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c) }))
+    change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
+    return out
+  }
+
   function setProfile(ai: Ai, state: ProfileState | null): void {
     change((m) => {
       if (state) m.profiles[ai] = state
@@ -400,6 +417,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     create: (c: CreatedEntry) => operation(() => create(c)),
     checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
     removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
+    removeLegacy: () => operation(() => removeLegacy()),
     updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
     setProfile,
     updateBefore,

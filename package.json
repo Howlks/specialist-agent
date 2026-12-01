@@ -1,10 +1,10 @@
 {
-  "name": "specialist-agent",
-  "version": "4.0.0",
+  "name": "specialist-context",
+  "version": "1.0.0",
   "description": "Context controller for AI coding tools: take what the task does not use out of the context, apply profiles, measure the token cost and load skills on demand. Claude Code, Cursor and Codex.",
   "type": "module",
   "bin": {
-    "specialist-agent": "dist/specialist-agent.mjs"
+    "specialist-context": "dist/specialist-context.mjs"
   },
   "files": [
     "dist",

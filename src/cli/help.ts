@@ -43,7 +43,7 @@ const TOPICS: Partial<Record<Command, () => void>> = {
     for (const l of h.mcp) say('  ' + l)
     say()
     say('  ' + c.bold(h.mcpConnect))
-    say(`    claude mcp add --scope user specialist-agent -- npx -y ${CLI} mcp`)
+    say(`    claude mcp add --scope user specialist-context -- npx -y ${CLI} mcp`)
     say()
     say('  ' + c.bold(h.options))
     row('--compact', h.mcpCompact, '--compacto')
