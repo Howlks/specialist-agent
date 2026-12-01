@@ -11,7 +11,7 @@ import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, type Ai, type ContextItem, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, isProtected } from './adapter.ts'
-import { exists, listFiles, readJson, readText, writeJson } from './files.ts'
+import { exists, listFiles, readConfigJson, readJson, readText, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
@@ -638,10 +638,15 @@ export function createController(op: ControllerOptions = {}) {
     return exts.flatMap((e) => listFiles(folder, e)).sort()
   }
 
+  /**
+   * Rewrites the pinned list of perfis.json, keeping every other key. The file is the person's: one that cannot be
+   * read (bad JSON, not an object, a read error) stops with the path in the error and stays as it is.
+   */
   function changePinned(ids: readonly string[], pin: boolean): string[] {
-    const set = new Set(profilesConfig().pinned)
+    const raw = readConfigJson(profilesFile)
+    const set = new Set(profilesConfigFromDisk(raw).pinned)
     for (const id of ids) pin ? set.add(id) : set.delete(id)
-    writeJson(profilesFile, withPinned(readJson<unknown>(profilesFile, {}), [...set]))
+    writeJson(profilesFile, withPinned(raw, [...set]))
     return [...set]
   }
 

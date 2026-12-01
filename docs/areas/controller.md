@@ -67,6 +67,7 @@ The manager's controller reads and writes the same files, so their names, keys a
 - Always on: the pinned ones (`profile pin` and `profile unpin`) and plugins with hooks. A pinned entry matches like a target (the whole id, the name or the end of the id, without case), and a plugin also by its name before the `@` (`caveman` pins `caveman@any-marketplace`). Pinning a name that matches no item of any present AI warns and keeps it on the list.
 - Applying brings back what matches and is in the library, and stores what does not match, is manageable, is on and costs more than 0. Before the first profile, the previous state is noted; `profile --restore` goes back to it. What the person stores or returns by hand while a profile is active joins or leaves that note (a repeated item with its `#2` suffix counts by either form), so restoring respects it.
 - Without `--ai`, it applies to Claude Code (or the first present AI); `--ai all` applies to all of them. MCP servers, plugins and agents only change in a new session.
+- An unreadable `perfis.json` (bad JSON, not an object, a read error) stops `pin` and `unpin` with an error that names the path, and the file stays the same (a missing file counts as empty).
 - `pin` and `unpin` (and `fixar`, `soltar`) are reserved words. An unknown profile name is an error and exits with 1.
 
 ## Router and MCP connector

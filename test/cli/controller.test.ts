@@ -240,6 +240,18 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.cursor', 'skills', 'cursor-web'))).toBe(false)
   })
 
+  it('an unreadable perfis.json stops pin and unpin with the path, and the file stays the same', () => {
+    const home = makeHome()
+    const file = join(home.home, '.specialist-agent', 'perfis.json')
+    write(file, '{ bad')
+    for (const args of [['profile', 'pin', 'caveman'], ['perfil', 'soltar', 'caveman']]) {
+      const r = run(home, ...args)
+      expect(r.code).toBe(1)
+      expect(r.out + r.err).toContain(file)
+      expect(readFileSync(file, 'utf8')).toBe('{ bad')
+    }
+  })
+
   it('library router --simulate lists what it would create and changes nothing', () => {
     const home = makeHome()
     const before = snapshot(home.root)
