@@ -24,12 +24,34 @@ function firstArgument(args: readonly string[]): string {
 }
 
 /**
+ * A command line split into the executable and its arguments, for a configuration that puts the arguments inside
+ * `command`. A quoted head is the executable; a path ending in .exe, .cmd, .bat or .com followed by a space ends there
+ * (so `C:\Program Files\nodejs\node.exe` stays whole); otherwise the first word is the executable. The arguments are
+ * split by spaces, without quotes: only the first one that is not an option is ever shown.
+ */
+export function splitCommand(command: string): { exe: string; args: string[] } {
+  const s = String(command || '').trim()
+  const words = (rest: string | undefined) => (rest || '').split(/\s+/).filter(Boolean)
+  if (!/\s/.test(s)) return { exe: s, args: [] }
+  const quoted = /^(["'])(.*?)\1(?:\s+([\s\S]*))?$/.exec(s)
+  if (quoted) return { exe: quoted[2]!, args: words(quoted[3]) }
+  // Only a command that starts as a path: "npx -y mcp.example.com" is a launcher with a package, not a program.
+  const program = /^(?:[a-z]:[\\/]|[\\/~.])/i.test(s) ? /^(.*?\.(?:exe|cmd|bat|com))(?:\s+([\s\S]*))?$/i.exec(s) : null
+  if (program) return { exe: program[1]!, args: words(program[2]) }
+  const [exe, ...args] = words(s)
+  return { exe: exe!, args }
+}
+
+/**
  * By command: the executable and, for npx, uvx, bunx and pnpm dlx, the first argument that is not an option; for the
- * others (docker, node <script>), only the executable. On Windows, `cmd /c npx ...` counts as the inner `npx ...`.
+ * others (docker, node <script>), only the executable. On Windows, `cmd /c npx ...` counts as the inner `npx ...`. A
+ * command with the arguments inside it is split first (see `splitCommand`).
  */
 export function commandDescription(command: string, args: readonly string[] = []): string {
-  const exe = String(command || '').trim()
+  const split = splitCommand(command)
+  const exe = split.exe
   if (!exe) return ''
+  if (split.args.length) args = [...split.args, ...args]
   const name = programName(exe)
   if (name === 'cmd' && String(args[0] || '').toLowerCase() === '/c' && args[1]) return commandDescription(String(args[1]), args.slice(2).map(String))
   if (LAUNCHERS.has(name)) {
@@ -56,6 +78,5 @@ export function serverDescription(c: { url?: unknown; command?: unknown; args?: 
 export function descriptionWithoutSecrets(line: string): string {
   const t = String(line || '').trim()
   if (ADDRESS.test(t)) return originOf(t.split(/\s+/)[0]!)
-  const [command, ...args] = t.split(/\s+/)
-  return commandDescription(command || '', args)
+  return commandDescription(t)
 }

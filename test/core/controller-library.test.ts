@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { appendTable, parseToml, tableByPath } from '../../src/core/controller/toml.ts'
+import { commandDescription, descriptionWithoutSecrets } from '../../src/core/controller/mcp-description.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { measureServer } from '../../src/core/node/controller/measure.ts'
 import { makeHome, snapshot, write } from './fake-home.ts'
@@ -662,6 +663,9 @@ describe('the npx server registration on Windows (R14) and the secret out of the
       command: { type: 'stdio', command: 'npx', args: ['-y', '@org/server-mcp@1.2.3', `--token=${SECRET}`], env: { KEY: SECRET } },
       docker: { type: 'stdio', command: 'docker', args: ['run', '-i', '-e', `KEY=${SECRET}`, 'image'] },
       script: { type: 'stdio', command: 'node', args: ['/home/ana/server.js', `--password=${SECRET}`] },
+      inside: { type: 'stdio', command: `npx -y @org/inside-mcp --token=${SECRET}` },
+      windows: { type: 'stdio', command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\srv\\index.js', `--key=${SECRET}`] },
+      quoted: { type: 'stdio', command: `"C:\\My Tools\\npx" -y pkg-q --key=${SECRET}` },
     }
     writeFileSync(file, JSON.stringify(cfg, null, 2))
     return c
@@ -675,7 +679,20 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(d('docker')).toBe('docker')
     expect(d('script')).toBe('node')
     expect(d('playwright')).toBe('npx @playwright/mcp@latest')
+    expect(d('inside')).toBe('npx @org/inside-mcp')
+    expect(d('windows')).toBe('C:\\Program Files\\nodejs\\node.exe')
+    expect(d('quoted')).toBe('C:\\My Tools\\npx pkg-q')
     for (const i of ctl.items('claude')) expect(JSON.stringify(i.description), i.id).not.toContain(SECRET)
+  })
+
+  it('a command with the arguments inside it is split first; a description read again stays the same', () => {
+    expect(commandDescription(`npx -y pkg --token=${SECRET}`)).toBe('npx pkg')
+    expect(commandDescription(`C:\\Program Files\\nodejs\\node.exe server.js --token=${SECRET}`)).toBe('C:\\Program Files\\nodejs\\node.exe')
+    expect(commandDescription(`npx -y mcp.example.com --token=${SECRET}`)).toBe('npx mcp.example.com')
+    expect(commandDescription(`docker run -e KEY=${SECRET} image`)).toBe('docker')
+    // The manifest description goes through this on every read: a path with spaces is not cut at the first space.
+    for (const ok of ['C:\\Program Files\\nodejs\\node.exe', 'npx pkg', 'C:\\Program Files\\nodejs\\npx.cmd pkg', 'docker', 'https://x.io']) expect(descriptionWithoutSecrets(ok)).toBe(ok)
+    expect(descriptionWithoutSecrets(`npx -y pkg --token=${SECRET}`)).toBe('npx pkg')
   })
 
   it('storing puts no secret in the manifest nor in the find summary; the whole configuration goes to the library with mode 600', () => {

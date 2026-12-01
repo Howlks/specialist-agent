@@ -165,7 +165,7 @@ export { hookState, setHook, type HookState } from './core/node/controller/hook.
 export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'
 export { parseFrontmatter, asText, firstLine, type Frontmatter, type FrontmatterValue } from './core/controller/frontmatter.ts'
 export { parseToml, setKey, appendTable, removeTable, tableByPath, keyParts, tomlKey, type TomlTable } from './core/controller/toml.ts'
-export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf } from './core/controller/mcp-description.ts'
+export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf, splitCommand } from './core/controller/mcp-description.ts'
 export { createCatalogLinker, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
 
 // --- texts and language

@@ -57,6 +57,7 @@ The manager's controller reads and writes the same files, so their names, keys a
 - Deleting and copying folders never use `fs.rmSync` alone nor `fs.cpSync`: on Windows, Node 24's `rmSync` silently skips paths with non-ASCII letters and `cpSync` crashes on them. Deleting checks afterwards and goes item by item when needed; copying uses mkdir, readdir and copyFile, and keeps links as links.
 - A target accepts an id, a name or the end of an id. With `--ai` of a single AI, an ambiguous or missing target is an error; without `--ai` or with `all`, it counts in the AI where it exists.
 - `--all` in `store` takes everything manageable, on and with a cost, except the pinned ones and plugins with hooks. `--simulate` shows without changing. `--project` works only with `library router` (elsewhere it is a usage error).
+- A server's description (context table, manifest, `find_skills`) is only the origin of its address, or its executable plus, for `npx`, `uvx`, `bunx` and `pnpm dlx`, the package: never the other arguments, which may carry secrets. A command with the arguments inside it is split first (a quoted head, or a path ending in `.exe`, `.cmd`, `.bat` or `.com`, is the executable; otherwise the first word). Descriptions written before this rule are cleaned on every manifest read.
 - A stored server's configuration (variables, headers) stays in plain text in `biblioteca/<ai>/mcp/*.json`, on the user's own disk, with mode 600.
 
 ## Profiles
