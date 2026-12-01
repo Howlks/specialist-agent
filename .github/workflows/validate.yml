@@ -1,6 +1,7 @@
-name: Validar
+name: Validate
 
-# Typecheck and tests on every push to main and on every pull request, on the three systems.
+# Typecheck, tests and both builds (the CLI bundle and the library with declarations) on every push to main and on
+# every pull request, on the three systems.
 on:
   push:
     branches: [main]
@@ -10,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  validar:
+  validate:
     strategy:
       fail-fast: false
       matrix:
@@ -26,3 +27,4 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build

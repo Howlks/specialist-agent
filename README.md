@@ -131,7 +131,7 @@ npm run typecheck
 npm run build
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/areas/controller.md](docs/areas/controller.md) and [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/areas/controller.md](docs/areas/controller.md), [PUBLISHING.md](PUBLISHING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 

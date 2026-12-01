@@ -45,8 +45,8 @@ scripts/build.mjs          builds dist
 | `npm test` | runs the tests |
 | `npm run typecheck` | checks the types of the code and the tests |
 | `npm run cli -- context` | runs the terminal straight from the source |
-| `npm run build` | builds `dist/specialist-context.mjs` |
+| `npm run build` | builds `dist/specialist-context.mjs` (CLI) and `dist/lib` (library with declarations) |
 
 ## Publishing
 
-The `publicar.yml` workflow runs only by hand (`workflow_dispatch`, with the version field), sets the version, creates the tag and publishes to npm by trusted publishing (OIDC), with no stored token.
+The `Validate` workflow (`validate.yml`) runs the typecheck, the tests and both builds on every push to `main` and every pull request, on Linux, Windows and Mac. The `Publish` workflow (`publish.yml`) runs only by hand (`workflow_dispatch`, with the version field): it checks, sets the version, builds, publishes `specialist-context` to npm by trusted publishing (OIDC) with provenance, with no stored token, and pushes the tag. The first publish of the name is done once by hand; see [PUBLISHING.md](../PUBLISHING.md).
