@@ -8,7 +8,7 @@ import { appendTable, parseToml, tableByPath } from '../../src/core/controller/t
 import { commandDescription, descriptionWithoutSecrets } from '../../src/core/controller/mcp-description.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { measureServer } from '../../src/core/node/controller/measure.ts'
-import { makeHome, snapshot, write } from './fake-home.ts'
+import { makeHome, skill, snapshot, write } from './fake-home.ts'
 
 import { catalog } from './fake-catalog.ts'
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
@@ -292,6 +292,20 @@ describe('profiles: turn on, turn off and restore', { timeout: 30000 }, () => {
     ctl.restore('claude')
     const inLib = ctl.items('claude').filter((i) => i.inLibrary).map((i) => i.id).sort()
     expect(inLib).toEqual(['claude:mcp:postgres', 'claude:skill:sql-helper'])
+  })
+
+  it('a repeated item (id with #2) stored by hand while a profile is active stays stored on restore', () => {
+    const { home, ctl } = fresh()
+    // The same skill in ~/.agents/skills and in the old ~/.codex/skills: the second one is codex:skill:dup-video#2.
+    for (const dir of [join(home.home, '.agents', 'skills'), join(home.home, '.codex', 'skills')]) write(join(dir, 'dup-video', 'SKILL.md'), skill('dup-video', 'Render video clips with ffmpeg.'))
+    expect(ctl.items('codex').filter((i) => i.name === 'dup-video').map((i) => i.id)).toEqual(['codex:skill:dup-video', 'codex:skill:dup-video#2'])
+    ctl.applyProfile('video', 'codex')
+    ctl.store(['codex:skill:dup-video#2'], { ai: 'codex' })
+    ctl.restore('codex')
+    expect(ctl.items('codex').filter((i) => i.name === 'dup-video').map((i) => [i.id, !!i.inLibrary])).toEqual([
+      ['codex:skill:dup-video', false],
+      ['codex:skill:dup-video#2', true],
+    ])
   })
 
   it('a pin matches like a target: a plugin by its name before the @, an item by the end of its id', () => {

@@ -450,9 +450,9 @@ export function createController(op: ControllerOptions = {}) {
   function undoNow(ai: Ai, storedBefore: ReadonlySet<string>, stateBefore: ProfileState | null): void {
     const m: Change = { ai, enable: [], store: [], pinned: [] }
     for (const i of items(ai)) {
-      const id = baseId(i.id)
-      if (i.inLibrary && !storedBefore.has(id)) m.enable.push(i)
-      else if (!i.inLibrary && i.enabled && i.manageable && storedBefore.has(id)) m.store.push(i)
+      const was = storedBefore.has(i.id) || storedBefore.has(baseId(i.id))
+      if (i.inLibrary && !was) m.enable.push(i)
+      else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
     }
     lib.setProfile(ai, stateBefore)
     const r = execute(m, {})
@@ -471,9 +471,10 @@ export function createController(op: ControllerOptions = {}) {
     const before = new Set(state.before)
     const m: Change = { ai, enable: [], store: [], pinned: [] }
     for (const i of items(ai)) {
-      const id = baseId(i.id)
-      if (i.inLibrary && !before.has(id)) m.enable.push(i)
-      else if (!i.inLibrary && i.enabled && i.manageable && before.has(id)) m.store.push(i)
+      // A repeated item stored by hand is noted with its suffix (x#2): either form counts.
+      const was = before.has(i.id) || before.has(baseId(i.id))
+      if (i.inLibrary && !was) m.enable.push(i)
+      else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
     }
     if (!simulate) lib.setProfile(ai, null)
     return execute(m, { simulate })
@@ -556,7 +557,7 @@ export function createController(op: ControllerOptions = {}) {
       const picked = all ? stored : chosen?.get(x) || []
       if (!picked.length) return []
       const r = execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate })
-      if (!simulate) for (const i of r.enable) lib.updateBefore(x, baseId(i.id), false)
+      if (!simulate) for (const i of r.enable) for (const id of new Set([i.id, baseId(i.id)])) lib.updateBefore(x, id, false)
       return [r]
     })
   }
