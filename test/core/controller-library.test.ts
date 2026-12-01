@@ -97,6 +97,25 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(snap()).toEqual(before)
   })
 
+  it("when Claude Code's router goes, Cursor (which relied on it) gets its own", () => {
+    const { home, ctl } = fresh()
+    const claudeRouter = join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md')
+    const cursorRouter = join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md')
+    ctl.store(['remotion-video'], { ai: 'claude' })
+    ctl.store(['cursor-web'], { ai: 'cursor' })
+    // Cursor reads ~/.claude/skills: it saw the Claude Code router and made none.
+    expect(existsSync(claudeRouter)).toBe(true)
+    expect(existsSync(cursorRouter)).toBe(false)
+    const [r] = ctl.unstore([], { ai: 'claude', all: true })
+    expect(existsSync(claudeRouter)).toBe(false)
+    expect(existsSync(cursorRouter)).toBe(true)
+    expect(r!.router).toContain(cursorRouter)
+    expect(ctl.library.read().created.some((c) => c.ai === 'cursor' && c.lever.mode === 'file' && c.lever.path === cursorRouter)).toBe(true)
+    // When Cursor's library empties too, its router goes as well.
+    ctl.unstore([], { ai: 'cursor', all: true })
+    expect(existsSync(cursorRouter)).toBe(false)
+  })
+
   it('a JSON file on a single line stays on a single line, and the way back leaves it byte by byte', () => {
     const { home, ctl, snap } = fresh()
     const file = join(home.home, '.cursor', 'mcp.json')

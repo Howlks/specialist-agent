@@ -270,6 +270,19 @@ export function createController(op: ControllerOptions = {}) {
     return created
   }
 
+  /**
+   * The router of `ai` went: another AI that still uses the library may have relied on it (Cursor reads
+   * ~/.claude/skills and skips its own router when it sees Claude Code's). Each such AI gets what it now lacks. An AI
+   * whose router is a Cursor project rule keeps it.
+   */
+  function routersOfOthers(ai: Ai): string[] {
+    const man = lib.read()
+    return present()
+      .filter((x) => x !== ai && (man.stored.some((g) => g.ai === x) || !!man.profiles[x]))
+      .filter((x) => !man.created.some((c) => c.ai === x && c.lever.mode === 'file' && c.lever.path.endsWith('.mdc')))
+      .flatMap((x) => createCurrent(x, { project: false }))
+  }
+
   function execute(m: Change, { simulate = false, profile: profileName }: { simulate?: boolean; profile?: string } = {}): ChangeResult {
     const errors: ChangeResult['errors'] = []
     // A manifest that cannot be read: stop before touching any item.
@@ -303,7 +316,12 @@ export function createController(op: ControllerOptions = {}) {
     if (!simulate) {
       const left = lib.read().stored.some((g) => g.ai === m.ai)
       if (left) router = ensureRouter(m.ai)
-      else if (!lib.read().profiles[m.ai]) router = lib.removeCreated(m.ai).removed.map((x) => `- ${x}`)
+      else if (!lib.read().profiles[m.ai]) {
+        const files = new Set(lib.read().created.flatMap((c) => (c.ai === m.ai && c.lever.mode === 'file' ? [c.lever.path] : [])))
+        const removed = lib.removeCreated(m.ai).removed
+        router = removed.map((x) => `- ${x}`)
+        if (removed.some((x) => files.has(x))) router.push(...routersOfOthers(m.ai))
+      }
     }
     return {
       ...m,
