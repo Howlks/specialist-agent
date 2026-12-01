@@ -140,6 +140,30 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
     write(join(h4.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'specialist-context@specialist-context': [{ scope: 'user', installPath: join(h4.cache, 'sa') }] } })
     expect(createClaudeAdapter({ home: h4.home, project: null, env: {}, os: 'linux' }).router().server).toBeNull()
   })
+
+  it("the controller plugin turned off, or installed in another project, does not cover the connector: it is registered", () => {
+    const h = makeHome()
+    const id = 'specialist-context@specialist-context'
+    const installed = join(h.home, '.claude', 'plugins', 'installed_plugins.json')
+    const router = (project: string | null = h.project) => createClaudeAdapter({ home: h.home, project, env: {}, os: 'linux' }).router().server
+    // Of another project only.
+    write(installed, { plugins: { [id]: [{ scope: 'project', projectPath: join(h.root, 'elsewhere'), installPath: join(h.cache, 'sa') }] } })
+    expect(router()).not.toBeNull()
+    // Of this project, turned on there: covered.
+    write(installed, { plugins: { [id]: [{ scope: 'project', projectPath: h.project, installPath: join(h.cache, 'sa') }] } })
+    write(join(h.project, '.claude', 'settings.json'), { enabledPlugins: { [id]: true } })
+    expect(router()).toBeNull()
+    // A user plugin turned off in this project's settings.
+    write(installed, { plugins: { [id]: [{ scope: 'user', installPath: join(h.cache, 'sa') }] } })
+    write(join(h.project, '.claude', 'settings.json'), { enabledPlugins: { [id]: false } })
+    expect(router()).not.toBeNull()
+    // A user plugin turned off in the user settings.
+    write(join(h.project, '.claude', 'settings.json'), {})
+    write(join(h.home, '.claude', 'settings.json'), { enabledPlugins: { [id]: false } })
+    expect(router()).not.toBeNull()
+    write(join(h.home, '.claude', 'settings.json'), {})
+    expect(router()).toBeNull()
+  })
 })
 
 describe('Cursor adapter', { timeout: 30000 }, () => {

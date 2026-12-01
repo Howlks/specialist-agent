@@ -121,52 +121,62 @@ export function createClaudeAdapter(env: Environment): Adapter {
     return (entry as Record<string, unknown>) || null
   }
 
-  function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
+  /**
+   * The installed plugins Claude Code sees here: the user ones and the project ones of the open project (another
+   * project's are left out). A user plugin is on unless `false` in enabledPlugins (user or project settings); a project
+   * plugin only with `true`.
+   */
+  function pluginRecords(): { id: string; root: string; user: boolean; enabled: boolean }[] {
     const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
-    const known = readJson<Record<string, { installLocation?: unknown }>>(p.marketplaces, {})
     const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
     const inProject = Object.assign({}, ...projectSettings().map((s) => s.enabledPlugins || {})) as Record<string, boolean>
-    const out: ContextItem[] = []
+    const out: { id: string; root: string; user: boolean; enabled: boolean }[] = []
     for (const [id, records] of Object.entries(installed)) {
       for (const r of Array.isArray(records) ? records : [records]) {
         if (!r || !r.installPath) continue
         const user = (r.scope || 'user') === 'user'
         if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
         const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
-        const root = r.installPath
-        const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
-        const parts = pluginParts(id, root)
-        // plugin.json and the marketplace entry both declare servers; paths in either resolve against the plugin folder.
-        const mcp = pluginServers(root, [manifest.mcpServers, marketplaceEntry(id, known)?.mcpServers].flat())
-        const servers = Object.entries(mcp || {}).map(([n, c]) => mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements))
-        const mcpCost = servers.reduce((s, x) => s + x.tokens, 0)
-        const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
-        const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks
-        const prot = isProtected('plugin', id)
-        const scope = user ? 'user' : 'project'
-        out.push({
-          id: itemId('claude', 'plugin', id, scope),
-          ai: 'claude',
-          kind: 'plugin',
-          name: id,
-          description: manifest.description || '',
-          scope,
-          path: root,
-          enabled,
-          tokens: enabled ? cost : 0,
-          cost,
-          // A connector of the plugin not measured yet: its part of the cost is the estimate.
-          ...(servers.some((x) => x.estimated) ? { estimated: true } : {}),
-          tags: [],
-          manageable: user && !prot,
-          reason: prot ? t().reason.connector : user ? (hasHooks ? t().reason.hasHooks : undefined) : t().reason.projectPlugin,
-          lever: { mode: 'flag', file: p.settings, key: ['enabledPlugins', id] },
-          parts,
-          hasHooks,
-        })
+        out.push({ id, root: r.installPath, user, enabled })
       }
     }
     return out
+  }
+
+  function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
+    const known = readJson<Record<string, { installLocation?: unknown }>>(p.marketplaces, {})
+    return pluginRecords().map(({ id, root, user, enabled }): ContextItem => {
+      const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
+      const parts = pluginParts(id, root)
+      // plugin.json and the marketplace entry both declare servers; paths in either resolve against the plugin folder.
+      const mcp = pluginServers(root, [manifest.mcpServers, marketplaceEntry(id, known)?.mcpServers].flat())
+      const servers = Object.entries(mcp || {}).map(([n, c]) => mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements))
+      const mcpCost = servers.reduce((s, x) => s + x.tokens, 0)
+      const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
+      const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks
+      const prot = isProtected('plugin', id)
+      const scope = user ? 'user' : 'project'
+      return {
+        id: itemId('claude', 'plugin', id, scope),
+        ai: 'claude',
+        kind: 'plugin',
+        name: id,
+        description: manifest.description || '',
+        scope,
+        path: root,
+        enabled,
+        tokens: enabled ? cost : 0,
+        cost,
+        // A connector of the plugin not measured yet: its part of the cost is the estimate.
+        ...(servers.some((x) => x.estimated) ? { estimated: true } : {}),
+        tags: [],
+        manageable: user && !prot,
+        reason: prot ? t().reason.connector : user ? (hasHooks ? t().reason.hasHooks : undefined) : t().reason.projectPlugin,
+        lever: { mode: 'flag', file: p.settings, key: ['enabledPlugins', id] },
+        parts,
+        hasHooks,
+      }
+    })
   }
 
   function inventory(measurements: Measurements): ContextItem[] {
@@ -224,9 +234,8 @@ export function createClaudeAdapter(env: Environment): Adapter {
     servers: () => Object.entries(readJson<ClaudeJson>(p.json, {}).mcpServers || {}).map(([name, config]) => ({ name, config })),
     router() {
       const json = readJson<ClaudeJson>(p.json, {})
-      const installed = Object.keys(readJson<{ plugins?: Record<string, unknown> }>(p.plugins, {}).plugins || {})
-      const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
-      const hasServer = !!json.mcpServers?.[SERVER_NAME] || installed.some((id) => id.split('@')[0] === SERVER_NAME && enabledPlugins[id] !== false)
+      // The controller's plugin covers the connector only where Claude Code loads it: on, and of the user or of this project.
+      const hasServer = !!json.mcpServers?.[SERVER_NAME] || pluginRecords().some((r) => r.enabled && r.id.split('@')[0] === SERVER_NAME)
       // On Windows, Claude Code needs cmd /c to run npx.
       const value: McpConfig = { type: 'stdio', ...serverCommand(env.os) }
       const lever = { mode: 'json' as const, file: p.json, key: ['mcpServers', SERVER_NAME] }
