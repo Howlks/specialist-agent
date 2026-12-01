@@ -420,8 +420,17 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     }
     if (l.mode === 'toml') {
       const text = readTextOf(l.file) || ''
-      const table = tableByPath(parseToml(text), l.table)
-      const next = table && table.values.command === (c.value as Obj).command ? removeTable(text, l.table) : null
+      const tables = parseToml(text)
+      const table = tableByPath(tables, l.table)
+      // Only a table still exactly as created goes: the same keys with the same values, and no subtable the person
+      // added under it (removing only the header would leave that subtable defining a broken server).
+      const created = isObj(c.value) ? c.value : {}
+      const unchanged =
+        !!table &&
+        same(Object.keys(table.values).sort(), Object.keys(created).sort()) &&
+        Object.keys(created).every((k) => same(table.values[k], created[k])) &&
+        !tables.some((x) => x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p))
+      const next = unchanged ? removeTable(text, l.table) : null
       if (next === null) return false
       if (c.newlyCreated?.file && !next.trim()) removeCfg(l.file)
       else writeCfg(l.file, next)

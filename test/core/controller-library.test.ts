@@ -616,6 +616,41 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(read(toml)).toBe(before)
   })
 
+  it('the Codex connector table the person changed (args, another key, a subtable) stays when the library empties', () => {
+    for (const change of [
+      (text: string) => text.replace('"--compact"', '"--compact", "--extra"'),
+      (text: string) => text.replace(/(\[mcp_servers\.specialist-context\]\n)/, '$1env = { KEY = "x" }\n'),
+      (text: string) => text + '\n[mcp_servers.specialist-context.env]\nKEY = "x"\n',
+    ]) {
+      const { home, ctl } = fresh()
+      const toml = join(home.home, '.codex', 'config.toml')
+      ctl.store(['codex:mcp:blender'])
+      expect(tableByPath(parseToml(read(toml)), ['mcp_servers', 'specialist-context'])).toBeTruthy()
+      writeFileSync(toml, change(read(toml)))
+      const edited = read(toml)
+      ctl.unstore(['codex:mcp:blender'])
+      // Only the blender line changed back: the edited connector table is all there.
+      expect(read(toml)).toBe(edited.replace('[mcp_servers.blender]\nenabled = false\n', '[mcp_servers.blender]\n'))
+      expect(ctl.library.read().created.filter((c) => c.ai === 'codex')).toEqual([])
+    }
+    // Unchanged, it goes.
+    const { home, ctl } = fresh()
+    ctl.store(['codex:mcp:blender'])
+    const r = ctl.unstore(['codex:mcp:blender'])
+    expect(r[0]!.router.join(' ')).toContain('mcp_servers.specialist-context')
+    expect(tableByPath(parseToml(read(join(home.home, '.codex', 'config.toml'))), ['mcp_servers', 'specialist-context'])).toBeUndefined()
+  })
+
+  it('removing what was created lists an edited Codex connector as kept', () => {
+    const { home, ctl } = fresh()
+    const toml = join(home.home, '.codex', 'config.toml')
+    ctl.ensureRouter('codex')
+    writeFileSync(toml, read(toml).replace('"--compact"', '"--compact", "--extra"'))
+    const r = ctl.library.removeCreated('codex')
+    expect(r.kept).toEqual([`${toml} (mcp_servers.specialist-context)`])
+    expect(read(toml)).toContain('"--extra"')
+  })
+
   const SECRET = 'sk-SECRET-123'
   const withSecret = () => {
     const c = fresh()
