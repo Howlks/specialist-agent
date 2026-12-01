@@ -335,6 +335,11 @@ describe('router on demand: find and load', { timeout: 30000 }, () => {
     expect(String(s.folder)).toMatch(/biblioteca/)
     const mcp = ctl.load('claude:mcp:postgres', { ai: 'claude' })
     expect(mcp.howToEnable).toMatch(/library return/)
+    // activate_profile only previews with automatic mode off: it is offered only with it on.
+    expect(mcp.howToEnable).not.toMatch(/activate_profile/)
+    ctl.enableAuto()
+    expect(ctl.load('claude:mcp:postgres', { ai: 'claude' }).howToEnable).toMatch(/library return .*activate_profile/)
+    ctl.disableAuto()
     expect(ctl.load('nothing', { ai: 'claude' })).toEqual({ error: 'Could not find "nothing". Call find_skills first.' })
   })
 
@@ -357,7 +362,10 @@ describe('router on demand: find and load', { timeout: 30000 }, () => {
     const s = ctl.load('claude:skill:vid:subtitles', { ai: 'claude' })
     expect(s.instructions).toMatch(/Instructions of subtitles/)
     const a = ctl.load('claude:agente:vid:editor', { ai: 'claude' })
-    expect(a.note).toMatch(/subagent/)
+    expect(a.note).toMatch(/subagent/i)
+    expect(a.note).not.toMatch(/activate_profile/)
+    ctl.enableAuto()
+    expect(ctl.load('claude:agente:vid:editor', { ai: 'claude' }).note).toMatch(/activate_profile/)
   })
 })
 

@@ -309,8 +309,10 @@ const en = {
     tipNoItems: 'Nothing stored fits; go on with what is loaded.',
     notFoundLoad: (id: string) => `Could not find "${id}". Call find_skills first.`,
     cannotReadInstructions: (id: string) => `Could not read the instructions of ${id}.`,
-    howToEnable: (id: string, cli: string) => `${cli} library return ${id} (takes effect next session), or activate_profile`,
+    /** With automatic mode off, activate_profile only previews: it is offered only with it on. */
+    howToEnable: (id: string, cli: string, auto = false) => `${cli} library return ${id} (takes effect next session)${auto ? ', or activate_profile' : ''}`,
     agentNote: 'Subagent instructions: follow them here, or turn it on with activate_profile to use it as a subagent.',
+    agentNoteManual: 'Subagent instructions: follow them here.',
     restart: 'MCP servers, plugins and subagents change in a new session.',
     profileNotice: 'Nothing was changed. Ask the user to run "command" in a terminal to apply the profile.',
     auto: {
@@ -619,8 +621,9 @@ const pt: Texts = {
     tipNoItems: 'Nada guardado serve; siga com o que já está carregado.',
     notFoundLoad: (id) => `Não achei "${id}". Use find_skills primeiro.`,
     cannotReadInstructions: (id) => `Não consegui ler as instruções de ${id}.`,
-    howToEnable: (id, cli) => `${cli} library return ${id} (vale na próxima sessão), ou activate_profile`,
+    howToEnable: (id, cli, auto = false) => `${cli} library return ${id} (vale na próxima sessão)${auto ? ', ou activate_profile' : ''}`,
     agentNote: 'Instruções de subagente: siga-as aqui, ou ligue-o com activate_profile para usá-lo como subagente.',
+    agentNoteManual: 'Instruções de subagente: siga-as aqui.',
     restart: 'Conectores MCP, plugins e subagentes mudam numa sessão nova.',
     profileNotice: 'Nada foi mudado. Peça ao usuário que rode "command" num terminal para aplicar o perfil.',
     auto: {

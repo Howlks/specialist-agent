@@ -596,7 +596,7 @@ export function createController(op: ControllerOptions = {}) {
         kind: item.kind,
         enabled: item.enabled && !item.inLibrary,
         ...(item.parts?.length ? { parts: item.parts.map((p) => ({ id: p.id, name: p.name, kind: p.kind })) } : {}),
-        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli) : null,
+        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli, autoState().enabled) : null,
       }
     }
     const file = part ? part.part.file : item!.instructionsFile
@@ -613,7 +613,7 @@ export function createController(op: ControllerOptions = {}) {
       kind,
       instructions: body.length > LIMIT ? body.slice(0, LIMIT) + '\n[...]' : body.trim(),
       ...(folder ? { folder, files } : {}),
-      ...(kind === 'agent' ? { note: t().mcp.agentNote } : {}),
+      ...(kind === 'agent' ? { note: autoState().enabled ? t().mcp.agentNote : t().mcp.agentNoteManual } : {}),
     }
   }
 
