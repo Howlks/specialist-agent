@@ -149,6 +149,31 @@ describe('MCP connector: find, load and activate a profile', { timeout: 30000 },
   })
 })
 
+describe('load_skill of a plugin or server that is off', { timeout: 30000 }, () => {
+  it('turned off outside the library: enabled false, its parts and where the person turns it on; stored: the library command', async () => {
+    const home = makeHome()
+    const settings = join(home.home, '.claude', 'settings.json')
+    write(settings, { ...JSON.parse(readFileSync(settings, 'utf8')), enabledPlugins: { 'vid@mkt': false, 'hooky@mkt': true } })
+    const toml = join(home.home, '.codex', 'config.toml')
+    const ctl = createController({ home: home.home, project: home.project, env: {}, os: 'linux', catalog })
+    ctl.store(['playwright'], { ai: 'claude' })
+    let ai: 'claude' | 'codex' = 'claude'
+    const tools = createTools({ controller: () => ctl, ai: () => ai })
+    // Compact mode drops nulls: a missing howToEnable would vanish from the answer.
+    const load = async (id: string) => JSON.parse(((await handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'load_skill', arguments: { id } } }, tools, 'v1', { compact: true })) as any).result.content[0].text)
+    const plugin = await load('claude:plugin:vid@mkt')
+    expect(plugin.enabled).toBe(false)
+    expect(plugin.parts.map((p: any) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agente:vid:editor'])
+    expect(plugin.howToEnable).toContain('claude plugin enable vid@mkt')
+    expect((await load('claude:mcp:playwright')).howToEnable).toMatch(/specialist-context library return claude:mcp:playwright/)
+    expect((await load('claude:projeto:mcp:shared')).howToEnable).toMatch(/\/mcp/)
+    // On: nothing to turn on.
+    expect((await load('claude:plugin:hooky@mkt')).howToEnable).toBeUndefined()
+    ai = 'codex'
+    expect((await load('codex:mcp:idle')).howToEnable).toContain(`enabled = true in [mcp_servers.idle] of ${toml}`)
+  })
+})
+
 describe('terminal: context, library and profile', { timeout: 120000 }, () => {
   it('context shows a table per AI, the total and where to save', () => {
     const home = makeHome()

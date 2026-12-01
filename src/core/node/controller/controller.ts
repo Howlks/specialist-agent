@@ -582,6 +582,13 @@ export function createController(op: ControllerOptions = {}) {
     return null
   }
 
+  /** Where the person turns on a plugin or server that is off outside the library (in the AI's own settings). */
+  function howToEnableOff(item: ContextItem): string {
+    const x = t().mcp.enableOff
+    if (item.kind === 'plugin') return x.plugin(item.name)
+    return item.ai === 'codex' ? x.codex(item.name, item.path) : item.ai === 'cursor' ? x.cursor(item.name) : x.claude(item.name)
+  }
+
   /** An item's instructions, on demand. */
   function load(id: string, { ai = 'claude' }: { ai?: Ai } = {}): Record<string, unknown> {
     const target = String(id || '').trim().toLowerCase()
@@ -596,7 +603,7 @@ export function createController(op: ControllerOptions = {}) {
         kind: item.kind,
         enabled: item.enabled && !item.inLibrary,
         ...(item.parts?.length ? { parts: item.parts.map((p) => ({ id: p.id, name: p.name, kind: p.kind })) } : {}),
-        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli, autoState().enabled) : null,
+        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli, autoState().enabled) : item.enabled ? null : howToEnableOff(item),
       }
     }
     const file = part ? part.part.file : item!.instructionsFile

@@ -313,6 +313,13 @@ const en = {
     howToEnable: (id: string, cli: string, auto = false) => `${cli} library return ${id} (takes effect next session)${auto ? ', or activate_profile' : ''}`,
     agentNote: 'Subagent instructions: follow them here, or turn it on with activate_profile to use it as a subagent.',
     agentNoteManual: 'Subagent instructions: follow them here.',
+    /** An item turned off outside the library: where the person turns it on. */
+    enableOff: {
+      plugin: (id: string) => `The user turns it on with: claude plugin enable ${id} (or enabledPlugins in Claude Code's settings). Takes effect next session.`,
+      claude: (name: string) => `The user turns ${name} on in Claude Code with /mcp (approving it, if it is a server of the project's .mcp.json). Takes effect next session.`,
+      codex: (name: string, file: string) => `The user turns it on with enabled = true in [mcp_servers.${name}] of ${file}. Takes effect next session.`,
+      cursor: (name: string) => `The user turns ${name} on in Cursor's MCP settings.`,
+    },
     restart: 'MCP servers, plugins and subagents change in a new session.',
     profileNotice: 'Nothing was changed. Ask the user to run "command" in a terminal to apply the profile.',
     auto: {
@@ -624,6 +631,12 @@ const pt: Texts = {
     howToEnable: (id, cli, auto = false) => `${cli} library return ${id} (vale na próxima sessão)${auto ? ', ou activate_profile' : ''}`,
     agentNote: 'Instruções de subagente: siga-as aqui, ou ligue-o com activate_profile para usá-lo como subagente.',
     agentNoteManual: 'Instruções de subagente: siga-as aqui.',
+    enableOff: {
+      plugin: (id) => `O usuário liga com: claude plugin enable ${id} (ou enabledPlugins nas configurações do Claude Code). Vale na próxima sessão.`,
+      claude: (name) => `O usuário liga ${name} no Claude Code com /mcp (aprovando, se for conector do .mcp.json do projeto). Vale na próxima sessão.`,
+      codex: (name, file) => `O usuário liga com enabled = true em [mcp_servers.${name}] de ${file}. Vale na próxima sessão.`,
+      cursor: (name) => `O usuário liga ${name} nas configurações de MCP do Cursor.`,
+    },
     restart: 'Conectores MCP, plugins e subagentes mudam numa sessão nova.',
     profileNotice: 'Nada foi mudado. Peça ao usuário que rode "command" num terminal para aplicar o perfil.',
     auto: {
