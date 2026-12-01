@@ -345,6 +345,16 @@ describe('context and recommendations', { timeout: 30000 }, () => {
     await expect(measureServer({ url: 'https://x' })).rejects.toThrow(/remote/)
     await expect(measureServer({ command: process.execPath, args: ['-e', 'setTimeout(()=>{},5000)'] }, { timeout: 300 })).rejects.toThrow(/in time/)
   })
+
+  it('a server that dies before reading what is sent fails the measurement, not the process (EPIPE)', async () => {
+    const { home } = fresh()
+    // Answers initialize with stdin already closed and exits: the next message finds the pipe closed (on Mac and Linux
+    // the write fails with EPIPE; on Windows the shell in between keeps the pipe open, so only the exit shows).
+    const server = join(home.root, 'dies.mjs')
+    write(server, "process.stdin.destroy()\nprocess.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }) + '\\n', () => process.exit(0))\n")
+    for (let n = 0; n < 5; n++) await expect(measureServer({ command: process.execPath, args: [server] }, { timeout: 5000 })).rejects.toThrow(/closed|EPIPE|EOF/)
+    await expect(measureServer({ command: process.execPath, args: ['-e', ''] }, { timeout: 5000 })).rejects.toThrow(/closed/)
+  })
 })
 
 const FAKE_SERVER = `
