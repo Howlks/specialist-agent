@@ -1,9 +1,13 @@
 # Architecture
 
-A single package (`specialist-context`), strict TypeScript, with no runtime dependency. `esbuild` bundles everything into `dist/specialist-context.mjs`, the file the `bin` points to.
+A single package (`specialist-context`), strict TypeScript, with no runtime dependency. It ships two builds, both made by `npm run build` (`scripts/build.mjs`):
+
+- `esbuild` bundles the terminal and the MCP connector into `dist/specialist-context.mjs`, the file the `bin` points to;
+- `tsc -p tsconfig.build.json` emits the library API (`src/index.ts`) as ESM with declarations into `dist/lib`, the target of the package `exports`. The manager depends on it instead of keeping its own copy of the controller.
 
 ```
 src/
+├── index.ts               the library API (everything another program may import)
 ├── core/
 │   ├── controller/        pure rules (run anywhere): ranking, profiles, tokens, TOML, front matter, router, hook
 │   ├── node/controller/   everything that touches the disk: the AI adapters, the library, measuring, the controller,

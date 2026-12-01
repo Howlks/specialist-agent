@@ -96,6 +96,32 @@ Off by default: the hook only suggests. `specialist-context auto on` asks you to
 - Every write goes to a temporary file and is renamed. A configuration file that could not be read is never rewritten.
 - The MCP tools and the hook's `suggest` never change the disk, unless you turned on automatic mode (your confirmation in advance). `hook on` and `off` change only the hook entry of `~/.claude/settings.json`, after you confirm.
 
+## Library API
+
+The package is also an ESM library with TypeScript declarations (Node 20+, no runtime dependency), so other tools can use the same controller instead of a copy of it:
+
+```ts
+import { createController, defaultProfiles, SERVER_NAME } from 'specialist-context'
+
+const ctl = createController({ cli: 'my-tool' }) // home, project, env, os, catalog and now can be given too
+const [claude] = ctl.context(['claude']) // what Claude Code loads and what it costs
+const plan = ctl.applyProfile('video', 'claude', { simulate: true }) // what the profile would turn on and store
+ctl.store(['playwright'], { ai: 'claude' }) // take an item out of the context (returns a ChangeResult per AI)
+```
+
+| Export | What it is |
+|---|---|
+| `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`. `cli` is the command name its messages show. |
+| `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers`, `router`). |
+| `createLibrary` | The library and its manifest in `~/.specialist-agent/biblioteca`. |
+| `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile` | Profiles. |
+| `measureServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers and estimating token cost. |
+| `routerSkill`, `routerRule`, `ROUTER_NAME`, `SERVER_NAME`, `SERVER_ARGS` | The router and the connector registration. |
+| `manifestFromDisk`, `manifestToDisk`, `profilesConfigFromDisk`, `autoStateFromDisk` | The format of the files in `~/.specialist-agent`, shared with the manager. |
+| Types | `Controller`, `ControllerOptions`, `ContextItem`, `StoredItem`, `Manifest`, `Profile`, `ChangeResult`, `Summary`, `Adapter`, `Ai`, `ItemKind`, `Lever` and the rest. |
+
+The full list is in [src/index.ts](src/index.ts); the rules are in [docs/areas/controller.md](docs/areas/controller.md).
+
 ## Develop
 
 ```bash

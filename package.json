@@ -3,6 +3,14 @@
   "version": "1.0.0",
   "description": "Context controller for AI coding tools: take what the task does not use out of the context, apply profiles, measure the token cost and load skills on demand. Claude Code, Cursor and Codex.",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/index.d.ts",
+      "import": "./dist/lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/lib/index.d.ts",
   "bin": {
     "specialist-context": "dist/specialist-context.mjs"
   },
