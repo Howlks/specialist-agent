@@ -1,0 +1,192 @@
+// Claude Code: skills, agents and commands in ~/.claude, plugins (installed_plugins.json and enabledPlugins),
+// MCP servers in ~/.claude.json (user and local) and .mcp.json (project), and CLAUDE.md.
+// CLAUDE_CONFIG_DIR changes the folder, as in Claude Code itself.
+import { join } from 'node:path'
+import { asText, firstLine, parseFrontmatter } from '../../controller/frontmatter.ts'
+import { ROUTER_NAME, SERVER_NAME, routerSkill } from '../../controller/router.ts'
+import { listingCost } from '../../controller/tokens.ts'
+import { t } from '../../texts.ts'
+import { KIND_SEGMENT, type ContextItem, type PluginPart } from '../../controller/types.ts'
+import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, isProtected, itemId, markdownsIn, mcpItem, mcpItemsFromJson, routerIn, serverCommand, skillsIn } from './adapter.ts'
+import { exists, listFiles, listFolders, readJson, readText } from './files.ts'
+
+interface ClaudeJson {
+  mcpServers?: Record<string, McpConfig>
+  projects?: Record<string, { mcpServers?: Record<string, McpConfig>; disabledMcpServers?: string[] }>
+}
+
+interface Settings {
+  enabledPlugins?: Record<string, boolean>
+  skillOverrides?: Record<string, string>
+  env?: Record<string, string>
+}
+
+interface PluginRecord {
+  scope?: string
+  installPath?: string
+  version?: string
+  projectPath?: string
+}
+
+export function claudePaths(env: Environment) {
+  const custom = env.env.CLAUDE_CONFIG_DIR
+  const dir = custom || join(env.home, '.claude')
+  return {
+    dir,
+    json: custom ? join(custom, '.claude.json') : join(env.home, '.claude.json'),
+    settings: join(dir, 'settings.json'),
+    skills: join(dir, 'skills'),
+    agents: join(dir, 'agents'),
+    commands: join(dir, 'commands'),
+    plugins: join(dir, 'plugins', 'installed_plugins.json'),
+  }
+}
+
+// On Windows the project shows up in ~/.claude.json with forward slashes.
+const projectKey = (p: string) => p.replace(/\\/g, '/')
+
+export function createClaudeAdapter(env: Environment): Adapter {
+  const p = claudePaths(env)
+  const proj = env.project
+  const projectSettings = (): Settings[] => (proj ? [readJson<Settings>(join(proj, '.claude', 'settings.json'), {}), readJson<Settings>(join(proj, '.claude', 'settings.local.json'), {})] : [])
+
+  function overrides(): Record<string, string> {
+    return Object.assign({}, readJson<Settings>(p.settings, {}).skillOverrides, ...projectSettings().map((s) => s.skillOverrides || {}))
+  }
+
+  /** Tool search on (the default): only the MCP tool names enter the context. */
+  function toolSearch(): boolean {
+    const v = env.env.ENABLE_TOOL_SEARCH ?? readJson<Settings>(p.settings, {}).env?.ENABLE_TOOL_SEARCH
+    // "auto" loads everything while it fits in 10% of the context: it counts as loaded in full.
+    return v === undefined || v === '' || v === 'true' || v === '1'
+  }
+
+  function pluginParts(pluginName: string, root: string): PluginPart[] {
+    const short = pluginName.split('@')[0]!
+    const out: PluginPart[] = []
+    for (const s of listFolders(join(root, 'skills'))) {
+      const file = join(root, 'skills', s, 'SKILL.md')
+      const text = readText(file)
+      if (text === null) continue
+      const { fields, body } = parseFrontmatter(text)
+      if (fields['disable-model-invocation'] === true) continue
+      out.push({ id: `claude:skill:${short}:${s}`, kind: 'skill', name: `${short}:${asText(fields.name) || s}`, description: asText(fields.description) || firstLine(body), file })
+    }
+    for (const [sub, kind] of [['agents', 'agent'], ['commands', 'command']] as const) {
+      for (const file of listFiles(join(root, sub), '.md')) {
+        const { fields, body } = parseFrontmatter(readText(file) || '')
+        if (fields['disable-model-invocation'] === true) continue
+        const name = (asText(fields.name) || file.slice(join(root, sub).length + 1).replace(/\\/g, '/').replace(/\.md$/, '')).replace(/\//g, ':')
+        out.push({ id: `claude:${KIND_SEGMENT[kind]}:${short}:${name}`, kind, name: `${short}:${name}`, description: asText(fields.description) || firstLine(body), file })
+      }
+    }
+    return out
+  }
+
+  function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
+    const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
+    const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
+    const inProject = Object.assign({}, ...projectSettings().map((s) => s.enabledPlugins || {})) as Record<string, boolean>
+    const out: ContextItem[] = []
+    for (const [id, records] of Object.entries(installed)) {
+      for (const r of Array.isArray(records) ? records : [records]) {
+        if (!r || !r.installPath) continue
+        const user = (r.scope || 'user') === 'user'
+        if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
+        const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
+        const root = r.installPath
+        const manifest = readJson<{ description?: string; mcpServers?: Record<string, McpConfig>; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
+        const parts = pluginParts(id, root)
+        const mcp = readJson<{ mcpServers?: Record<string, McpConfig> }>(join(root, '.mcp.json'), {}).mcpServers || (typeof manifest.mcpServers === 'object' ? manifest.mcpServers : {})
+        const mcpCost = Object.entries(mcp || {}).reduce((s, [n, c]) => s + mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements).tokens, 0)
+        const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
+        const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks
+        const prot = isProtected('plugin', id)
+        const scope = user ? 'user' : 'project'
+        out.push({
+          id: itemId('claude', 'plugin', id, scope),
+          ai: 'claude',
+          kind: 'plugin',
+          name: id,
+          description: manifest.description || '',
+          scope,
+          path: root,
+          enabled,
+          tokens: enabled ? cost : 0,
+          cost,
+          tags: [],
+          manageable: user && !prot,
+          reason: prot ? t().reason.connector : user ? (hasHooks ? t().reason.hasHooks : undefined) : t().reason.projectPlugin,
+          lever: { mode: 'flag', file: p.settings, key: ['enabledPlugins', id] },
+          parts,
+          hasHooks,
+        })
+      }
+    }
+    return out
+  }
+
+  function inventory(measurements: Measurements): ContextItem[] {
+    const ov = overrides()
+    const namesOnly = toolSearch()
+    const json = readJson<ClaudeJson>(p.json, {})
+    const local = proj ? json.projects?.[projectKey(proj)] || json.projects?.[proj] : undefined
+    const disabledServers = new Set(local?.disabledMcpServers || [])
+    const mcpOp = { namesOnly: (_: string, c: McpConfig) => namesOnly && c.alwaysLoad !== true, disabled: (n: string) => disabledServers.has(n) }
+    const skills = (dir: string, scope: 'user' | 'project') =>
+      skillsIn(dir, {
+        ai: 'claude',
+        scope,
+        manageable: scope === 'user',
+        reason: scope === 'project' ? t().reason.projectSkill : undefined,
+        disabled: (name) => ov[name] === 'off' || ov[name] === 'user-invocable-only',
+        nameOnly: (name) => ov[name] === 'name-only',
+      })
+    const md = (dir: string, kind: 'agent' | 'command', scope: 'user' | 'project') => markdownsIn(dir, { ai: 'claude', kind, scope, manageable: scope === 'user', reason: scope === 'project' ? t().reason.fromProject : undefined })
+    return [
+      ...skills(p.skills, 'user'),
+      ...md(p.agents, 'agent', 'user'),
+      ...md(p.commands, 'command', 'user'),
+      ...plugins(measurements, namesOnly),
+      ...mcpItemsFromJson(json.mcpServers, { ai: 'claude', scope: 'user', file: p.json, manageable: true, ...mcpOp }, measurements),
+      ...instructionsIn('claude', join(p.dir, 'CLAUDE.md'), 'user'),
+      ...(proj
+        ? [
+            ...skills(join(proj, '.claude', 'skills'), 'project'),
+            ...md(join(proj, '.claude', 'agents'), 'agent', 'project'),
+            ...md(join(proj, '.claude', 'commands'), 'command', 'project'),
+            ...mcpItemsFromJson(local?.mcpServers, { ai: 'claude', scope: 'project', file: p.json, manageable: false, reason: t().reason.localServer, ...mcpOp }, measurements),
+            ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.mcp.json'), {}).mcpServers, { ai: 'claude', scope: 'project', file: join(proj, '.mcp.json'), manageable: false, reason: t().reason.mcpJsonServer, ...mcpOp }, measurements),
+            ...instructionsIn('claude', join(proj, 'CLAUDE.md'), 'project'),
+            ...instructionsIn('claude', join(proj, '.claude', 'CLAUDE.md'), 'project'),
+            ...instructionsIn('claude', join(proj, 'CLAUDE.local.md'), 'project'),
+          ]
+        : []),
+    ]
+  }
+
+  return {
+    ai: 'claude',
+    name: 'Claude Code',
+    folder: p.dir,
+    present: () => exists(p.dir) || exists(p.json),
+    inventory,
+    servers: () => Object.entries(readJson<ClaudeJson>(p.json, {}).mcpServers || {}).map(([name, config]) => ({ name, config })),
+    router() {
+      const json = readJson<ClaudeJson>(p.json, {})
+      const installed = Object.keys(readJson<{ plugins?: Record<string, unknown> }>(p.plugins, {}).plugins || {})
+      const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
+      const hasServer = !!json.mcpServers?.[SERVER_NAME] || installed.some((id) => id.split('@')[0] === SERVER_NAME && enabledPlugins[id] !== false)
+      // On Windows, Claude Code needs cmd /c to run npx.
+      const value: McpConfig = { type: 'stdio', ...serverCommand(env.os) }
+      const lever = { mode: 'json' as const, file: p.json, key: ['mcpServers', SERVER_NAME] }
+      return {
+        file: join(p.skills, ROUTER_NAME, 'SKILL.md'),
+        text: routerSkill(),
+        alreadyVisible: routerIn([p.skills]),
+        server: hasServer ? null : { lever, value },
+        registration: { lever, value },
+      }
+    },
+  }
+}

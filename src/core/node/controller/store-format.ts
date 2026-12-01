@@ -1,0 +1,216 @@
+// The format of the files in ~/.specialist-agent: a contract shared with the manager's controller, which reads and
+// writes the same files. The JSON keys and values on disk keep their original (Portuguese) names; the code works with
+// the English types. Every read and write of those files goes through here.
+//
+// manifesto.json  { versao, guardados, criados, perfis, ordens }
+// perfis.json     { versao, fixos, perfis: { <id>: { nome, descricao, palavras, categorias, itensCatalogo, incluir, excluir } } }
+// controlador.json { automatico, desde, ultimaTroca, ultimaFalha }
+// mcp-medidas.json { <fingerprint>: { ferramentas, em } }
+import { KIND_SEGMENT, type Ai, type CreatedEntry, type ItemKind, type Lever, type Manifest, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import type { McpTool } from '../../controller/tokens.ts'
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
+const optional = <K extends string, V>(key: K, v: V | undefined): Partial<Record<K, V>> => (v === undefined ? {} : ({ [key]: v } as Record<K, V>))
+
+const KIND_FROM_DISK = new Map<string, ItemKind>(Object.entries(KIND_SEGMENT).map(([kind, seg]) => [seg, kind as ItemKind]))
+export const kindFromDisk = (v: unknown): ItemKind => KIND_FROM_DISK.get(String(v)) ?? (String(v) as ItemKind)
+export const kindToDisk = (k: ItemKind): string => KIND_SEGMENT[k] ?? k
+
+// --- levers: { modo: 'arquivo', caminho } | { modo: 'json', arquivo, chave } | { modo: 'toml', arquivo, tabela } | { modo: 'flag', arquivo, chave }
+
+export function leverFromDisk(v: unknown): Lever {
+  const o = isObj(v) ? v : {}
+  switch (o.modo) {
+    case 'arquivo':
+      return { mode: 'file', path: String(o.caminho ?? '') }
+    case 'toml':
+      return { mode: 'toml', file: String(o.arquivo ?? ''), table: strings(o.tabela) }
+    case 'flag':
+      return { mode: 'flag', file: String(o.arquivo ?? ''), key: strings(o.chave) }
+    default:
+      return { mode: 'json', file: String(o.arquivo ?? ''), key: strings(o.chave) }
+  }
+}
+
+export function leverToDisk(l: Lever): Obj {
+  switch (l.mode) {
+    case 'file':
+      return { modo: 'arquivo', caminho: l.path }
+    case 'toml':
+      return { modo: 'toml', arquivo: l.file, tabela: l.table }
+    case 'flag':
+      return { modo: 'flag', arquivo: l.file, chave: l.key }
+    case 'json':
+      return { modo: 'json', arquivo: l.file, chave: l.key }
+  }
+}
+
+/** A lever read from disk is usable: it has a mode and a target. */
+const validLever = (v: unknown): boolean => isObj(v) && (v.modo === 'arquivo' ? typeof v.caminho === 'string' : typeof v.arquivo === 'string' && ['json', 'toml', 'flag'].includes(String(v.modo)))
+
+// --- manifest
+
+function storedFromDisk(g: Obj): StoredItem {
+  return {
+    id: String(g.id ?? ''),
+    ai: String(g.ia ?? '') as Ai,
+    kind: kindFromDisk(g.tipo),
+    name: String(g.nome ?? ''),
+    description: String(g.descricao ?? ''),
+    tags: strings(g.tags),
+    tokens: Number(g.tokens) || 0,
+    ...optional('fullTokens', typeof g.tokensCheio === 'number' ? g.tokensCheio : undefined),
+    lever: leverFromDisk(g.alavanca),
+    storedPath: typeof g.para === 'string' ? g.para : null,
+    ...('anterior' in g ? { previous: g.anterior } : {}),
+    ...optional('instructionsFile', typeof g.instrucoes === 'string' ? g.instrucoes : undefined),
+    ...optional('catalogId', typeof g.catalogo === 'string' ? g.catalogo : undefined),
+    at: String(g.em ?? ''),
+  }
+}
+
+function storedToDisk(s: StoredItem): Obj {
+  return {
+    id: s.id,
+    ia: s.ai,
+    tipo: kindToDisk(s.kind),
+    nome: s.name,
+    descricao: s.description,
+    tags: s.tags,
+    tokens: s.tokens,
+    ...optional('tokensCheio', s.fullTokens),
+    alavanca: leverToDisk(s.lever),
+    para: s.storedPath,
+    ...(s.previous !== undefined ? { anterior: s.previous } : {}),
+    ...optional('instrucoes', s.instructionsFile),
+    ...optional('catalogo', s.catalogId),
+    em: s.at,
+  }
+}
+
+function createdFromDisk(c: Obj): CreatedEntry {
+  const n = isObj(c.novo) ? c.novo : null
+  return {
+    ai: String(c.ia ?? '') as Ai,
+    lever: leverFromDisk(c.alavanca),
+    value: c.valor,
+    ...(n ? { newlyCreated: { file: !!n.arquivo, parent: !!n.pai } } : {}),
+  }
+}
+
+function createdToDisk(c: CreatedEntry): Obj {
+  return {
+    ia: c.ai,
+    alavanca: leverToDisk(c.lever),
+    valor: c.value,
+    ...(c.newlyCreated ? { novo: { arquivo: c.newlyCreated.file, pai: c.newlyCreated.parent } } : {}),
+  }
+}
+
+function profileStateFromDisk(e: unknown): ProfileState | null {
+  if (!isObj(e) || typeof e.ativo !== 'string') return null
+  return { active: e.ativo, before: strings(e.antes), at: String(e.em ?? '') }
+}
+
+const profileStateToDisk = (e: ProfileState): Obj => ({ ativo: e.active, antes: e.before, em: e.at })
+
+/** The manifest version this code reads and writes. */
+export const MANIFEST_VERSION = 1
+
+/** The disk manifest (already parsed, version checked by the caller) as the English type. Broken entries are dropped. */
+export function manifestFromDisk(raw: Obj): Manifest {
+  const profiles: Manifest['profiles'] = {}
+  if (isObj(raw.perfis)) for (const [ai, e] of Object.entries(raw.perfis)) {
+    const state = profileStateFromDisk(e)
+    if (state) profiles[ai as Ai] = state
+  }
+  const orders = isObj(raw.ordens) ? Object.fromEntries(Object.entries(raw.ordens).map(([k, v]) => [k, strings(v)])) : undefined
+  return {
+    version: 1,
+    stored: (Array.isArray(raw.guardados) ? raw.guardados : []).filter((g): g is Obj => isObj(g) && validLever(g.alavanca)).map(storedFromDisk),
+    created: (Array.isArray(raw.criados) ? raw.criados : []).filter((c): c is Obj => isObj(c) && validLever(c.alavanca)).map(createdFromDisk),
+    profiles,
+    ...(orders ? { keyOrders: orders } : {}),
+  }
+}
+
+export function manifestToDisk(m: Manifest): Obj {
+  return {
+    versao: MANIFEST_VERSION,
+    guardados: m.stored.map(storedToDisk),
+    criados: m.created.map(createdToDisk),
+    perfis: Object.fromEntries(Object.entries(m.profiles).filter(([, e]) => e).map(([ai, e]) => [ai, profileStateToDisk(e!)])),
+    ...(m.keyOrders ? { ordens: m.keyOrders } : {}),
+  }
+}
+
+// --- perfis.json
+
+function profileFromDisk(p: Obj): Partial<Profile> {
+  return {
+    ...optional('name', typeof p.nome === 'string' ? p.nome : undefined),
+    ...optional('description', typeof p.descricao === 'string' ? p.descricao : undefined),
+    ...optional('keywords', Array.isArray(p.palavras) ? p.palavras.map(String) : undefined),
+    ...optional('categories', Array.isArray(p.categorias) ? p.categorias.map(String) : undefined),
+    ...optional('catalogItems', Array.isArray(p.itensCatalogo) ? p.itensCatalogo.map(String) : undefined),
+    ...optional('include', Array.isArray(p.incluir) ? p.incluir.map(String) : undefined),
+    ...optional('exclude', Array.isArray(p.excluir) ? p.excluir.map(String) : undefined),
+  }
+}
+
+/** perfis.json as the English type. Anything outside the format counts as absent. */
+export function profilesConfigFromDisk(raw: unknown): ProfilesConfig {
+  const c = isObj(raw) ? raw : {}
+  const profiles: Record<string, Partial<Profile>> = {}
+  if (isObj(c.perfis)) for (const [id, p] of Object.entries(c.perfis)) if (isObj(p)) profiles[id] = profileFromDisk(p)
+  return { version: 1, pinned: strings(c.fixos), profiles }
+}
+
+/** The disk perfis.json with a new pinned list; everything else the file had stays as it was. */
+export const withPinned = (raw: unknown, pinned: readonly string[]): Obj => ({ ...(isObj(raw) ? raw : {}), versao: 1, fixos: [...pinned] })
+
+// --- controlador.json (automatic mode)
+
+export interface AutoState {
+  enabled: boolean
+  /** When the person turned it on (ISO date). */
+  since?: string
+  /** The last profile switch made by automatic mode (ISO date). */
+  lastSwitch?: string
+  /** The last attempt that failed and was undone: it counts for the cooldown too, so it does not repeat on every message. */
+  lastFailure?: string
+}
+
+const isDate = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v))
+
+/** Only `automatico: true` turns it on. Absent, unreadable or out of format: off. */
+export function autoStateFromDisk(raw: unknown): AutoState {
+  if (!isObj(raw) || raw.automatico !== true) return { enabled: false }
+  return {
+    enabled: true,
+    ...(isDate(raw.desde) ? { since: raw.desde } : {}),
+    ...(isDate(raw.ultimaTroca) ? { lastSwitch: raw.ultimaTroca } : {}),
+    ...(isDate(raw.ultimaFalha) ? { lastFailure: raw.ultimaFalha } : {}),
+  }
+}
+
+/** Turning it off drops the cooldown marks: turning it on again starts from zero. */
+export function autoStateToDisk(s: AutoState): Obj {
+  if (!s.enabled) return { automatico: false }
+  return { automatico: true, desde: s.since, ...optional('ultimaTroca', s.lastSwitch), ...optional('ultimaFalha', s.lastFailure) }
+}
+
+// --- mcp-medidas.json
+
+/** Measured tools of each server ("context --measure"), by the configuration fingerprint. */
+export type Measurements = Record<string, { tools: McpTool[]; at: string }>
+
+export function measurementsFromDisk(raw: unknown): Measurements {
+  const out: Measurements = {}
+  if (isObj(raw)) for (const [k, v] of Object.entries(raw)) if (isObj(v) && Array.isArray(v.ferramentas)) out[k] = { tools: v.ferramentas as McpTool[], at: String(v.em ?? '') }
+  return out
+}
+
+export const measurementsToDisk = (m: Measurements): Obj => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ferramentas: v.tools, em: v.at }]))

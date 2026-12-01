@@ -1,0 +1,216 @@
+// Each AI's adapter against a fake user home: what it finds, what it costs and where the router lives.
+import { describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { createClaudeAdapter } from '../../src/core/node/controller/claude.ts'
+import { createCodexAdapter } from '../../src/core/node/controller/codex.ts'
+import { createCursorAdapter, ruleCost } from '../../src/core/node/controller/cursor.ts'
+import { fingerprint, type Measurements } from '../../src/core/node/controller/adapter.ts'
+import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../src/core/controller/tokens.ts'
+import { makeHome, skill, write } from './fake-home.ts'
+
+const byId = <T extends { id: string }>(list: T[]) => Object.fromEntries(list.map((x) => [x.id, x]))
+const tools = [
+  { name: 'navigate', description: 'Open a page.', inputSchema: { type: 'object', properties: { url: { type: 'string' } } } },
+  { name: 'click', description: 'Click.', inputSchema: { type: 'object' } },
+]
+
+describe('Claude Code adapter', { timeout: 30000 }, () => {
+  const home = makeHome()
+  const env = { home: home.home, project: home.project, env: {}, os: 'linux' as const }
+  const claude = createClaudeAdapter(env)
+  const items = byId(claude.inventory({}))
+
+  it('finds skills, agents, commands, plugins, servers and CLAUDE.md, of the user and of the project', () => {
+    expect(claude.present()).toBe(true)
+    for (const id of [
+      'claude:skill:remotion-video',
+      'claude:skill:frontend-ui',
+      'claude:agente:game-designer',
+      'claude:comando:deploy',
+      'claude:plugin:vid@mkt',
+      'claude:plugin:hooky@mkt',
+      'claude:mcp:playwright',
+      'claude:mcp:postgres',
+      'claude:instrucoes:CLAUDE.md',
+      'claude:projeto:skill:proj-skill',
+      'claude:projeto:mcp:local1',
+      'claude:projeto:mcp:shared',
+    ])
+      expect(items[id], id).toBeTruthy()
+    expect(items['claude:agente:game-designer']!.kind).toBe('agent')
+    expect(items['claude:skill:remotion-video']!.manageable).toBe(true)
+    expect(items['claude:projeto:skill:proj-skill']!.manageable).toBe(false)
+    expect(items['claude:instrucoes:CLAUDE.md']!.manageable).toBe(false)
+  })
+
+  it('cost: the skill description, zero for a manual skill, the whole CLAUDE.md', () => {
+    const s = items['claude:skill:frontend-ui']!
+    expect(s.tokens).toBe(listingCost('frontend-ui', 'Build web pages and UI components with React and Tailwind.'))
+    expect(items['claude:skill:manual-only']!.tokens).toBe(0)
+    expect(items['claude:instrucoes:CLAUDE.md']!.tokens).toBe(estimateTokens('# Rules\n\nAnswer in English.\n'))
+  })
+
+  it('a plugin adds up its parts and marks hooks; turning it off goes through enabledPlugins', () => {
+    const vid = items['claude:plugin:vid@mkt']!
+    expect(vid.parts!.map((p) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agente:vid:editor'])
+    expect(vid.tokens).toBe(listingCost('vid:subtitles', 'Add subtitles and captions to video files with ffmpeg.') + listingCost('vid:editor', 'Edits video timelines.'))
+    expect(vid.hasHooks).toBe(false)
+    expect(items['claude:plugin:hooky@mkt']!.hasHooks).toBe(true)
+    expect(vid.lever).toEqual({ mode: 'flag', file: join(home.home, '.claude', 'settings.json'), key: ['enabledPlugins', 'vid@mkt'] })
+  })
+
+  it('MCP: with tool search (the default) only the names; measured uses the real tools', () => {
+    const pw = items['claude:mcp:playwright']!
+    expect(pw.estimated).toBe(true)
+    expect(pw.tokens).toBe(UNMEASURED_MCP.tools * UNMEASURED_MCP.perName)
+    expect(pw.fullTokens).toBe(UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
+    const measurements: Measurements = { [fingerprint({ command: 'npx', args: ['@playwright/mcp@latest'] })]: { tools, at: '2026-11-09' } }
+    const measured = byId(claude.inventory(measurements))['claude:mcp:playwright']!
+    expect(measured.estimated).toBe(false)
+    expect(measured.tokens).toBe(mcpNamesCost('playwright', tools))
+    expect(measured.fullTokens).toBe(fullMcpCost(tools))
+    expect(measured.tools).toEqual(['navigate', 'click'])
+    const noSearch = byId(createClaudeAdapter({ ...env, env: { ENABLE_TOOL_SEARCH: 'false' } }).inventory(measurements))['claude:mcp:playwright']!
+    expect(noSearch.tokens).toBe(fullMcpCost(tools))
+  })
+
+  it('skillOverrides and disabledMcpServers count as off', () => {
+    const h2 = makeHome()
+    write(join(h2.home, '.claude', 'settings.json'), { skillOverrides: { 'frontend-ui': 'off', 'sql-helper': 'name-only' } })
+    const json = { mcpServers: { a: { command: 'x' } }, projects: { [h2.project.replace(/\\/g, '/')]: { disabledMcpServers: ['a'] } } }
+    write(join(h2.home, '.claude.json'), json)
+    const i = byId(createClaudeAdapter({ home: h2.home, project: h2.project, env: {}, os: 'linux' }).inventory({}))
+    expect(i['claude:skill:frontend-ui']!.enabled).toBe(false)
+    expect(i['claude:skill:frontend-ui']!.tokens).toBe(0)
+    expect(i['claude:skill:sql-helper']!.tokens).toBe(estimateTokens('- sql-helper'))
+    expect(i['claude:mcp:a']!.enabled).toBe(false)
+  })
+
+  it('CLAUDE_CONFIG_DIR changes the folder', () => {
+    const h3 = makeHome()
+    const other = join(h3.root, 'other')
+    write(join(other, 'skills', 'only-here', 'SKILL.md'), skill('only-here', 'Only here.'))
+    const i = byId(createClaudeAdapter({ home: h3.home, project: null, env: { CLAUDE_CONFIG_DIR: other }, os: 'linux' }).inventory({}))
+    expect(i['claude:skill:only-here']).toBeTruthy()
+    expect(i['claude:skill:remotion-video']).toBeUndefined()
+  })
+
+  it('router: a skill in ~/.claude/skills and the server in ~/.claude.json (cmd /c on Windows)', () => {
+    const r = claude.router()
+    expect(r.file).toBe(join(home.home, '.claude', 'skills', 'specialist-roteador', 'SKILL.md'))
+    expect(r.alreadyVisible).toBe(false)
+    expect(r.server!.lever).toEqual({ mode: 'json', file: join(home.home, '.claude.json'), key: ['mcpServers', 'specialist-agent'] })
+    expect(r.server!.value.args).toContain('--compact')
+    expect(createClaudeAdapter({ ...env, os: 'win' }).router().server!.value.command).toBe('cmd')
+  })
+
+  it('with the controller plugin on, it does not register the server again', () => {
+    const h4 = makeHome()
+    write(join(h4.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'specialist-agent@specialist-agent': [{ scope: 'user', installPath: join(h4.cache, 'sa') }] } })
+    expect(createClaudeAdapter({ home: h4.home, project: null, env: {}, os: 'linux' }).router().server).toBeNull()
+  })
+})
+
+describe('Cursor adapter', { timeout: 30000 }, () => {
+  const home = makeHome()
+  const cursor = createCursorAdapter({ home: home.home, project: home.project, env: {}, os: 'linux' })
+  const items = byId(cursor.inventory({}))
+
+  it('reads its own skills and the Claude Code and Codex ones (without touching them)', () => {
+    expect(items['cursor:skill:cursor-web']!.manageable).toBe(true)
+    expect(items['cursor:skill:remotion-video']!.manageable).toBe(false)
+    expect(items['cursor:skill:remotion-video']!.reason).toMatch(/Claude Code/)
+    // ~/.agents/skills belongs to Codex when it is on the computer.
+    expect(items['cursor:skill:codex-data']!.manageable).toBe(false)
+  })
+
+  it('rules: always applied costs the text, applied by the AI costs the description, by file costs nothing', () => {
+    expect(items['cursor:projeto:regra:always']!.tokens).toBeGreaterThan(100)
+    expect(items['cursor:projeto:regra:by-ai']!.tokens).toBe(listingCost('by-ai', 'Database rules'))
+    expect(items['cursor:projeto:regra:by-file']!.tokens).toBe(0)
+    expect(ruleCost('x', '', {}, 'body')).toBe(0)
+  })
+
+  it('a remote server (figma) stays on the estimate; the project one is not manageable', () => {
+    expect(items['cursor:mcp:figma']!.estimated).toBe(true)
+    expect(items['cursor:mcp:figma']!.tokens).toBe(UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
+    expect(items['cursor:instrucoes:AGENTS.md']).toBeUndefined()
+    expect(items['cursor:projeto:instrucoes:AGENTS.md']!.tokens).toBeGreaterThan(0)
+  })
+
+  it('router: a user skill, or a project .mdc rule with --project', () => {
+    const r = cursor.router()
+    expect(r.file).toBe(join(home.home, '.cursor', 'skills', 'specialist-roteador', 'SKILL.md'))
+    expect(r.server!.lever).toEqual({ mode: 'json', file: join(home.home, '.cursor', 'mcp.json'), key: ['mcpServers', 'specialist-agent'] })
+    const rule = cursor.router({ project: true })
+    expect(rule.file).toBe(join(home.project, '.cursor', 'rules', 'specialist-roteador.mdc'))
+    expect(rule.text).toMatch(/alwaysApply: false/)
+  })
+
+  it('does not create another router if it already sees the Claude Code one', () => {
+    write(join(home.home, '.claude', 'skills', 'specialist-roteador', 'SKILL.md'), skill('specialist-roteador', 'x'))
+    expect(cursor.router().alreadyVisible).toBe(true)
+  })
+})
+
+describe('Codex adapter', { timeout: 30000 }, () => {
+  const home = makeHome()
+  const codex = createCodexAdapter({ home: home.home, project: home.project, env: {}, os: 'linux' })
+  const items = byId(codex.inventory({}))
+
+  it('skills of ~/.agents/skills with the path in the cost; skills.config turns off', () => {
+    const s = items['codex:skill:codex-data']!
+    expect(s.manageable).toBe(true)
+    expect(s.tokens).toBe(listingCost('codex-data', 'Pandas and CSV data analysis.', { extra: join(home.home, '.agents', 'skills', 'codex-data', 'SKILL.md') }))
+    expect(items['codex:skill:skill-off']!.enabled).toBe(false)
+    expect(items['codex:skill:skill-off']!.tokens).toBe(0)
+  })
+
+  it('config.toml servers, with enabled = false and a toml lever', () => {
+    expect(items['codex:mcp:blender']!.enabled).toBe(true)
+    expect(items['codex:mcp:blender']!.lever).toEqual({ mode: 'toml', file: join(home.home, '.codex', 'config.toml'), table: ['mcp_servers', 'blender'] })
+    expect(items['codex:mcp:idle']!.enabled).toBe(false)
+    expect(items['codex:mcp:idle']!.tokens).toBe(0)
+    expect(codex.servers().map((c) => c.name)).toEqual(['blender', 'idle'])
+  })
+
+  it('AGENTS.md of CODEX_HOME (the override wins) and of the project', () => {
+    expect(items['codex:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens('# Codex\n\nAlways run the tests.\n'))
+    expect(items['codex:projeto:instrucoes:AGENTS.md']).toBeTruthy()
+    write(join(home.home, '.codex', 'AGENTS.override.md'), 'override')
+    expect(byId(codex.inventory({}))['codex:instrucoes:AGENTS.override.md']!.tokens).toBe(estimateTokens('override'))
+  })
+
+  it('CODEX_HOME changes the folder; the router in ~/.agents/skills and a table in config.toml', () => {
+    const other = join(home.root, 'codex-home')
+    write(join(other, 'config.toml'), '[mcp_servers.only-here]\ncommand = "x"\n')
+    const c2 = createCodexAdapter({ home: home.home, project: null, env: { CODEX_HOME: other }, os: 'linux' })
+    expect(c2.servers().map((c) => c.name)).toEqual(['only-here'])
+    const r = codex.router()
+    expect(r.file).toBe(join(home.home, '.agents', 'skills', 'specialist-roteador', 'SKILL.md'))
+    expect(r.server!.lever).toEqual({ mode: 'toml', file: join(home.home, '.codex', 'config.toml'), table: ['mcp_servers', 'specialist-agent'] })
+  })
+
+  it('without the AI folder, it is not present', () => {
+    const empty = makeHome()
+    const env = { home: join(empty.root, 'nobody'), project: null, env: {}, os: 'linux' as const }
+    expect(createCodexAdapter(env).present()).toBe(false)
+    expect(createCursorAdapter(env).present()).toBe(false)
+    expect(createClaudeAdapter(env).present()).toBe(false)
+    expect(createClaudeAdapter(env).inventory({})).toEqual([])
+  })
+})
+
+describe('the controller server on Windows: cmd /c npx (R14)', () => {
+  const ARGS = ['-y', 'specialist-agent', 'mcp', '--compact']
+
+  it('Cursor and Codex with os: win register cmd /c npx, like Claude Code; outside Windows it stays npx', () => {
+    const home = makeHome()
+    const env = (os: 'win' | 'linux' | 'mac') => ({ home: home.home, project: home.project, env: {}, os })
+    for (const create of [createClaudeAdapter, createCursorAdapter, createCodexAdapter]) {
+      expect(create(env('win')).router().server!.value, create.name).toEqual({ ...(create === createClaudeAdapter ? { type: 'stdio' } : {}), command: 'cmd', args: ['/c', 'npx', ...ARGS] })
+      for (const os of ['linux', 'mac'] as const) expect(create(env(os)).router().server!.value.command, `${create.name} ${os}`).toBe('npx')
+    }
+    expect(createCursorAdapter(env('linux')).router().server!.value).toEqual({ command: 'npx', args: ARGS })
+  })
+})

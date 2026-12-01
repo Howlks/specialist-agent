@@ -1,0 +1,409 @@
+// The library (~/.specialist-agent/biblioteca): what leaves the context comes here, never to the trash. The manifest
+// keeps each item's way back, what the controller created (router and connector) and the state before the first
+// profile, for restoring. Folder and file names are shared with the manager's controller.
+import { rmdirSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
+import { ROUTER_NAME } from '../../controller/router.ts'
+import { t } from '../../texts.ts'
+import { appendTable, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
+import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
+import { type OperationBackups, FileError, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
+import { MANIFEST_VERSION, manifestFromDisk, manifestToDisk } from './store-format.ts'
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
+
+function getAt(o: unknown, key: readonly string[]): unknown {
+  let x = o
+  for (const k of key) x = isObj(x) ? x[k] : undefined
+  return x
+}
+
+function setAt(o: Obj, key: readonly string[], value: unknown): void {
+  let x = o
+  for (const k of key.slice(0, -1)) {
+    if (!isObj(x[k])) x[k] = {}
+    x = x[k] as Obj
+  }
+  x[key[key.length - 1]!] = value
+}
+
+/** Puts the keys in the previous order; the ones the person created later go at the end, in their order. */
+function reorder(o: unknown, order: readonly string[]): void {
+  if (!isObj(o)) return
+  const pairs = [...order.filter((k) => k in o).map((k) => [k, o[k]] as const), ...Object.entries(o).filter(([k]) => !order.includes(k))]
+  for (const k of Object.keys(o)) delete o[k]
+  for (const [k, v] of pairs) o[k] = v
+}
+
+function removeAt(o: Obj, key: readonly string[]): void {
+  const parent = getAt(o, key.slice(0, -1))
+  if (isObj(parent)) delete parent[key[key.length - 1]!]
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** Writes the JSON with the indentation, line break and end of file it already had, keeping the .sa-bak copy. */
+export function writeJsonLike(file: string, data: unknown, backups: OperationBackups): void {
+  const before = readText(file)
+  const eol = before?.includes('\r\n') ? '\r\n' : '\n'
+  const indent = (before && /\n([ \t]+)\S/.exec(before)?.[1]) || '  '
+  const end = before === null || /\n$/.test(before) ? eol : ''
+  const text = JSON.stringify(data, null, indent)
+  writeConfig(file, (eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text) + end, backups)
+}
+
+export class LibraryError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'LibraryError'
+  }
+}
+
+const empty = (): Manifest => ({ version: 1, stored: [], created: [], profiles: {} })
+
+/** The library folder and the manifest file, inside the controller's home folder. Names shared with the manager. */
+export const LIBRARY_FOLDER = 'biblioteca'
+export const MANIFEST_FILE = 'manifesto.json'
+
+/** Where a lever points to, for messages. */
+const whereOf = (l: Lever) => (l.mode === 'file' ? l.path : `${l.file} (${'key' in l ? l.key.join('.') : l.table.join('.')})`)
+
+export function createLibrary({ root, now = () => new Date() }: { root: string; now?: () => Date }) {
+  const folder = join(root, LIBRARY_FOLDER)
+  const file = join(folder, MANIFEST_FILE)
+
+  // An operation (one terminal command, one connector call, one task) keeps the .sa-bak copy of each configuration
+  // file once, on the first write. Operations inside operations count as one.
+  let backups: OperationBackups = new Set()
+  let depth = 0
+  function operation<T>(fn: () => T): T {
+    if (depth === 0) backups = new Set()
+    depth++
+    try {
+      return fn()
+    } finally {
+      depth--
+    }
+  }
+
+  // A server description written before with the whole line (which could carry a secret) is replaced on reading.
+  const clean = (m: Manifest): Manifest => ({ ...m, stored: m.stored.map((g) => (g.kind === 'mcp' ? { ...g, description: descriptionWithoutSecrets(g.description) } : g)) })
+
+  /** For reading and showing: a manifest that cannot be read counts as empty. */
+  function read(): Manifest {
+    const raw = readJson<unknown>(file, null)
+    return !isObj(raw) || raw.versao !== MANIFEST_VERSION ? empty() : clean(manifestFromDisk(raw))
+  }
+
+  /** For changing: an unreadable manifest, or one of another version, stops with the path in the error instead of being rewritten empty. */
+  function readStrict(): Manifest {
+    if (!exists(file)) return empty()
+    const raw = readConfigJson(file)
+    if (raw.versao !== MANIFEST_VERSION) throw new FileError(t().err.manifestOtherVersion(file))
+    return clean(manifestFromDisk(raw))
+  }
+  // The key order of an object (mcpServers) before the first removal: the way back leaves the file the same.
+  const orderKey = (f: string, parent: readonly string[]) => `${f}#${parent.join('.')}`
+  const write = (m: Manifest) => writeJson(file, manifestToDisk(m))
+  const change = (fn: (m: Manifest) => void) => {
+    const m = readStrict()
+    fn(m)
+    write(m)
+  }
+
+  /**
+   * Takes the item out of the context. First it notes it in the manifest, then it moves: if it stops in the middle,
+   * the item is in both places (the way back says it already exists) and never vanishes. If the change fails, the
+   * note goes away.
+   */
+  function store(item: ContextItem): StoredItem {
+    const l = item.lever
+    if (!l || !item.manageable) throw new LibraryError(t().err.cannotStore(item.id, item.reason))
+    let storedPath: string | null = null
+    let previous: unknown
+    let instructionsFile = item.instructionsFile
+    let order: { key: string; current: string[] } | null = null
+    let act: () => void
+    switch (l.mode) {
+      case 'file': {
+        const target = freePath(join(folder, item.ai, KIND_SEGMENT[item.kind], safeName(basename(l.path))))
+        storedPath = target
+        if (instructionsFile && instructionsFile.startsWith(l.path)) instructionsFile = target + instructionsFile.slice(l.path.length)
+        act = () => move(l.path, target)
+        break
+      }
+      case 'json': {
+        const data = readConfigJson(l.file)
+        const value = getAt(data, l.key)
+        if (value === undefined) throw new LibraryError(t().err.keyNotFound(l.key.join('.'), l.file))
+        const target = freePath(join(folder, item.ai, KIND_SEGMENT[item.kind], safeName(item.name) + '.json'))
+        storedPath = target
+        const parent = l.key.slice(0, -1)
+        order = { key: orderKey(l.file, parent), current: Object.keys((getAt(data, parent) as Obj) || {}) }
+        act = () => {
+          writeJson(target, value, { mode: 0o600 })
+          removeAt(data, l.key)
+          writeJsonLike(l.file, data, backups)
+        }
+        break
+      }
+      case 'toml': {
+        const text = readTextStrict(l.file) || ''
+        const table = tableByPath(parseToml(text), l.table)
+        const next = table ? setKey(text, l.table, 'enabled', 'false') : null
+        if (!table || next === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
+        previous = table.values.enabled ?? null
+        act = () => writeConfig(l.file, next, backups)
+        break
+      }
+      case 'flag': {
+        const data = readConfigJson(l.file)
+        previous = getAt(data, l.key) ?? null
+        act = () => {
+          setAt(data, l.key, false)
+          writeJsonLike(l.file, data, backups)
+        }
+        break
+      }
+    }
+    const g: StoredItem = {
+      id: item.id,
+      ai: item.ai,
+      kind: item.kind,
+      name: item.name,
+      description: item.description,
+      tags: item.tags,
+      tokens: item.cost ?? item.tokens,
+      ...(item.fullTokens !== undefined ? { fullTokens: item.fullTokens } : {}),
+      lever: l,
+      storedPath,
+      ...(previous !== undefined ? { previous } : {}),
+      ...(instructionsFile ? { instructionsFile } : {}),
+      ...(item.catalogId ? { catalogId: item.catalogId } : {}),
+      at: now().toISOString(),
+    }
+    const ordersBefore = read().keyOrders
+    change((m) => {
+      m.stored.push(g)
+      if (order) {
+        const before = m.keyOrders?.[order.key]
+        m.keyOrders = { ...m.keyOrders, [order.key]: before ? [...before, ...order.current.filter((x) => !before.includes(x))] : order.current }
+      }
+    })
+    try {
+      act()
+    } catch (e) {
+      change((m) => {
+        m.stored = m.stored.filter((x) => !(x.id === g.id && x.at === g.at && x.storedPath === g.storedPath))
+        if (ordersBefore) m.keyOrders = ordersBefore
+        else delete m.keyOrders
+      })
+      throw e
+    }
+    return g
+  }
+
+  /** Puts the item back where it was. If the person put another one in its place, it does not overwrite: it says so. */
+  function unstore(g: StoredItem): void {
+    const l = g.lever
+    readStrict()
+    switch (l.mode) {
+      case 'file':
+        if (exists(l.path)) throw new LibraryError(t().err.anotherExists(l.path, String(g.storedPath)))
+        if (!g.storedPath || !exists(g.storedPath)) throw new LibraryError(t().err.goneFromLibrary(String(g.storedPath)))
+        move(g.storedPath, l.path)
+        break
+      case 'json': {
+        const data = readConfigJson(l.file)
+        if (getAt(data, l.key) !== undefined) throw new LibraryError(t().err.keyExists(l.key.join('.'), l.file, String(g.storedPath)))
+        const value = g.storedPath ? readJson<unknown>(g.storedPath, undefined) : undefined
+        if (value === undefined) throw new LibraryError(t().err.goneFromLibrary(String(g.storedPath)))
+        setAt(data, l.key, value)
+        const order = read().keyOrders?.[orderKey(l.file, l.key.slice(0, -1))]
+        if (order) reorder(getAt(data, l.key.slice(0, -1)), order)
+        writeJsonLike(l.file, data, backups)
+        // The copy belongs to the controller: after putting it back, it goes.
+        rmSync(g.storedPath!, { force: true })
+        break
+      }
+      case 'toml': {
+        const text = readTextStrict(l.file)
+        const previous = g.previous === null || g.previous === undefined ? null : String(g.previous)
+        const next = text === null ? null : setKey(text, l.table, 'enabled', previous)
+        // If the person took the server out of the file in the meantime, there is nothing to put back.
+        if (next !== null) writeConfig(l.file, next, backups)
+        break
+      }
+      case 'flag': {
+        const data = readConfigJson(l.file)
+        if (g.previous === null || g.previous === undefined) removeAt(data, l.key)
+        else setAt(data, l.key, g.previous)
+        writeJsonLike(l.file, data, backups)
+        break
+      }
+    }
+    change((m) => {
+      m.stored = m.stored.filter((x) => !(x.id === g.id && x.ai === g.ai && x.at === g.at))
+      // With nothing else stored from that object, the noted order goes.
+      if (l.mode === 'json' && m.keyOrders) {
+        const k = orderKey(l.file, l.key.slice(0, -1))
+        if (!m.stored.some((x) => x.lever.mode === 'json' && orderKey(x.lever.file, x.lever.key.slice(0, -1)) === k)) delete m.keyOrders[k]
+        if (!Object.keys(m.keyOrders).length) delete m.keyOrders
+      }
+    })
+  }
+
+  /** Creates the router or the connector registration, if it does not exist yet. Returns false when it already existed. */
+  function create(c: CreatedEntry): boolean {
+    const l = c.lever
+    const entry: CreatedEntry = { ...c }
+    readStrict()
+    switch (l.mode) {
+      case 'file':
+        if (exists(l.path)) return false
+        writeText(l.path, String(c.value))
+        break
+      case 'json': {
+        const data = readConfigJson(l.file)
+        if (getAt(data, l.key) !== undefined) return false
+        entry.newlyCreated = { file: !exists(l.file), parent: getAt(data, l.key.slice(0, -1)) === undefined }
+        setAt(data, l.key, c.value)
+        writeJsonLike(l.file, data, backups)
+        break
+      }
+      case 'toml': {
+        const text = readTextStrict(l.file)
+        if (tableByPath(parseToml(text || ''), l.table)) return false
+        entry.newlyCreated = { file: text === null, parent: false }
+        writeConfig(l.file, appendTable(text || '', l.table, c.value as Record<string, string | string[]>), backups)
+        break
+      }
+      default:
+        return false
+    }
+    change((m) => m.created.push(entry))
+    return true
+  }
+
+  /**
+   * Puts the connector registration in today's format (on Windows, `cmd /c npx`), but only if what is in the file is
+   * still exactly what the controller created. A registration of the person's, or one they changed later, stays.
+   */
+  function updateServer(ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }): boolean {
+    const m = readStrict()
+    const l = registration.lever
+    const c = m.created.find((x) => x.ai === ai && x.lever.mode === l.mode && ('key' in l ? 'key' in x.lever && same(x.lever.key, l.key) && x.lever.file === l.file : 'table' in l && 'table' in x.lever && same(x.lever.table, l.table) && x.lever.file === l.file))
+    if (!c || same(c.value, registration.value)) return false
+    if (l.mode === 'json') {
+      const data = readConfigJson(l.file)
+      if (!same(getAt(data, l.key), c.value)) return false
+      setAt(data, l.key, registration.value)
+      writeJsonLike(l.file, data, backups)
+    } else if (l.mode === 'toml') {
+      const text = readTextStrict(l.file)
+      const table = text === null ? undefined : tableByPath(parseToml(text), l.table)
+      const before = c.value as Obj
+      if (!table || text === null || !same(table.values.command, before.command) || !same(table.values.args, before.args)) return false
+      const list = JSON.stringify(registration.value.args).replace(/","/g, '", "')
+      const next = setKey(setKey(text, l.table, 'command', JSON.stringify(registration.value.command)) ?? text, l.table, 'args', list)
+      if (next === null) return false
+      writeConfig(l.file, next, backups)
+    } else return false
+    change((mm) => {
+      const x = mm.created.find((y) => y.ai === ai && same(y.lever, c.lever))
+      if (x) x.value = registration.value
+    })
+    return true
+  }
+
+  /** Checks that every file the controller created for this AI can be read. One that cannot throws, with nothing changed. */
+  function checkCreated(ai: Ai): void {
+    for (const c of readStrict().created.filter((x) => x.ai === ai)) {
+      if (c.lever.mode === 'json' || c.lever.mode === 'flag') readConfigJson(c.lever.file)
+      else if (c.lever.mode === 'toml') readTextStrict(c.lever.file)
+    }
+  }
+
+  /** Removes one created entry if its content is still what was created. Returns whether it went. */
+  function removeEntry(c: CreatedEntry): boolean {
+    const l = c.lever
+    if (l.mode === 'file') {
+      if (readText(l.path) !== String(c.value)) return false
+      rmSync(l.path, { force: true })
+      if (basename(dirname(l.path)) === ROUTER_NAME) {
+        try {
+          rmdirSync(dirname(l.path))
+        } catch {
+          // the folder has other files of the person's: it stays
+        }
+      }
+      return true
+    }
+    if (l.mode === 'json') {
+      const data = readConfigJson(l.file)
+      if (!same(getAt(data, l.key), c.value)) return false
+      removeAt(data, l.key)
+      const parent = l.key.slice(0, -1)
+      if (c.newlyCreated?.parent && parent.length && !Object.keys((getAt(data, parent) as Obj) || {}).length) removeAt(data, parent)
+      if (c.newlyCreated?.file && !Object.keys(data).length) rmSync(l.file, { force: true })
+      else writeJsonLike(l.file, data, backups)
+      return true
+    }
+    if (l.mode === 'toml') {
+      const text = readTextStrict(l.file) || ''
+      const table = tableByPath(parseToml(text), l.table)
+      const next = table && table.values.command === (c.value as Obj).command ? removeTable(text, l.table) : null
+      if (next === null) return false
+      if (c.newlyCreated?.file && !next.trim()) rmSync(l.file, { force: true })
+      else writeConfig(l.file, next, backups)
+      return true
+    }
+    return false
+  }
+
+  /** Removes what the controller created for this AI. What the person changed afterwards stays. */
+  function removeCreated(ai: Ai): { removed: string[]; kept: string[] } {
+    const removed: string[] = []
+    const kept: string[] = []
+    checkCreated(ai)
+    for (const c of readStrict().created.filter((x) => x.ai === ai)) (removeEntry(c) ? removed : kept).push(whereOf(c.lever))
+    change((m) => (m.created = m.created.filter((x) => x.ai !== ai)))
+    return { removed, kept }
+  }
+
+  function setProfile(ai: Ai, state: ProfileState | null): void {
+    change((m) => {
+      if (state) m.profiles[ai] = state
+      else delete m.profiles[ai]
+    })
+  }
+
+  function updateBefore(ai: Ai, id: string, adding: boolean): void {
+    change((m) => {
+      const e = m.profiles[ai]
+      if (!e) return
+      e.before = adding ? [...new Set([...e.before, id])] : e.before.filter((x) => x !== id)
+    })
+  }
+
+  return {
+    folder,
+    file,
+    read,
+    /** Checks that the manifest can be read and changed; otherwise stops with the path in the error. */
+    check: () => void readStrict(),
+    operation,
+    store: (item: ContextItem) => operation(() => store(item)),
+    unstore: (g: StoredItem) => operation(() => unstore(g)),
+    create: (c: CreatedEntry) => operation(() => create(c)),
+    checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
+    removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
+    updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
+    setProfile,
+    updateBefore,
+  }
+}
+
+export type Library = ReturnType<typeof createLibrary>

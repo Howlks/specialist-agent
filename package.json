@@ -9,12 +9,11 @@
   "files": [
     "dist",
     "README.md",
-    "README.pt-BR.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/empacotar.mjs",
-    "prepack": "node scripts/empacotar.mjs",
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
     "cli": "node src/cli/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"

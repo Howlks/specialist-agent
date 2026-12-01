@@ -11,7 +11,7 @@ export interface InstallSpec {
   mac?: string
   msg?: string
   dir?: string
-  [campo: string]: unknown
+  [field: string]: unknown
 }
 
 export interface CatalogItem {
@@ -19,19 +19,19 @@ export interface CatalogItem {
   cats?: string[]
   i: InstallSpec
   detect?: { skills?: string[] }
-  [campo: string]: unknown
+  [field: string]: unknown
 }
 
 export interface Pack {
   id: string
   mods: string[]
   tema?: string
-  [campo: string]: unknown
+  [field: string]: unknown
 }
 
 export interface Catalog {
   temas?: Record<string, unknown>
   itens: CatalogItem[]
   pacotes: Pack[]
-  [campo: string]: unknown
+  [field: string]: unknown
 }

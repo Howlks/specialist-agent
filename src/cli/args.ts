@@ -1,5 +1,5 @@
-// Leitura dos argumentos: comandos em português com apelidos em inglês.
-import { t } from '../core/textos.ts'
+// Argument parsing: English commands and options, with the Portuguese names as aliases.
+import { t } from '../core/texts.ts'
 
 export class UsageError extends Error {
   constructor(message: string) {
@@ -8,51 +8,50 @@ export class UsageError extends Error {
   }
 }
 
-export type Command = 'mcp' | 'contexto' | 'biblioteca' | 'perfil' | 'sugerir' | 'gancho' | 'automatico' | 'ajuda' | 'versao'
+export type Command = 'mcp' | 'context' | 'library' | 'profile' | 'suggest' | 'hook' | 'auto' | 'help' | 'version'
 
 export const COMMANDS: Record<string, Command> = {
   mcp: 'mcp', conector: 'mcp',
-  contexto: 'contexto', context: 'contexto',
-  biblioteca: 'biblioteca', library: 'biblioteca',
-  perfil: 'perfil', perfis: 'perfil', profile: 'perfil',
-  sugerir: 'sugerir', suggest: 'sugerir',
-  gancho: 'gancho', hook: 'gancho',
-  automatico: 'automatico', 'automático': 'automatico', automatic: 'automatico',
-  ajuda: 'ajuda', help: 'ajuda',
-  versao: 'versao', 'versão': 'versao', version: 'versao',
+  context: 'context', contexto: 'context',
+  library: 'library', biblioteca: 'library',
+  profile: 'profile', profiles: 'profile', perfil: 'profile', perfis: 'profile',
+  suggest: 'suggest', sugerir: 'suggest',
+  hook: 'hook', gancho: 'hook',
+  auto: 'auto', automatic: 'auto', automatico: 'auto', 'automático': 'auto',
+  help: 'help', ajuda: 'help',
+  version: 'version', versao: 'version', 'versão': 'version',
 }
 
-export type Flag = 'todos' | 'simular' | 'ajuda' | 'versao' | 'ia' | 'medir' | 'restaurar' | 'compacto' | 'projeto' | 'gancho' | 'sim'
+export type Flag = 'all' | 'simulate' | 'help' | 'version' | 'ai' | 'measure' | 'restore' | 'compact' | 'project' | 'hook' | 'yes'
 
-const FLAGS: Record<Flag, string[]> = {
-  todos: ['todos', 'all'],
-  simular: ['simular', 'dry-run'],
-  ajuda: ['ajuda', 'help', 'h'],
-  versao: ['versao', 'versão', 'version', 'v'],
-  ia: ['ia', 'ai'],
-  medir: ['medir', 'measure'],
-  restaurar: ['restaurar', 'restore'],
-  compacto: ['compacto', 'compact'],
-  projeto: ['projeto', 'project'],
-  gancho: ['gancho', 'hook'],
-  sim: ['sim', 'yes', 'y'],
+/** Each option's names: the English one first, then the aliases. */
+export const FLAGS: Record<Flag, string[]> = {
+  all: ['all', 'todos'],
+  simulate: ['simulate', 'dry-run', 'simular'],
+  help: ['help', 'h', 'ajuda'],
+  version: ['version', 'v', 'versao', 'versão'],
+  ai: ['ai', 'ia'],
+  measure: ['measure', 'medir'],
+  restore: ['restore', 'restaurar'],
+  compact: ['compact', 'compacto'],
+  project: ['project', 'projeto'],
+  hook: ['hook', 'gancho'],
+  yes: ['yes', 'y', 'sim'],
 }
-const VALUE_FLAGS: Partial<Record<Flag, string>> = { ia: 'claude' }
-const LOOKUP: Record<string, Flag> = Object.fromEntries(
-  (Object.entries(FLAGS) as [Flag, string[]][]).flatMap(([key, names]) => names.map((n) => [n, key])),
-)
+const VALUE_FLAGS: Partial<Record<Flag, string>> = { ai: 'claude' }
+const LOOKUP: Record<string, Flag> = Object.fromEntries((Object.entries(FLAGS) as [Flag, string[]][]).flatMap(([key, names]) => names.map((n) => [n, key])))
 
-/** Opções que cada comando aceita (ajuda e versão valem para todos). */
+/** Options each command accepts (help and version work for all). */
 const ALLOWED: Record<Command, Flag[]> = {
-  mcp: ['compacto'],
-  contexto: ['ia', 'medir', 'todos'],
-  biblioteca: ['ia', 'todos', 'simular', 'projeto'],
-  perfil: ['ia', 'simular', 'restaurar'],
-  sugerir: ['ia', 'gancho'],
-  gancho: ['sim'],
-  automatico: ['sim'],
-  ajuda: [],
-  versao: [],
+  mcp: ['compact'],
+  context: ['ai', 'measure', 'all'],
+  library: ['ai', 'all', 'simulate', 'project'],
+  profile: ['ai', 'simulate', 'restore'],
+  suggest: ['ai', 'hook'],
+  hook: ['yes'],
+  auto: ['yes'],
+  help: [],
+  version: [],
 }
 
 export type Flags = Partial<Record<Flag, string | true>>
@@ -78,16 +77,16 @@ export function parseArgs(argv: readonly string[]): { positional: string[]; flag
       continue
     }
     const key = LOOKUP[name.toLowerCase()]
-    if (!key) throw new UsageError(t().opcaoDesconhecida(a))
+    if (!key) throw new UsageError(t().unknownOption(a))
     if (key in VALUE_FLAGS) {
       if (value === undefined) {
         value = argv[i + 1]
-        if (value === undefined || String(value).startsWith('--')) throw new UsageError(t().faltaValor(a, String(VALUE_FLAGS[key])))
+        if (value === undefined || String(value).startsWith('--')) throw new UsageError(t().missingValue(a, String(VALUE_FLAGS[key])))
         i++
       }
       flags[key] = String(value)
     } else {
-      if (value !== undefined) throw new UsageError(t().opcaoSemValor(name))
+      if (value !== undefined) throw new UsageError(t().optionTakesNoValue(name))
       flags[key] = true
     }
   }
@@ -95,12 +94,12 @@ export function parseArgs(argv: readonly string[]): { positional: string[]; flag
 }
 
 export function checkFlags(command: Command, flags: Flags): void {
-  const ok = new Set<string>([...(ALLOWED[command] || []), 'ajuda', 'versao'])
+  const ok = new Set<string>([...(ALLOWED[command] || []), 'help', 'version'])
   const bad = Object.keys(flags).filter((k) => !ok.has(k))
-  if (bad.length) throw new UsageError(t().opcaoNaoServe(String(bad[0]), command))
+  if (bad.length) throw new UsageError(t().optionNotForCommand(String(bad[0]), command))
 }
 
-/** Valor de uma opção que recebe texto (ou undefined). */
+/** The value of an option that takes text (or undefined). */
 export const flagText = (flags: Flags, key: Flag): string | undefined => {
   const v = flags[key]
   return typeof v === 'string' ? v : undefined

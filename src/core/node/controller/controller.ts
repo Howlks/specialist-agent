@@ -1,0 +1,620 @@
+// The context controller: joins the adapters (Claude Code, Cursor, Codex), the library and the profiles.
+// The terminal (context, library, profile) and the MCP connector (find_skills, load_skill, activate_profile) use this.
+import { homedir } from 'node:os'
+import { basename, dirname, join, relative } from 'node:path'
+import { currentOS } from '../../hardware.ts'
+import type { Catalog, OS } from '../../types.ts'
+import { createCatalogLinker } from '../../controller/catalog-link.ts'
+import { parseFrontmatter } from '../../controller/frontmatter.ts'
+import { confidentProfile, defaultProfiles, findProfile, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
+import { createIndex, search } from '../../controller/ranking.ts'
+import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
+import { AIS, AI_NAME, type Ai, type ContextItem, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { type Adapter, type Env, type Environment, isProtected } from './adapter.ts'
+import { listFiles, readJson, readText, writeJson } from './files.ts'
+import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
+import { LibraryError, createLibrary } from './library.ts'
+import { createClaudeAdapter } from './claude.ts'
+import { createCodexAdapter } from './codex.ts'
+import { createCursorAdapter } from './cursor.ts'
+import { MEASUREMENTS_FILE, measureAll, readMeasurements } from './measure.ts'
+import { profilesConfigFromDisk, withPinned } from './store-format.ts'
+import { t } from '../../texts.ts'
+
+export { LibraryError }
+
+/** The controller's home folder name, inside the user's home. Shared with the manager's controller. */
+export const HOME_FOLDER = '.specialist-agent'
+/** The person's profiles file, inside the home folder. Shared with the manager. */
+export const PROFILES_FILE = 'perfis.json'
+
+export interface ControllerOptions {
+  home?: string
+  /** The open project's folder (the cwd). null = only what belongs to the user. */
+  project?: string | null
+  env?: Env
+  os?: OS
+  catalog?: Catalog | null
+  now?: () => Date
+  /** Replaced adapters (tests, or a new AI). */
+  adapters?: Partial<Record<Ai, (env: Environment) => Adapter>>
+  /** The command name shown in messages (the CLI of whoever uses the library). */
+  cli?: string
+}
+
+export interface Summary {
+  ai: Ai
+  name: string
+  folder: string
+  items: ContextItem[]
+  /** Tokens that load in every conversation. */
+  total: number
+  library: { items: number; tokens: number }
+  profile: string | null
+}
+
+export interface Recommendation {
+  ai: Ai
+  text: string
+  command?: string
+  savings: number
+}
+
+export interface Change {
+  ai: Ai
+  enable: ContextItem[]
+  store: ContextItem[]
+  pinned: ContextItem[]
+}
+
+export interface ChangeResult extends Change {
+  profile?: string
+  errors: { id: string; error: string }[]
+  router: string[]
+  /** Tokens fewer per conversation (negative = more). */
+  savings: number
+  /** MCP servers, plugins or agents changed: they only count in a new session. */
+  restartNeeded: boolean
+  simulated: boolean
+}
+
+/** What automatic mode did with a profile. Only `applied: true` changed the disk. */
+export type AutoResult = { applied: true; result: ChangeResult } | { applied: false; reason: 'off' | 'active' | 'cooldown' | 'busy' | 'failed'; error?: string }
+
+export interface Match {
+  id: string
+  name: string
+  kind: string
+  ai: Ai
+  summary: string
+  enabled: boolean
+  score: number
+}
+
+export interface StoreOptions {
+  ai?: Ai | 'all'
+  all?: boolean
+  simulate?: boolean
+}
+
+/** What an item costs when on, in every conversation. */
+const costOf = (i: ContextItem) => i.cost ?? i.tokens
+const USER_ERROR = (msg: string) => Object.assign(new Error(msg), { userInput: true })
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const baseId = (id: string) => id.replace(/#\d+$/, '')
+
+export function createController(op: ControllerOptions = {}) {
+  const home = op.home || homedir()
+  const environment: Environment = { home, project: op.project === undefined ? process.cwd() : op.project, env: op.env || process.env, os: op.os || currentOS(process.platform) }
+  const cli = op.cli || 'specialist-agent'
+  const factories = { claude: createClaudeAdapter, cursor: createCursorAdapter, codex: createCodexAdapter, ...op.adapters }
+  const adapters = Object.fromEntries(AIS.map((ai) => [ai, factories[ai](environment)])) as Record<Ai, Adapter>
+  const root = join(home, HOME_FOLDER)
+  const now = op.now || (() => new Date())
+  const lib = createLibrary({ root, now })
+  const measurementsFile = join(root, MEASUREMENTS_FILE)
+  const profilesFile = join(root, PROFILES_FILE)
+  const link = createCatalogLinker(op.catalog)
+
+  const present = (): Ai[] => AIS.filter((ai) => adapters[ai].present())
+  const profilesConfig = (): ProfilesConfig => profilesConfigFromDisk(readJson<unknown>(profilesFile, {}))
+  const profiles = (): Profile[] => mergeProfiles(defaultProfiles(op.catalog), profilesConfig())
+  const profile = (name: string): Profile => {
+    const all = profiles()
+    const p = findProfile(all, name)
+    if (!p) throw USER_ERROR(t().err.unknownProfile(name, all.map((x) => x.id).join(', ')))
+    return p
+  }
+
+  function tag(item: ContextItem): ContextItem {
+    const e = link(item.name) || link(basename(item.path).replace(/\.mdc?$/, ''))
+    if (e) {
+      item.catalogId = e.id
+      item.tags = [...new Set([...item.tags, ...e.cats, ...e.themes])]
+    }
+    return item
+  }
+
+  const fromStored = (g: StoredItem): ContextItem => ({
+    id: g.id,
+    ai: g.ai,
+    kind: g.kind,
+    name: g.name,
+    description: g.description,
+    scope: 'user',
+    path: g.storedPath || (g.lever.mode === 'file' ? g.lever.path : g.lever.file),
+    enabled: false,
+    tokens: 0,
+    cost: g.tokens,
+    fullTokens: g.fullTokens,
+    tags: g.tags,
+    manageable: true,
+    inLibrary: true,
+    lever: g.lever,
+    instructionsFile: g.instructionsFile,
+    catalogId: g.catalogId,
+  })
+
+  /** Everything the AI loads, plus what is stored in the library. */
+  function items(ai: Ai): ContextItem[] {
+    const inv = adapters[ai].inventory(readMeasurements(measurementsFile)).map(tag)
+    const stored = lib.read().stored.filter((g) => g.ai === ai)
+    // toml and flag: the item stays in the file, turned off. file and json: it exists only in the library.
+    const inPlace = new Map(stored.filter((g) => g.lever.mode === 'toml' || g.lever.mode === 'flag').map((g) => [g.id, g]))
+    for (const it of inv) if (inPlace.has(it.id) && !it.enabled) it.inLibrary = true
+    const all = [...inv, ...stored.filter((g) => !inPlace.has(g.id)).map(fromStored)]
+    const seen = new Map<string, number>()
+    for (const it of all) {
+      const n = (seen.get(it.id) || 0) + 1
+      seen.set(it.id, n)
+      if (n > 1) it.id = `${it.id}#${n}`
+    }
+    return all
+  }
+
+  function context(ais: readonly Ai[] = present()): Summary[] {
+    const state = lib.read().profiles
+    return ais.map((ai) => {
+      const list = items(ai).sort((a, b) => b.tokens - a.tokens || costOf(b) - costOf(a) || a.id.localeCompare(b.id))
+      const stored = list.filter((i) => i.inLibrary)
+      return {
+        ai,
+        name: AI_NAME[ai],
+        folder: adapters[ai].folder,
+        items: list,
+        total: list.reduce((s, i) => s + (i.enabled ? i.tokens : 0), 0),
+        library: { items: stored.length, tokens: stored.reduce((s, i) => s + costOf(i), 0) },
+        profile: state[ai]?.active || null,
+      }
+    })
+  }
+
+  /** Where to save: heavy servers outside the active profile, the connector without --compact and tool search. */
+  function recommendations(summaries: readonly Summary[]): Recommendation[] {
+    const out: Recommendation[] = []
+    for (const r of summaries) {
+      const active = r.profile ? profiles().find((p) => p.id === r.profile) : null
+      for (const i of r.items) {
+        if (i.kind !== 'mcp' || !i.enabled || !i.manageable || i.inLibrary || i.tokens < 300) continue
+        if (active && matches(active, i)) continue
+        out.push({ ai: r.ai, text: t().rec.serverCosts(i.name, i.tokens, !!i.estimated, active?.id), command: `library store ${i.id}`, savings: i.tokens })
+      }
+      // The server description does not keep the arguments (they may carry secrets): the configuration tells.
+      const server = r.items.find((i) => i.kind === 'mcp' && i.name === SERVER_NAME && i.enabled)
+      const config = server ? adapters[r.ai].servers().find((c) => c.name === SERVER_NAME)?.config : undefined
+      const line = config ? [config.command, ...(config.args || [])].filter(Boolean).join(' ') : ''
+      if (server && !/--compact(o)?\b/.test(line) && new RegExp(`${SERVER_NAME}\\b.*\\bmcp\\b`).test(line)) out.push({ ai: r.ai, text: t().rec.notCompact, command: undefined, savings: 0 })
+      const toolSearch = environment.env.ENABLE_TOOL_SEARCH
+      if (r.ai === 'claude' && toolSearch && toolSearch !== 'true' && toolSearch !== '1' && r.items.some((i) => i.kind === 'mcp' && i.enabled)) {
+        out.push({ ai: r.ai, text: t().rec.toolSearch(toolSearch), savings: 0 })
+      }
+    }
+    return out.sort((a, b) => b.savings - a.savings)
+  }
+
+  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => pinned.has(i.id) || pinned.has(i.name) || (i.kind === 'plugin' && !!i.hasHooks)
+  const partsAsItems = (i: ContextItem) => (i.parts || []).map((p) => ({ id: p.id, name: p.name, description: p.description, tags: i.tags }))
+
+  function profilePlan(name: string, ai: Ai): Change & { profile: Profile } {
+    const p = profile(name)
+    const pinned = new Set(profilesConfig().pinned)
+    const m: Change & { profile: Profile } = { ai, profile: p, enable: [], store: [], pinned: [] }
+    for (const i of items(ai)) {
+      if (!i.manageable) continue
+      const fixed = isPinned(i, pinned)
+      const wanted = fixed || matches(p, i) || partsAsItems(i).some((x) => matches(p, x))
+      if (fixed && (i.enabled || i.inLibrary)) m.pinned.push(i)
+      if (wanted && i.inLibrary) m.enable.push(i)
+      // Only stores what costs: a manual skill (cost 0) stays in the person's / menu.
+      else if (!wanted && i.enabled && !i.inLibrary && i.tokens > 0) m.store.push(i)
+    }
+    return m
+  }
+
+  /** Makes sure the router (and the connector registration) is in the AI. Returns what it created. */
+  function ensureRouter(ai: Ai, { project = false }: { project?: boolean } = {}): string[] {
+    return lib.operation(() => ensureRouterNow(ai, { project }))
+  }
+
+  function ensureRouterNow(ai: Ai, { project }: { project: boolean }): string[] {
+    const plan = adapters[ai].router({ project })
+    const created: string[] = []
+    if (!plan.alreadyVisible && lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text })) created.push(plan.file)
+    if (plan.server && lib.create({ ai, lever: plan.server.lever, value: plan.server.value })) created.push(`${SERVER_NAME} (MCP)`)
+    // On Windows, the npx registration the controller created before becomes cmd /c npx.
+    else if (environment.os === 'win' && lib.updateServer(ai, plan.registration)) created.push(`${SERVER_NAME} (MCP, cmd /c npx)`)
+    return created
+  }
+
+  function execute(m: Change, { simulate = false, profile: profileName }: { simulate?: boolean; profile?: string } = {}): ChangeResult {
+    const errors: ChangeResult['errors'] = []
+    // A manifest that cannot be read: stop before touching any item.
+    if (!simulate) lib.check()
+    const doneEnable: ContextItem[] = []
+    const doneStore: ContextItem[] = []
+    if (!simulate) {
+      const byId = new Map(lib.read().stored.filter((g) => g.ai === m.ai).map((g) => [g.id, g]))
+      for (const i of m.enable) {
+        try {
+          const g = byId.get(i.id) || byId.get(baseId(i.id))
+          if (!g) throw new LibraryError(t().err.notInLibrary)
+          lib.unstore(g)
+          doneEnable.push(i)
+        } catch (e) {
+          errors.push({ id: i.id, error: errorText(e) })
+        }
+      }
+      for (const i of m.store) {
+        try {
+          lib.store(i)
+          doneStore.push(i)
+        } catch (e) {
+          errors.push({ id: i.id, error: errorText(e) })
+        }
+      }
+    }
+    const enabled = simulate ? m.enable : doneEnable
+    const stored = simulate ? m.store : doneStore
+    let router: string[] = []
+    if (!simulate) {
+      const left = lib.read().stored.some((g) => g.ai === m.ai)
+      if (left) router = ensureRouter(m.ai)
+      else if (!lib.read().profiles[m.ai]) router = lib.removeCreated(m.ai).removed.map((x) => `- ${x}`)
+    }
+    return {
+      ...m,
+      enable: enabled,
+      store: stored,
+      profile: profileName,
+      errors,
+      router,
+      savings: stored.reduce((s, i) => s + i.tokens, 0) - enabled.reduce((s, i) => s + costOf(i), 0),
+      restartNeeded: [...enabled, ...stored].some((i) => i.kind === 'mcp' || i.kind === 'plugin' || i.kind === 'agent'),
+      simulated: simulate,
+    }
+  }
+
+  function applyProfile(name: string, ai: Ai = 'claude', { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
+    return lib.operation(() => applyProfileNow(name, ai, simulate))
+  }
+
+  function applyProfileNow(name: string, ai: Ai, simulate: boolean): ChangeResult {
+    if (!simulate) lib.check()
+    const plan = profilePlan(name, ai)
+    if (!simulate) {
+      const current = lib.read().profiles[ai]
+      const before = current ? current.before : lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id)
+      lib.setProfile(ai, { active: plan.profile.id, before, at: now().toISOString() })
+    }
+    return execute(plan, { simulate, profile: plan.profile.id })
+  }
+
+  const autoState = (): AutoState => readAutoState(root)
+
+  /** Turns automatic mode on (confirming is the caller's job). Already on: nothing changes, not even the `since` date. */
+  function enableAuto(): AutoState {
+    const current = autoState()
+    if (current.enabled) return current
+    const next = { enabled: true, since: now().toISOString() }
+    writeAutoState(root, next)
+    return next
+  }
+
+  /** Turns automatic mode off. The applied profile stays: `profile --restore` undoes it. */
+  function disableAuto(): AutoState {
+    const next = { enabled: false }
+    writeAutoState(root, next)
+    return next
+  }
+
+  /**
+   * Applies the profile by itself, only with automatic mode on, the same way as the `profile` command (stores what
+   * goes out, brings back what comes in, user items only, without touching pinned ones). It does not switch if the
+   * profile is already active or if the last switch (or failure) was less than 10 minutes ago. If any item fails, it
+   * undoes what it did, puts the profile state back and returns `failed`: it never stays half done nor says it applied.
+   * A lock between processes (controlador.lock) allows one switch at a time; whoever does not get the lock returns
+   * `busy` and does not switch. The checks are redone with the lock held, and controlador.json is read again after
+   * applying: if the person turned it off in the middle, what was done is undone and nothing is noted over their choice.
+   */
+  function applyAuto(name: string, ai: Ai = 'claude'): AutoResult {
+    const prior = autoState()
+    if (!prior.enabled) return { applied: false, reason: 'off' }
+    const p = profile(name)
+    if (lib.read().profiles[ai]?.active === p.id) return { applied: false, reason: 'active' }
+    if (inCooldown(prior, now())) return { applied: false, reason: 'cooldown' }
+    const locked = withLock(root, () => lib.operation(() => switchAuto(p, ai)))
+    return locked ? locked.done : { applied: false, reason: 'busy' }
+  }
+
+  function switchAuto(p: Profile, ai: Ai): AutoResult {
+    // With the lock in hand, what another process did until now counts: everything is read again.
+    const state = autoState()
+    if (!state.enabled) return { applied: false, reason: 'off' }
+    if (lib.read().profiles[ai]?.active === p.id) return { applied: false, reason: 'active' }
+    if (inCooldown(state, now())) return { applied: false, reason: 'cooldown' }
+    // The switch mark goes before touching the folders: if not even that can be written, nothing moves (without a
+    // mark, the cooldown would not hold and every message would switch the profile again).
+    try {
+      writeAutoState(root, { ...state, lastSwitch: now().toISOString() })
+    } catch (e) {
+      return { applied: false, reason: 'failed', error: errorText(e) }
+    }
+    const profileBefore = lib.read().profiles[ai]
+    const stateBefore = profileBefore ? { ...profileBefore, before: [...profileBefore.before] } : null
+    const storedBefore = new Set(lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id))
+    let error = ''
+    let done: ChangeResult | null = null
+    try {
+      done = applyProfileNow(p.id, ai, false)
+      if (done.errors.length) error = done.errors.map((e) => `${e.id}: ${e.error}`).join('; ')
+    } catch (e) {
+      error = errorText(e)
+    }
+    // Turning it off in the middle counts: read the file again and, if the person already turned it off, undo and note nothing.
+    const current = autoState()
+    const turnedOff = !current.enabled
+    if (!error && done && !turnedOff) return { applied: true, result: done }
+    try {
+      undoNow(ai, storedBefore, stateBefore)
+    } catch (e) {
+      error += ` (${t().err.couldNotUndo(errorText(e))})`
+    }
+    if (turnedOff) return { applied: false, reason: 'off' }
+    try {
+      // A switch that did not count: put back the previous switch date and note the failure. If not even that writes, the previous mark stays and the cooldown holds.
+      writeAutoState(root, { ...current, lastSwitch: state.lastSwitch, lastFailure: now().toISOString() })
+    } catch {
+      // no way to note the failure: the profile was already undone
+    }
+    return { applied: false, reason: 'failed', error }
+  }
+
+  /** Goes back to what was stored and to the profile state before a switch that failed. */
+  function undoNow(ai: Ai, storedBefore: ReadonlySet<string>, stateBefore: ProfileState | null): void {
+    const m: Change = { ai, enable: [], store: [], pinned: [] }
+    for (const i of items(ai)) {
+      const id = baseId(i.id)
+      if (i.inLibrary && !storedBefore.has(id)) m.enable.push(i)
+      else if (!i.inLibrary && i.enabled && i.manageable && storedBefore.has(id)) m.store.push(i)
+    }
+    lib.setProfile(ai, stateBefore)
+    const r = execute(m, {})
+    if (r.errors.length) throw new LibraryError(r.errors.map((e) => `${e.id}: ${e.error}`).join('; '))
+  }
+
+  /** Goes back to the state before the first profile. */
+  function restore(ai: Ai = 'claude', { simulate = false }: { simulate?: boolean } = {}): ChangeResult | null {
+    return lib.operation(() => restoreNow(ai, simulate))
+  }
+
+  function restoreNow(ai: Ai, simulate: boolean): ChangeResult | null {
+    if (!simulate) lib.check()
+    const state = lib.read().profiles[ai]
+    if (!state) return null
+    const before = new Set(state.before)
+    const m: Change = { ai, enable: [], store: [], pinned: [] }
+    for (const i of items(ai)) {
+      const id = baseId(i.id)
+      if (i.inLibrary && !before.has(id)) m.enable.push(i)
+      else if (!i.inLibrary && i.enabled && i.manageable && before.has(id)) m.store.push(i)
+    }
+    if (!simulate) lib.setProfile(ai, null)
+    return execute(m, { simulate })
+  }
+
+  /** The items a target (whole id, name or end of the id) points to. */
+  function candidates(target: string, list: readonly ContextItem[]): ContextItem[] {
+    const a = String(target).trim().toLowerCase()
+    const exact = list.filter((i) => i.id.toLowerCase() === a)
+    return exact.length ? exact : list.filter((i) => i.name.toLowerCase() === a || i.id.toLowerCase().endsWith(':' + a))
+  }
+  const NOT_FOUND = (target: string) => USER_ERROR(t().err.notFound(target, cli))
+  const AMBIGUOUS = (target: string, found: readonly ContextItem[]) => USER_ERROR(t().err.ambiguous(target, found.map((i) => i.id).sort().join(', ')))
+
+  function resolve(targets: readonly string[], list: readonly ContextItem[]): ContextItem[] {
+    return targets.map((target) => {
+      const found = candidates(target, list)
+      if (found.length === 1) return found[0]!
+      throw found.length ? AMBIGUOUS(target, found) : NOT_FOUND(target)
+    })
+  }
+
+  const aisOf = (ai?: Ai | 'all') => (!ai || ai === 'all' ? present() : [ai])
+
+  /** Stores items (by id or name) in the library. With all, stores everything it can, except the pinned ones. */
+  function store(targets: readonly string[], options: StoreOptions = {}): ChangeResult[] {
+    return lib.operation(() => storeNow(targets, options))
+  }
+
+  function storeNow(targets: readonly string[], { ai, all = false, simulate = false }: StoreOptions): ChangeResult[] {
+    const pinned = new Set(profilesConfig().pinned)
+    const can = new Map(aisOf(ai).map((x) => [x, items(x).filter((i) => i.manageable && i.enabled && !i.inLibrary)] as const))
+    // Every target is checked before anything changes.
+    const chosen = all || !targets.length ? null : resolveAcross(targets, can, ai)
+    return [...can].flatMap(([x, list]) => {
+      const picked = all ? list.filter((i) => !isPinned(i, pinned) && i.tokens > 0) : chosen?.get(x) || []
+      if (!picked.length) return []
+      const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate })
+      if (!simulate) for (const i of r.store) lib.updateBefore(x, i.id, true)
+      return [r]
+    })
+  }
+
+  /**
+   * Resolves the targets of every AI before changing anything. With --ai of one AI, each target must exist in it.
+   * Without --ai (or with all), each target counts where it exists: not existing in any present AI, or being ambiguous
+   * inside one of them, is an error, and nothing changes, not even the other targets.
+   */
+  function resolveAcross(targets: readonly string[], byAi: ReadonlyMap<Ai, readonly ContextItem[]>, asked?: Ai | 'all'): Map<Ai, ContextItem[]> {
+    const out = new Map<Ai, ContextItem[]>([...byAi.keys()].map((ai) => [ai, []]))
+    if (asked && asked !== 'all') {
+      for (const [ai, list] of byAi) out.set(ai, resolve(targets, list))
+      return out
+    }
+    for (const target of targets) {
+      const a = String(target).trim().toLowerCase()
+      const ofOneAi = AIS.some((x) => a.startsWith(x + ':'))
+      let foundCount = 0
+      for (const [ai, list] of byAi) {
+        if (ofOneAi && !a.startsWith(ai + ':')) continue
+        const found = candidates(a, list)
+        if (found.length > 1) throw AMBIGUOUS(target, found)
+        if (found.length === 1 && !out.get(ai)!.includes(found[0]!)) out.get(ai)!.push(found[0]!)
+        foundCount += found.length
+      }
+      if (!foundCount) throw NOT_FOUND(target)
+    }
+    return out
+  }
+
+  /** Puts stored items (by id or name) back where they were. With all, everything. */
+  function unstore(targets: readonly string[], options: StoreOptions = {}): ChangeResult[] {
+    return lib.operation(() => unstoreNow(targets, options))
+  }
+
+  function unstoreNow(targets: readonly string[], { ai, all = false, simulate = false }: StoreOptions): ChangeResult[] {
+    const storedByAi = new Map(aisOf(ai).map((x) => [x, items(x).filter((i) => i.inLibrary)] as const))
+    const chosen = all || !targets.length ? null : resolveAcross(targets, storedByAi, ai)
+    return [...storedByAi].flatMap(([x, stored]) => {
+      const picked = all ? stored : chosen?.get(x) || []
+      if (!picked.length) return []
+      const r = execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate })
+      if (!simulate) for (const i of r.enable) lib.updateBefore(x, baseId(i.id), false)
+      return [r]
+    })
+  }
+
+  /** The items that best fit the task. By default only the ones not loaded (the AI already sees the rest). */
+  function find(task: string, { ai = 'claude', limit = 5, all = false }: { ai?: Ai; limit?: number; all?: boolean } = {}) {
+    type Doc = { id: string; name: string; description: string; tags: string[]; kind: string; enabled: boolean }
+    const docs: Doc[] = []
+    for (const i of items(ai)) {
+      if (isProtected(i.kind, i.name) || i.kind === 'instructions') continue
+      const out = !i.enabled || !!i.inLibrary
+      if (all || out) docs.push({ id: i.id, name: i.name, description: i.description, tags: i.tags, kind: i.kind, enabled: !out })
+      if (i.kind === 'plugin' && (all || out)) for (const p of i.parts || []) docs.push({ id: p.id, name: p.name, description: p.description, tags: i.tags, kind: p.kind, enabled: !out })
+    }
+    const found: Match[] = search(createIndex(docs), task, { limit: Math.min(10, Math.max(1, limit)) }).map(({ doc, score }) => ({
+      id: doc.id,
+      name: doc.name,
+      kind: doc.kind,
+      ai,
+      summary: doc.description.length > 160 ? doc.description.slice(0, 157) + '...' : doc.description,
+      enabled: doc.enabled,
+      score,
+    }))
+    const p = suggestProfile(profiles(), task)
+    return { items: found, profile: p ? { id: p.id, name: p.name } : null }
+  }
+
+  function findPart(id: string, list: readonly ContextItem[]): { part: PluginPart; plugin: ContextItem } | null {
+    for (const i of list) for (const part of i.parts || []) if (part.id.toLowerCase() === id) return { part, plugin: i }
+    return null
+  }
+
+  /** An item's instructions, on demand. */
+  function load(id: string, { ai = 'claude' }: { ai?: Ai } = {}): Record<string, unknown> {
+    const target = String(id || '').trim().toLowerCase()
+    const list = items(ai)
+    const part = findPart(target, list)
+    const item = part ? null : list.find((i) => i.id.toLowerCase() === target) || list.find((i) => i.name.toLowerCase() === target)
+    if (!part && !item) return { error: t().mcp.notFoundLoad(id) }
+    if (item && (item.kind === 'mcp' || item.kind === 'plugin') && !part) {
+      return {
+        id: item.id,
+        name: item.name,
+        kind: item.kind,
+        enabled: item.enabled && !item.inLibrary,
+        ...(item.parts?.length ? { parts: item.parts.map((p) => ({ id: p.id, name: p.name, kind: p.kind })) } : {}),
+        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli) : null,
+      }
+    }
+    const file = part ? part.part.file : item!.instructionsFile
+    const text = file ? readText(file) : null
+    if (text === null) return { error: t().mcp.cannotReadInstructions(id) }
+    const { body } = parseFrontmatter(text)
+    const kind = part ? part.part.kind : item!.kind
+    const folder = kind === 'skill' ? dirname(file!) : null
+    const files = folder ? listAll(folder).filter((f) => f !== file).slice(0, 40).map((f) => relative(folder, f).replace(/\\/g, '/')) : []
+    const LIMIT = 60000
+    return {
+      id: part ? part.part.id : item!.id,
+      name: part ? part.part.name : item!.name,
+      kind,
+      instructions: body.length > LIMIT ? body.slice(0, LIMIT) + '\n[...]' : body.trim(),
+      ...(folder ? { folder, files } : {}),
+      ...(kind === 'agent' ? { note: t().mcp.agentNote } : {}),
+    }
+  }
+
+  function listAll(folder: string): string[] {
+    const exts = ['.md', '.txt', '.py', '.js', '.mjs', '.ts', '.sh', '.ps1', '.json', '.yaml', '.yml', '.html', '.css', '.csv']
+    return exts.flatMap((e) => listFiles(folder, e)).sort()
+  }
+
+  function changePinned(ids: readonly string[], pin: boolean): string[] {
+    const set = new Set(profilesConfig().pinned)
+    for (const id of ids) pin ? set.add(id) : set.delete(id)
+    writeJson(profilesFile, withPinned(readJson<unknown>(profilesFile, {}), [...set]))
+    return [...set]
+  }
+
+  async function measure(ais: readonly Ai[] = present(), options?: Parameters<typeof measureAll>[2]) {
+    const servers = ais.flatMap((ai) => adapters[ai].servers().filter((c) => c.name !== SERVER_NAME))
+    return measureAll(servers, measurementsFile, { now, ...options })
+  }
+
+  return {
+    environment,
+    adapters,
+    library: lib,
+    /** The controller's home folder (~/.specialist-agent). */
+    root,
+    present,
+    profiles,
+    profilesConfig,
+    items,
+    context,
+    recommendations,
+    profilePlan,
+    applyProfile,
+    autoState,
+    enableAuto,
+    disableAuto,
+    applyAuto,
+    /** The profile there is high confidence about for the task (see `confidentProfile`), or null. */
+    confidentProfile: (task: string) => confidentProfile(profiles(), task),
+    restore,
+    store,
+    unstore,
+    ensureRouter,
+    find,
+    load,
+    pin: (ids: readonly string[]) => changePinned(ids, true),
+    unpin: (ids: readonly string[]) => changePinned(ids, false),
+    measure,
+    serverArgs: SERVER_ARGS,
+  }
+}
+
+export type Controller = ReturnType<typeof createController>

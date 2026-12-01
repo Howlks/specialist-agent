@@ -1,34 +1,33 @@
-// Conector MCP do controlador: a IA acha e carrega, sob demanda, só o que a tarefa precisa (achar_skills,
-// carregar_skill) e vê o que um perfil ligaria (ativar_perfil). Nenhuma ferramenta muda o disco, salvo ativar_perfil
-// com o modo automático ligado pela pessoa.
-import type { IA } from '../../core/controlador/tipos.ts'
-import type { Controlador } from '../../core/node/controlador/controlador.ts'
-import { abrirControlador } from '../controlador.ts'
-import { TOOLS_CONTROLADOR, ferramentasDoControlador } from './controlador.ts'
+// The controller's MCP connector: the AI finds and loads, on demand, only what the task needs (find_skills,
+// load_skill) and sees what a profile would turn on (activate_profile). No tool changes the disk, except
+// activate_profile with automatic mode turned on by the person.
+import type { Ai } from '../../core/controller/types.ts'
+import type { Controller } from '../../core/node/controller/controller.ts'
+import { openController } from '../controller.ts'
+import { CONTROLLER_TOOLS, controllerTools } from './controller-tools.ts'
 
-// Sem copiar com spread: as descrições são getters que leem o idioma a cada uso.
-export const TOOLS = TOOLS_CONTROLADOR
+// No spread copy: the descriptions are getters that read the language on every use.
+export const TOOLS = CONTROLLER_TOOLS
 
-type Esquema = Record<string, unknown>
-// Sem as descrições dos parâmetros: o esquema curto do modo compacto.
-const semDescricoes = (e: unknown): unknown => {
-  if (Array.isArray(e)) return e.map(semDescricoes)
+type Schema = Record<string, unknown>
+// Without the parameter descriptions: the short schema of compact mode.
+const withoutDescriptions = (e: unknown): unknown => {
+  if (Array.isArray(e)) return e.map(withoutDescriptions)
   if (!e || typeof e !== 'object') return e
-  return Object.fromEntries(Object.entries(e as Esquema).filter(([k, v]) => !(k === 'description' && typeof v === 'string')).map(([k, v]) => [k, semDescricoes(v)]))
+  return Object.fromEntries(Object.entries(e as Schema).filter(([k, v]) => !(k === 'description' && typeof v === 'string')).map(([k, v]) => [k, withoutDescriptions(v)]))
 }
 
-/** A lista que vai no tools/list. No modo compacto, descrições curtas e sem as dos parâmetros (menos tokens em toda conversa). */
-export const listaDeFerramentas = (compacto = false) =>
-  TOOLS.map((t) => ({ name: t.name, description: compacto ? t.curta : t.description, inputSchema: compacto ? semDescricoes(t.inputSchema) : t.inputSchema }))
+/** The list that goes in tools/list. In compact mode, short descriptions and none for the parameters (fewer tokens in every conversation). */
+export const toolList = (compact = false) => TOOLS.map((x) => ({ name: x.name, description: compact ? x.short : x.description, inputSchema: compact ? withoutDescriptions(x.inputSchema) : x.inputSchema }))
 
-/** Resposta curta: sem campos vazios, nulos e dicas. */
-export function podar(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(podar)
+/** Short answer: without empty fields, nulls and tips. */
+export function prune(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(prune)
   if (!v || typeof v !== 'object') return v
   const out: Record<string, unknown> = {}
   for (const [k, x] of Object.entries(v)) {
-    if (k === 'tip' || k === 'dica') continue
-    const y = podar(x)
+    if (k === 'tip') continue
+    const y = prune(x)
     if (y === null || y === undefined || y === '' || (Array.isArray(y) && !y.length) || (typeof y === 'object' && !Array.isArray(y) && !Object.keys(y as object).length)) continue
     out[k] = y
   }
@@ -36,19 +35,19 @@ export function podar(v: unknown): unknown {
 }
 
 export interface ToolOptions {
-  /** O controlador de contexto (no teste, um com a pasta falsa). Criado só no primeiro uso. */
-  controlador?: () => Controlador
-  /** A IA que chamou (do initialize do MCP); null enquanto o cliente é desconhecido. */
-  ia?: () => IA | null
+  /** The context controller (in tests, one with the fake home). Created only on first use. */
+  controller?: () => Controller
+  /** The AI that called (from the MCP initialize); null while the client is unknown. */
+  ai?: () => Ai | null
 }
 
 type Args = Record<string, unknown>
-type Saida = Record<string, unknown>
-export type Tools = Record<string, (args: Args) => Saida | Promise<Saida>>
+type Output = Record<string, unknown>
+export type Tools = Record<string, (args: Args) => Output | Promise<Output>>
 
-/** Cada ferramenta devolve um objeto; o servidor transforma em texto JSON para o agente. */
-export function createTools({ controlador = abrirControlador, ia = () => null }: ToolOptions = {}): Tools {
-  let ctl: Controlador | null = null
-  const getCtl = () => (ctl = ctl || controlador())
-  return { ...ferramentasDoControlador(getCtl, ia) }
+/** Each tool returns an object; the server turns it into JSON text for the agent. */
+export function createTools({ controller = openController, ai = () => null }: ToolOptions = {}): Tools {
+  let ctl: Controller | null = null
+  const getCtl = () => (ctl = ctl || controller())
+  return { ...controllerTools(getCtl, ai) }
 }

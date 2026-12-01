@@ -1,0 +1,48 @@
+# Architecture
+
+A single package (`specialist-agent`), strict TypeScript, with no runtime dependency. `esbuild` bundles everything into `dist/specialist-agent.mjs`, the file the `bin` points to.
+
+```
+src/
+├── core/
+│   ├── controller/        pure rules (run anywhere): ranking, profiles, tokens, TOML, front matter, router, hook
+│   ├── node/controller/   everything that touches the disk: the AI adapters, the library, measuring, the controller,
+│   │                      and store-format.ts, the format of the files shared with the manager
+│   ├── types.ts           minimal catalog (optional) and system types
+│   ├── hardware.ts        only the current system (win, mac, linux)
+│   ├── language.ts        the process language (pt or en)
+│   ├── texts.ts           every screen text, per language
+│   └── text.ts            text without accents
+└── cli/
+    ├── main.ts, run.ts    entry and command dispatch
+    ├── args.ts, help.ts, ui.ts, version.ts, controller.ts
+    ├── commands/          profile, library, context, suggest, hook, auto
+    └── mcp/               the stdio MCP server and the three tools
+test/                      Vitest; the user folder is fake
+plugins/specialist-agent/  Claude Code plugin (MCP connector and per-message hook)
+.claude-plugin/            Claude Code marketplace
+scripts/build.mjs          builds dist
+```
+
+## How the parts connect
+
+- `createController` (`core/node/controller/controller.ts`) joins the three adapters (`claude.ts`, `cursor.ts`, `codex.ts`), which implement the same `Adapter` interface, the library (`~/.specialist-agent/biblioteca`) and the MCP server measurement.
+- The terminal (`cli/commands`) and the MCP server (`cli/mcp`) only call the controller. Neither has rules of its own.
+- Automatic mode keeps its state in `~/.specialist-agent/controlador.json` (`node/controller/auto.ts`); the controller decides and applies (`applyAuto`), and the hook and `activate_profile` only call it.
+- The files in `~/.specialist-agent` are shared with the manager's controller. Their keys stay as first written (Portuguese); `store-format.ts` is the only place that maps them to the English types.
+- The MCP server speaks JSON-RPC over stdin and stdout, with no SDK. The client's AI comes from the `clientInfo.name` of `initialize`.
+- The catalog is optional. Today the package bundles none: `createController` gets `catalog: null`, installed items are not recognized by name and profiles use only words and categories.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm install` | installs the development dependencies |
+| `npm test` | runs the tests |
+| `npm run typecheck` | checks the types of the code and the tests |
+| `npm run cli -- context` | runs the terminal straight from the source |
+| `npm run build` | builds `dist/specialist-agent.mjs` |
+
+## Publishing
+
+The `publicar.yml` workflow runs only by hand (`workflow_dispatch`, with the version field), sets the version, creates the tag and publishes to npm by trusted publishing (OIDC), with no stored token.

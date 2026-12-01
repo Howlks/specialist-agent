@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"require('child_process').spawnSync('specialist-agent sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})\""
+            "command": "node -e \"require('child_process').spawnSync('specialist-agent suggest --hook',{shell:true,stdio:['inherit','inherit','ignore']})\""
           }
         ]
       }

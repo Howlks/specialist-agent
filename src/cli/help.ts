@@ -1,128 +1,129 @@
-// Textos de ajuda, no idioma do processo (os textos ficam em src/core/textos.ts).
-import { t } from '../core/textos.ts'
+// Help texts, in the process language (the texts live in src/core/texts.ts).
+import { t } from '../core/texts.ts'
 import type { Command } from './args.ts'
 import { c, say, BRAND, CLI } from './ui.ts'
 
-const row = (cmd: string, desc: string, alias = '') => say(`    ${(cmd + '  ').padEnd(24)}${alias ? (desc + '  ').padEnd(46) + c.dim(alias) : desc}`)
+const row = (cmd: string, desc: string, alias = '') => say(`    ${(cmd + '  ').padEnd(26)}${alias ? (desc + '  ').padEnd(64) + c.dim(alias) : desc}`)
 
 function general(version: string) {
-  const h = t().ajuda
+  const h = t().help
   say()
   say(`  ${c.bold(BRAND)} ${c.dim(version)}`)
-  say('  ' + h.descricao)
-  say('  ' + h.atende)
+  say('  ' + h.description)
+  say('  ' + h.supports)
   say()
-  say('  ' + c.bold(h.uso))
-  say(`    ${CLI} ${h.usoArgs}`)
+  say('  ' + c.bold(h.usage))
+  say(`    ${CLI} ${h.usageArgs}`)
   say()
-  say('  ' + c.bold(h.comandos))
-  row('contexto', h.cmdContexto, 'context')
-  row('biblioteca ' + h.argAcao, h.cmdBiblioteca, 'library')
-  row('perfil ' + h.argNome, h.cmdPerfil, 'profile')
-  row('sugerir ' + h.argTarefa, h.cmdSugerir, 'suggest')
-  row('gancho ligar|desligar', h.cmdGancho, 'hook')
-  row('automatico ' + h.argAcao, h.cmdAutomatico, 'automatic')
-  row('mcp [--compacto]', h.cmdMcp, 'conector')
-  row('ajuda ' + h.argComando,h.cmdAjuda, 'help')
-  row('versao', h.cmdVersao, '--version')
+  say('  ' + c.bold(h.commands))
+  row('context', h.cmdContext, 'contexto')
+  row('library ' + h.argAction, h.cmdLibrary, 'biblioteca')
+  row('profile ' + h.argName, h.cmdProfile, 'perfil')
+  row('suggest ' + h.argTask, h.cmdSuggest, 'sugerir')
+  row('hook on|off|status', h.cmdHook, 'gancho')
+  row('auto on|off|status', h.cmdAuto, 'automatico')
+  row('mcp [--compact]', h.cmdMcp)
+  row('help ' + h.argCommand, h.cmdHelp, 'ajuda')
+  row('version', h.cmdVersion, 'versao, --version')
   say()
-  say('  ' + c.bold(h.exemplos))
-  say(`    ${CLI} contexto`)
-  say(`    ${CLI} perfil video --simular`)
-  say(`    ${CLI} biblioteca guardar playwright --ia claude`)
+  say('  ' + c.bold(h.examples))
+  say(`    ${CLI} context`)
+  say(`    ${CLI} profile video --simulate`)
+  say(`    ${CLI} library store playwright --ai claude`)
   say()
-  say(`  ${h.maisDetalhes(CLI)}`)
+  say(`  ${c.dim(h.aliases)}`)
+  say(`  ${h.moreDetails(CLI)}`)
   say()
 }
 
 const TOPICS: Partial<Record<Command, () => void>> = {
   mcp() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} mcp`)}  ${c.dim('conector')}`)
+    const h = t().help
+    say(`  ${c.bold(`${CLI} mcp`)}`)
     for (const l of h.mcp) say('  ' + l)
     say()
-    say('  ' + c.bold(h.mcpLigar))
+    say('  ' + c.bold(h.mcpConnect))
     say(`    claude mcp add --scope user specialist-agent -- npx -y ${CLI} mcp`)
     say()
-    say('  ' + c.bold(h.opcoes))
-    row('--compacto', h.mcpCompacto, '--compact')
+    say('  ' + c.bold(h.options))
+    row('--compact', h.mcpCompact, '--compacto')
   },
-  contexto() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} contexto [--ia <ia>] [--medir] [--todos]`)}  ${c.dim('context')}`)
-    for (const l of h.contexto) say('  ' + l)
+  context() {
+    const h = t().help
+    say(`  ${c.bold(`${CLI} context [--ai <ai>] [--measure] [--all]`)}  ${c.dim('contexto')}`)
+    for (const l of h.context) say('  ' + l)
     say()
-    say('  ' + c.bold(h.opcoes))
-    row('--ia <ia>', h.contextoIa, '--ai')
-    row('--medir', h.contextoMedir, '--measure')
-    row('--todos', h.contextoTodos, '--all')
+    say('  ' + c.bold(h.options))
+    row('--ai <ai>', h.contextAi, '--ia')
+    row('--measure', h.contextMeasure, '--medir')
+    row('--all', h.contextAll, '--todos')
   },
-  biblioteca() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} biblioteca [guardar|devolver|roteador] ${h.argItens} ${h.argOpcoes}`)}  ${c.dim('library')}`)
-    for (const l of h.biblioteca) say('  ' + l)
+  library() {
+    const h = t().help
+    say(`  ${c.bold(`${CLI} library [store|return|router] ${h.argItems} ${h.argOptions}`)}  ${c.dim('biblioteca')}`)
+    for (const l of h.library) say('  ' + l)
     say()
-    say('  ' + c.bold(h.acoes))
-    row(h.bibNenhuma, h.bibListar)
-    row('guardar ' + h.argItensObrig,h.bibGuardar, 'add')
-    row('devolver ' + h.argItensObrig,h.bibDevolver, 'return')
-    row('roteador', h.bibRoteador)
+    say('  ' + c.bold(h.actions))
+    row(h.libNone, h.libList)
+    row('store ' + h.argItemsRequired, h.libStore, 'guardar')
+    row('return ' + h.argItemsRequired, h.libReturn, 'devolver')
+    row('router', h.libRouter, 'roteador')
     say()
-    say('  ' + c.bold(h.opcoes))
-    row('--ia <ia>', h.bibIa, '--ai')
-    row('--todos', h.bibTodos, '--all')
-    row('--simular', h.bibSimular, '--dry-run')
-    row('--projeto', h.bibProjeto, '--project')
+    say('  ' + c.bold(h.options))
+    row('--ai <ai>', h.libAi, '--ia')
+    row('--all', h.libAll, '--todos')
+    row('--simulate', h.libSimulate, '--simular, --dry-run')
+    row('--project', h.libProject, '--projeto')
     say()
-    say('  ' + c.bold(h.exemplos))
-    say(`    ${CLI} biblioteca guardar playwright --ia claude`)
-    say(`    ${CLI} biblioteca devolver --todos`)
+    say('  ' + c.bold(h.examples))
+    say(`    ${CLI} library store playwright --ai claude`)
+    say(`    ${CLI} library return --all`)
   },
-  perfil() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} perfil ${h.argNome} [--ia <ia>] [--simular] [--restaurar]`)}  ${c.dim('profile')}`)
-    for (const l of h.perfil) say('  ' + l)
+  profile() {
+    const h = t().help
+    say(`  ${c.bold(`${CLI} profile ${h.argName} [--ai <ai>] [--simulate] [--restore]`)}  ${c.dim('perfil')}`)
+    for (const l of h.profile) say('  ' + l)
     say()
-    say('  ' + c.bold(h.exemplos))
-    say(`    ${CLI} perfil                      ${h.perfilLista}`)
-    say(`    ${CLI} perfil video --simular      ${h.perfilSimular}`)
-    say(`    ${CLI} perfil web --ia todas`)
-    say(`    ${CLI} perfil fixar caveman        ${h.perfilFixar}`)
-    say(`    ${CLI} perfil --restaurar          ${h.perfilRestaurar}`)
+    say('  ' + c.bold(h.examples))
+    say(`    ${CLI} profile                      ${h.profileList}`)
+    say(`    ${CLI} profile video --simulate     ${h.profileSimulate}`)
+    say(`    ${CLI} profile web --ai all`)
+    say(`    ${CLI} profile pin caveman          ${h.profilePin}`)
+    say(`    ${CLI} profile --restore            ${h.profileRestore}`)
   },
-  sugerir() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} sugerir ${h.argTarefa} [--ia <ia>] [--gancho]`)}  ${c.dim('suggest')}`)
-    for (const l of h.sugerir) say('  ' + l)
+  suggest() {
+    const h = t().help
+    say(`  ${c.bold(`${CLI} suggest ${h.argTask} [--ai <ai>] [--hook]`)}  ${c.dim('sugerir')}`)
+    for (const l of h.suggest) say('  ' + l)
     say()
-    say('  ' + c.bold(h.opcoes))
-    row('--ia <ia>', h.contextoIa, '--ai')
-    row('--gancho', h.sugerirGancho, '--hook')
+    say('  ' + c.bold(h.options))
+    row('--ai <ai>', h.contextAi, '--ia')
+    row('--hook', h.suggestHook, '--gancho')
   },
-  gancho() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} gancho ligar|desligar|status [--sim]`)}  ${c.dim('hook')}`)
-    for (const l of h.gancho) say('  ' + l)
+  hook() {
+    const h = t().help
+    say(`  ${c.bold(`${CLI} hook on|off|status [--yes]`)}  ${c.dim('gancho')}`)
+    for (const l of h.hook) say('  ' + l)
     say()
-    say('  ' + c.bold(h.opcoes))
-    row('--sim', h.ganchoSim, '--yes')
+    say('  ' + c.bold(h.options))
+    row('--yes', h.hookYes, '--sim')
   },
-  automatico() {
-    const h = t().ajuda
-    say(`  ${c.bold(`${CLI} automatico ligar|desligar|status [--sim]`)}  ${c.dim('automatic')}`)
-    for (const l of h.automatico) say('  ' + l)
+  auto() {
+    const h = t().help
+    say(`  ${c.bold(`${CLI} auto on|off|status [--yes]`)}  ${c.dim('automatico')}`)
+    for (const l of h.auto) say('  ' + l)
     say()
-    say('  ' + c.bold(h.opcoes))
-    row('--sim', h.automaticoSim, '--yes')
+    say('  ' + c.bold(h.options))
+    row('--yes', h.autoYes, '--sim')
   },
-  versao() {
-    say(`  ${c.bold(`${CLI} versao`)}  ${c.dim('--version')}`)
-    say('  ' + t().ajuda.versao)
+  version() {
+    say(`  ${c.bold(`${CLI} version`)}  ${c.dim('--version')}`)
+    say('  ' + t().help.version)
   },
 }
 
 export function printHelp(topic: Command | null | undefined, { version = '' }: { version?: string } = {}): void {
-  const show = topic && topic !== 'ajuda' ? TOPICS[topic] : undefined
+  const show = topic && topic !== 'help' ? TOPICS[topic] : undefined
   if (!show) return general(version)
   say()
   show()
