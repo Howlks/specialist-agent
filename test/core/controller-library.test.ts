@@ -96,6 +96,19 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(snap()).toEqual(before)
   })
 
+  it('a JSON file on a single line stays on a single line, and the way back leaves it byte by byte', () => {
+    const { home, ctl, snap } = fresh()
+    const file = join(home.home, '.cursor', 'mcp.json')
+    writeFileSync(file, '{"mcpServers":{"figma":{"url":"https://mcp.figma.com/mcp"},"other":{"command":"x"}}}\n')
+    const before = snap()
+    ctl.store(['figma'], { ai: 'cursor' })
+    const stored = readFileSync(file, 'utf8')
+    expect(stored.trimEnd()).not.toContain('\n')
+    expect(JSON.parse(stored).mcpServers.figma).toBeUndefined()
+    ctl.unstore(['figma'], { ai: 'cursor' })
+    expect(snap()).toEqual(before)
+  })
+
   it('does not touch what is not manageable and does not overwrite whoever took the place', () => {
     const { home, ctl } = fresh()
     expect(() => ctl.store(['claude:projeto:skill:proj-skill'], { ai: 'claude' })).toThrow(/Could not find/)
