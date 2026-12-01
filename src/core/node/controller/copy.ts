@@ -64,14 +64,15 @@ export function fsyncFile(file: string): void {
 
 /**
  * Sends the folder's list of names to the disk (the files created in it and the renames). Only on Mac and Linux:
- * Windows does not open a folder for `fsync`. A file system that does not fsync folders (EINVAL, ENOTSUP) goes without.
+ * Windows does not fsync a folder. A file system that does not fsync folders (EINVAL, ENOTSUP, EISDIR, EPERM) goes
+ * without.
  */
 export function fsyncFolder(dir: string): void {
   if (process.platform === 'win32') return
   try {
     fsyncBy(dir, 'r')
   } catch (e) {
-    if (code(e) !== 'EINVAL' && code(e) !== 'ENOTSUP') throw e
+    if (!['EINVAL', 'ENOTSUP', 'EISDIR', 'EPERM'].includes(code(e) || '')) throw e
   }
 }
 
