@@ -1,6 +1,6 @@
 // Codex: skills in ~/.agents/skills (and ~/.codex/skills, the old place), AGENTS.md (CODEX_HOME and project)
 // and MCP servers in the [mcp_servers.<name>] tables of config.toml, which accept enabled = false.
-import { join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { ROUTER_NAME, SERVER_NAME, routerSkill } from '../../controller/router.ts'
 import { listingCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
@@ -9,7 +9,7 @@ import type { ContextItem } from '../../controller/types.ts'
 import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, mcpItem, routerIn, serverCommand, skillsIn } from './adapter.ts'
 import { exists, readText } from './files.ts'
 
-/** Codex stops joining AGENTS.md at 32 KiB (project_doc_max_bytes). */
+/** Codex stops joining the project's AGENTS.md files at 32 KiB in all (project_doc_max_bytes); the user one has its own 32 KiB. */
 const AGENTS_LIMIT = 32 * 1024
 
 export function codexPaths(env: Environment) {
@@ -71,6 +71,18 @@ const agentsMd = (dir: string) => {
   return (readText(override) || '').trim() ? override : join(dir, 'AGENTS.md')
 }
 
+/** The folders Codex reads AGENTS.md from: the repository root (nearest folder with .git) down to the open one. */
+function agentsFolders(project: string): string[] {
+  const chain: string[] = []
+  for (let d = resolve(project); ; ) {
+    chain.unshift(d)
+    if (exists(join(d, '.git'))) return chain
+    const up = dirname(d)
+    if (up === d) return [resolve(project)]
+    d = up
+  }
+}
+
 export function createCodexAdapter(env: Environment): Adapter {
   const p = codexPaths(env)
   const proj = env.project
@@ -107,10 +119,27 @@ export function createCodexAdapter(env: Environment): Adapter {
         ? [
             ...skills(join(proj, '.agents', 'skills'), 'project'),
             ...mcps(join(proj, '.codex', 'config.toml'), tables(join(proj, '.codex', 'config.toml')), 'project'),
-            ...instructionsIn('codex', agentsMd(proj), 'project', AGENTS_LIMIT),
+            ...projectInstructions(proj),
           ]
         : []),
     ]
+  }
+
+  /**
+   * The project's AGENTS files, from the repository root down to the open folder, one item per file (the id carries
+   * the path from the root). Codex joins them up to 32 KiB in all: the budget is shared, in that order.
+   */
+  function projectInstructions(project: string): ContextItem[] {
+    const folders = agentsFolders(project)
+    let left = AGENTS_LIMIT
+    return folders.flatMap((dir) => {
+      const file = agentsMd(dir)
+      const text = readText(file)
+      if (text === null || !text.trim()) return []
+      const items = instructionsIn('codex', file, 'project', left, relative(folders[0]!, file).replace(/\\/g, '/'))
+      left = Math.max(0, left - Buffer.byteLength(text, 'utf8'))
+      return items
+    })
   }
 
   return {

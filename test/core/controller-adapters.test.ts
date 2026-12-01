@@ -8,7 +8,7 @@ import { fingerprint, type Measurements } from '../../src/core/node/controller/a
 import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../src/core/controller/tokens.ts'
 import { makeHome, skill, write } from './fake-home.ts'
 import { pluginServers } from '../../src/core/node/controller/plugin-servers.ts'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 
 const readJsonFile = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 
@@ -210,6 +210,30 @@ describe('Codex adapter', { timeout: 30000 }, () => {
     expect(items['codex:projeto:instrucoes:AGENTS.md']).toBeTruthy()
     write(join(home.home, '.codex', 'AGENTS.override.md'), 'override')
     expect(byId(codex.inventory({}))['codex:instrucoes:AGENTS.override.md']!.tokens).toBe(estimateTokens('override'))
+  })
+
+  it('the AGENTS files from the repository root down to the open folder share 32,768 bytes; the user one has its own', () => {
+    const h = makeHome()
+    const sub = join(h.project, 'packages', 'app')
+    mkdirSync(join(h.project, '.git'), { recursive: true })
+    const rootText = '# Root\n\nRun the tests.\n'
+    // Two bytes per letter: over the limit in bytes, under it in characters.
+    const accents = 'ç'.repeat(20000)
+    write(join(sub, 'AGENTS.md'), accents)
+    write(join(h.project, 'packages', 'AGENTS.override.md'), '   ')
+    write(join(h.project, 'packages', 'AGENTS.md'), 'Packages.\n')
+    write(join(h.home, '.codex', 'AGENTS.md'), accents)
+    write(join(h.project, 'AGENTS.md'), rootText)
+    const nested = byId(createCodexAdapter({ home: h.home, project: sub, env: {}, os: 'linux' }).inventory({}))
+    // Root, then packages (an empty override does not count), then the open folder with what is left of the budget.
+    expect(Object.keys(nested).filter((id) => id.startsWith('codex:projeto:instrucoes'))).toEqual(['codex:projeto:instrucoes:AGENTS.md', 'codex:projeto:instrucoes:packages:AGENTS.md', 'codex:projeto:instrucoes:packages:app:AGENTS.md'])
+    expect(nested['codex:projeto:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens(rootText))
+    expect(nested['codex:projeto:instrucoes:packages:AGENTS.md']!.tokens).toBe(estimateTokens('Packages.\n'))
+    const left = 32768 - Buffer.byteLength(rootText) - Buffer.byteLength('Packages.\n')
+    expect(nested['codex:projeto:instrucoes:packages:app:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(Math.floor(left / 2))))
+    expect(nested['codex:projeto:instrucoes:packages:app:AGENTS.md']!.name).toBe('packages/app/AGENTS.md')
+    // The user file (CODEX_HOME) has its own 32 KiB.
+    expect(nested['codex:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(16384)))
   })
 
   it('CODEX_HOME changes the folder; the router in ~/.agents/skills and a table in config.toml', () => {
