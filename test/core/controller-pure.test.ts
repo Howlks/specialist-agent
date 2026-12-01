@@ -271,6 +271,13 @@ describe('profiles', () => {
     expect(suggestProfile(profiles, 'consulta sql no postgres')!.id).toBe('dados')
     expect(suggestProfile(profiles, 'a new level in godot')!.id).toBe('jogos')
     expect(suggestProfile(profiles, 'xyzzy')).toBeNull()
+    expect(suggestProfile(profiles, 'edit a video with subtitles')!.id).toBe('video')
+  })
+
+  it('a single weak word in common (a keyword or the description) suggests no profile', () => {
+    // "ffmpeg" is only a keyword of video (1 point): below the 2-point rule.
+    expect(suggestProfile(profiles, 'ffmpeg')).toBeNull()
+    expect(suggestProfile(profiles, 'ffmpeg remotion')!.id).toBe('video')
   })
 })
 

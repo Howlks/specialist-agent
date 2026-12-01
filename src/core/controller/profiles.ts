@@ -141,14 +141,18 @@ export function matches(profile: Profile, item: ProfileCandidate): boolean {
   return score >= 2
 }
 
-/** The profile that best fits the task, or null. */
-export function suggestProfile(profiles: readonly Profile[], task: string): Profile | null {
-  const index = createIndex(profiles.map((p) => ({ id: p.id, name: `${p.id} ${p.name}`, tags: p.categories, description: `${p.keywords.join(' ')} ${p.description}`, profile: p })))
-  return search(index, task, { limit: 1 })[0]?.doc.profile || null
-}
-
 /** Minimum score of the leading profile for automatic mode to act: the same 2-point rule as items. */
 export const AUTO_MIN_SCORE = 2
+
+/**
+ * The profile that best fits the task, or null. The best one by the ranking counts only if it scores at least
+ * AUTO_MIN_SCORE (`profileScore`): one weak word in common (a keyword or the description) is not enough.
+ */
+export function suggestProfile(profiles: readonly Profile[], task: string): Profile | null {
+  const index = createIndex(profiles.map((p) => ({ id: p.id, name: `${p.id} ${p.name}`, tags: p.categories, description: `${p.keywords.join(' ')} ${p.description}`, profile: p })))
+  const best = search(index, task, { limit: 1 })[0]?.doc.profile
+  return best && rate(best, task).score >= AUTO_MIN_SCORE ? best : null
+}
 /** How far ahead of the runner-up the leader must be, in points. */
 export const AUTO_MARGIN = 2
 
