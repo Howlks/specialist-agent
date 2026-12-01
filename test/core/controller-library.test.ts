@@ -665,6 +665,18 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(tableByPath(parseToml(read(join(home.home, '.codex', 'config.toml'))), ['mcp_servers', 'specialist-context'])).toBeUndefined()
   })
 
+  it('a Codex connector written as an inline table or with dotted keys is not appended again: config.toml stays the same', () => {
+    for (const form of ['[mcp_servers]\nspecialist-context = { command = "npx", args = ["x"] }\n', 'mcp_servers.specialist-context.command = "npx"\n\n[mcp_servers.blender]\ncommand = "uvx"\n']) {
+      const { home, ctl } = fresh()
+      const toml = join(home.home, '.codex', 'config.toml')
+      writeFileSync(toml, form)
+      ctl.ensureRouter('codex')
+      expect(read(toml)).toBe(form)
+      expect(ctl.library.create({ ai: 'codex', lever: { mode: 'toml', file: toml, table: ['mcp_servers', 'specialist-context'] }, value: { command: 'npx' } })).toBe(false)
+      expect(read(toml)).toBe(form)
+    }
+  })
+
   it('removing what was created lists an edited Codex connector as kept', () => {
     const { home, ctl } = fresh()
     const toml = join(home.home, '.codex', 'config.toml')

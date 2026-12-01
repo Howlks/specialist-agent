@@ -7,7 +7,7 @@ import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
 import { ownLegacyEntries } from '../../controller/legacy.ts'
 import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
-import { appendTable, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
+import { appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
 import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
 import { remove } from './remove.ts'
@@ -337,7 +337,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       }
       case 'toml': {
         const text = readTextOf(l.file)
-        if (tableByPath(parseToml(text || ''), l.table)) return false
+        // Defined in any form (a header, an inline table, dotted keys): appending a header would make the file invalid.
+        if (keyDefined(parseToml(text || ''), l.table)) return false
         entry.newlyCreated = { file: text === null, parent: false }
         writeCfg(l.file, appendTable(text || '', l.table, c.value as Record<string, string | string[]>))
         break

@@ -222,6 +222,35 @@ describe('Codex adapter', { timeout: 30000 }, () => {
     expect(r.server!.lever).toEqual({ mode: 'toml', file: join(home.home, '.codex', 'config.toml'), table: ['mcp_servers', 'specialist-context'] })
   })
 
+  it('servers as an inline table or with dotted keys are listed, not manageable; the router sees its own in any form', () => {
+    const h = makeHome()
+    const file = join(h.home, '.codex', 'config.toml')
+    write(
+      file,
+      [
+        'mcp_servers.dotted.command = "uvx"',
+        'mcp_servers.dotted.args = ["dotted-mcp"]',
+        '',
+        '[mcp_servers]',
+        'inline = { command = "npx", args = ["inline-mcp"] }',
+        'specialist-context = { command = "npx", args = ["-y", "specialist-context", "mcp", "--compact"] }',
+        '',
+        '[mcp_servers.blender]',
+        'command = "uvx"',
+        'args = ["blender-mcp"]',
+        '',
+      ].join('\n'),
+    )
+    const c = createCodexAdapter({ home: h.home, project: null, env: {}, os: 'linux' })
+    const items = byId(c.inventory({}))
+    expect(c.servers().map((s) => s.name).sort()).toEqual(['blender', 'dotted', 'inline', 'specialist-context'])
+    expect(c.servers().find((s) => s.name === 'dotted')!.config).toEqual({ command: 'uvx', args: ['dotted-mcp'] })
+    expect(items['codex:mcp:inline']).toMatchObject({ manageable: false, description: 'npx inline-mcp', reason: expect.stringMatching(/by hand/) })
+    expect(items['codex:mcp:dotted']!.manageable).toBe(false)
+    expect(items['codex:mcp:blender']!.manageable).toBe(true)
+    expect(c.router().server).toBeNull()
+  })
+
   it('without the AI folder, it is not present', () => {
     const empty = makeHome()
     const env = { home: join(empty.root, 'nobody'), project: null, env: {}, os: 'linux' as const }

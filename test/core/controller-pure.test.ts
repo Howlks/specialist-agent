@@ -7,7 +7,7 @@ import { defaultProfiles, findProfile, matches, mergeProfiles, suggestProfile } 
 import { createIndex, search, stem, terms } from '../../src/core/controller/ranking.ts'
 import { ROUTER_DESCRIPTION, routerRule, routerSkill } from '../../src/core/controller/router.ts'
 import { estimateTokens, formatTokens, fullMcpCost, listingCost, mcpNamesCost, toolCost } from '../../src/core/controller/tokens.ts'
-import { appendTable, keyParts, parseToml, removeTable, setKey, tableByPath } from '../../src/core/controller/toml.ts'
+import { appendTable, keyDefined, keyParts, parseToml, removeTable, setKey, tableByPath } from '../../src/core/controller/toml.ts'
 import { type Ai, type CreatedEntry, itemId } from '../../src/core/controller/types.ts'
 import { LEGACY_ROUTER_MARKER, ownLegacyEntries } from '../../src/core/controller/legacy.ts'
 
@@ -206,6 +206,19 @@ describe('Codex TOML', () => {
     expect(tableByPath(parseToml(without), ['mcp_servers', 'specialist-context'])).toBeUndefined()
     expect(without.trimEnd()).toBe(text.trimEnd())
     expect(appendTable('', ['a'], { x: true })).toBe('[a]\nx = true\n')
+  })
+
+  it('a key path defined as a header, an inline table or dotted keys counts as existing', () => {
+    const path = ['mcp_servers', 'specialist-context']
+    expect(keyDefined(parseToml(text), ['mcp_servers', 'blender'])).toBe(true)
+    expect(keyDefined(parseToml(text), ['mcp_servers', 'with space'])).toBe(true)
+    expect(keyDefined(parseToml(text), path)).toBe(false)
+    expect(keyDefined(parseToml('[mcp_servers]\n"specialist-context" = { command = "npx", args = ["x"] }\n'), path)).toBe(true)
+    expect(keyDefined(parseToml('[mcp_servers]\nspecialist-context.command = "npx"\n'), path)).toBe(true)
+    expect(keyDefined(parseToml('mcp_servers.specialist-context.command = "npx"\n[other]\n'), path)).toBe(true)
+    expect(keyDefined(parseToml('mcp_servers = { specialist-context = { command = "npx" } }\n'), path)).toBe(true)
+    expect(keyDefined(parseToml('[mcp_servers.specialist-context.env]\nA = "1"\n'), path)).toBe(true)
+    expect(keyDefined(parseToml('[mcp_servers]\nother = { command = "npx" }\n'), path)).toBe(false)
   })
 })
 
