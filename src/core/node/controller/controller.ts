@@ -11,7 +11,7 @@ import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, type Ai, type ContextItem, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, isProtected } from './adapter.ts'
-import { listFiles, readJson, readText, writeJson } from './files.ts'
+import { exists, listFiles, readJson, readText, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
@@ -232,8 +232,15 @@ export function createController(op: ControllerOptions = {}) {
     return m
   }
 
-  /** Makes sure the router (and the connector registration) is in the AI. Returns what it created. */
-  function ensureRouter(ai: Ai, { project = false }: { project?: boolean } = {}): string[] {
+  /**
+   * Makes sure the router (and the connector registration) is in the AI. Returns what it created. With `simulate`, it
+   * changes nothing and returns what it would create (the old-name entries of an older build are not looked at).
+   */
+  function ensureRouter(ai: Ai, { project = false, simulate = false }: { project?: boolean; simulate?: boolean } = {}): string[] {
+    if (simulate) {
+      const plan = adapters[ai].router({ project })
+      return [...(!plan.alreadyVisible && !exists(plan.file) ? [plan.file] : []), ...(plan.server ? [`${SERVER_NAME} (MCP)`] : [])]
+    }
     return lib.operation(() => ensureRouterNow(ai, { project }))
   }
 

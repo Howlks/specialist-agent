@@ -67,9 +67,10 @@ export async function library(ctl: Controller, rest: string[], flags: Flags): Pr
   if (action === 'list') return list(ctl, ais)
   if (action === 'router') {
     for (const ai of ais) {
-      const created = ctl.ensureRouter(ai, { project: !!flags.project })
+      const created = ctl.ensureRouter(ai, { project: !!flags.project, simulate: !!flags.simulate })
       say(created.length ? `  ${AI_NAME[ai]}: ${created.map(tilde).join(', ')}` : c.dim(`  ${AI_NAME[ai]}: ${t().lib.routerAlreadyThere}`))
     }
+    if (flags.simulate) say(c.dim(t().lib.simulation))
     return 0
   }
   if (!targets.length && !flags.all) throw new UsageError(t().lib.sayWhat(action, CLI))

@@ -215,6 +215,20 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.cursor', 'skills', 'cursor-web'))).toBe(false)
   })
 
+  it('library router --simulate lists what it would create and changes nothing', () => {
+    const home = makeHome()
+    const before = snapshot(home.root)
+    const r = run(home, 'library', 'router', '--simulate', '--ai', 'cursor')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('specialist-context-router')
+    expect(r.out).toContain('specialist-context (MCP)')
+    expect(r.out).toMatch(/dry run/)
+    // Not even the controller's own folder is touched.
+    expect(snapshot(home.root)).toEqual(before)
+    expect(run(home, 'biblioteca', 'roteador', '--simular', '--ia', 'cursor').out).toContain('specialist-context-router')
+    expect(existsSync(join(home.home, '.cursor', 'skills', 'specialist-context-router'))).toBe(false)
+  })
+
   it('library stores and returns by name, and pin holds for profiles', () => {
     const home = makeHome()
     const toml = readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')
