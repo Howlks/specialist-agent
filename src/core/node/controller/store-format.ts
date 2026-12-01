@@ -119,7 +119,14 @@ const profileStateToDisk = (e: ProfileState): Obj => ({ ativo: e.active, antes: 
 /** The manifest version this code reads and writes. */
 export const MANIFEST_VERSION = 1
 
-/** The disk manifest (already parsed, version checked by the caller) as the English type. Broken entries are dropped. */
+/** An entry of `guardados` or `criados` this code can decode: an object with a lever it knows. */
+const decodable = (e: unknown): e is Obj => isObj(e) && validLever(e.alavanca)
+
+/**
+ * The disk manifest (already parsed, version checked by the caller) as the English type. Entries it cannot decode
+ * (a lever it does not know) are not used, but are kept in `opaque` so a rewrite puts them back unchanged: another
+ * version of the manager may have written them, and dropping the record would orphan the library copy.
+ */
 export function manifestFromDisk(raw: Obj): Manifest {
   const profiles: Manifest['profiles'] = {}
   if (isObj(raw.perfis)) for (const [ai, e] of Object.entries(raw.perfis)) {
@@ -127,20 +134,24 @@ export function manifestFromDisk(raw: Obj): Manifest {
     if (state) profiles[ai as Ai] = state
   }
   const orders = isObj(raw.ordens) ? Object.fromEntries(Object.entries(raw.ordens).map(([k, v]) => [k, strings(v)])) : undefined
+  const stored: unknown[] = Array.isArray(raw.guardados) ? raw.guardados : []
+  const created: unknown[] = Array.isArray(raw.criados) ? raw.criados : []
+  const opaque = { stored: stored.filter((g) => !decodable(g)), created: created.filter((c) => !decodable(c)) }
   return {
     version: 1,
-    stored: (Array.isArray(raw.guardados) ? raw.guardados : []).filter((g): g is Obj => isObj(g) && validLever(g.alavanca)).map(storedFromDisk),
-    created: (Array.isArray(raw.criados) ? raw.criados : []).filter((c): c is Obj => isObj(c) && validLever(c.alavanca)).map(createdFromDisk),
+    stored: stored.filter(decodable).map(storedFromDisk),
+    created: created.filter(decodable).map(createdFromDisk),
     profiles,
     ...(orders ? { keyOrders: orders } : {}),
+    ...(opaque.stored.length || opaque.created.length ? { opaque } : {}),
   }
 }
 
 export function manifestToDisk(m: Manifest): Obj {
   return {
     versao: MANIFEST_VERSION,
-    guardados: m.stored.map(storedToDisk),
-    criados: m.created.map(createdToDisk),
+    guardados: [...m.stored.map(storedToDisk), ...(m.opaque?.stored ?? [])],
+    criados: [...m.created.map(createdToDisk), ...(m.opaque?.created ?? [])],
     perfis: Object.fromEntries(Object.entries(m.profiles).filter(([, e]) => e).map(([ai, e]) => [ai, profileStateToDisk(e!)])),
     ...(m.keyOrders ? { ordens: m.keyOrders } : {}),
   }

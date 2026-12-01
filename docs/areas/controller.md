@@ -16,7 +16,7 @@ The manager's controller reads and writes the same files, so their names, keys a
 - `perfis.json`: `{ versao: 1, fixos: [...], perfis: { <id>: { nome, descricao, palavras, categorias, itensCatalogo, incluir, excluir } } }`. Writing the pinned list keeps every other key the file had.
 - `controlador.json`: `{ automatico, desde, ultimaTroca, ultimaFalha }`. `mcp-medidas.json`: `{ <fingerprint>: { ferramentas, em } }`.
 - Default profile ids stay `video`, `web`, `dados`, `jogos`, `dev`, `terminal`, `local`, `reversa`. `data`, `games` and `reverse` are English aliases (a profile with that very id wins).
-- A manifest of another `versao` is never rewritten. Fields the code does not know are not kept when it rewrites the manifest.
+- A manifest of another `versao` is never rewritten. Fields the code does not know are not kept when it rewrites the manifest. A whole `guardados` or `criados` entry it cannot decode (a lever mode it does not know, for example one a later manager adds) is never used, and every rewrite puts it back unchanged, so its record and its library copy are not lost.
 - Names: this controller is `specialist-context` (npm package, command, MCP connector, plugin) and its router skill is `specialist-context-router`. The npm name `specialist-agent` belongs to the manager's CLI, and the manager creates its own router `specialist-roteador` and connector `specialist-agent`. Items with the old names are never stored (they belong to the manager or to an older build of this controller).
 
 ## Old names of an older build

@@ -134,6 +134,11 @@ export interface Manifest {
   profiles: Partial<Record<Ai, ProfileState>>
   /** The key order of the objects connectors left ("file#mcpServers"), so the way back keeps the file the same. */
   keyOrders?: Record<string, string[]>
+  /**
+   * Entries on disk this code cannot decode (for example a lever mode a later manager version added). They are never
+   * used, and a rewrite of the manifest puts them back unchanged, so their records and library copies are not lost.
+   */
+  opaque?: { stored: unknown[]; created: unknown[] }
 }
 
 export interface Profile {

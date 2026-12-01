@@ -182,6 +182,32 @@ describe('the shared home-folder files keep the format the manager reads', { tim
     expect(existsSync(join(original, 'SKILL.md'))).toBe(true)
     expect(json(join(root, 'biblioteca', 'manifesto.json'))).toMatchObject({ versao: 1, guardados: [], perfis: { claude: { ativo: 'web' } } })
   })
+
+  it('entries it cannot decode (a lever it does not know) are not used, and every rewrite keeps them unchanged', () => {
+    const { home, ctl } = fresh()
+    const root = join(home.home, '.specialist-agent')
+    const manifestFile = join(root, 'biblioteca', 'manifesto.json')
+    const copy = join(root, 'biblioteca', 'claude', 'skill', 'future-skill')
+    write(join(copy, 'SKILL.md'), '---\nname: future-skill\ndescription: Stored by a later manager\n---\n')
+    const unknownStored = { id: 'claude:skill:future-skill', ia: 'claude', tipo: 'skill', nome: 'future-skill', descricao: 'Later', tags: [], tokens: 9, alavanca: { modo: 'nuvem', destino: 'x' }, para: copy, em: '2026-11-01T00:00:00.000Z' }
+    const unknownCreated = { ia: 'cursor', alavanca: { modo: 'nuvem', destino: 'y' }, valor: 1 }
+    write(manifestFile, { versao: 1, guardados: [unknownStored], criados: [unknownCreated], perfis: {} })
+    // Not used: the item is not in the library listing and no lever runs for it.
+    expect(ctl.library.read().stored).toEqual([])
+    expect(ctl.library.read().created).toEqual([])
+    // Storing, returning and a profile state rewrite the manifest: the entries stay, as they were.
+    ctl.store(['frontend-ui'], { ai: 'claude' })
+    let m = json(manifestFile)
+    expect(m.guardados).toContainEqual(unknownStored)
+    expect(m.criados).toContainEqual(unknownCreated)
+    expect(m.guardados.some((g: { nome: string }) => g.nome === 'frontend-ui')).toBe(true)
+    ctl.unstore(['frontend-ui'], { ai: 'claude' })
+    ctl.library.setProfile('claude', { active: 'web', before: [], at: '2026-11-09T12:00:00.000Z' })
+    m = json(manifestFile)
+    expect(m.guardados).toEqual([unknownStored])
+    expect(m.criados).toEqual([unknownCreated])
+    expect(existsSync(join(copy, 'SKILL.md'))).toBe(true)
+  })
 })
 
 describe('profiles: turn on, turn off and restore', { timeout: 30000 }, () => {
