@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createController } from '../../src/core/node/controller/controller.ts'
-import { snapshot, makeHome } from '../core/fake-home.ts'
+import { snapshot, makeHome, write } from '../core/fake-home.ts'
 import { checkFlags, parseArgs, UsageError, COMMANDS } from '../../src/cli/args.ts'
 import { aiOfClient, parseAi } from '../../src/cli/controller.ts'
 import { handleMessage } from '../../src/cli/mcp/server.ts'
@@ -159,6 +159,19 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(only.out).toContain('Codex')
     expect(only.out).not.toContain('Cursor  ')
     expect(run(home, 'context', 'x').code).toBe(1)
+  })
+
+  it('a plugin with a connector not measured yet shows its cost with ~', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'srv')
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'srv', description: 'Server plugin' })
+    write(join(root, '.mcp.json'), { mcpServers: { srv: { command: 'npx', args: ['srv-mcp'] } } })
+    const installed = join(home.home, '.claude', 'plugins', 'installed_plugins.json')
+    const data = JSON.parse(readFileSync(installed, 'utf8'))
+    data.plugins['srv@mkt'] = [{ scope: 'user', installPath: root }]
+    write(installed, data)
+    const line = run(home, 'context', '--ai', 'claude', '--all').out.split('\n').find((l) => l.includes('srv@mkt'))
+    expect(line).toMatch(/~\d/)
   })
 
   it('profile turns on and off, and --restore leaves everything as before', () => {

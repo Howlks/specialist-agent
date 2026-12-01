@@ -81,7 +81,8 @@ export async function context(ctl: Controller, flags: Flags): Promise<number> {
   }
   say()
   say(c.dim(`  ${x.profilesPerTask(CLI)}`))
-  if (!flags.measure && summaries.some((r) => r.items.some((i) => i.estimated && i.enabled))) say(c.dim(`  ${x.realCost(CLI)}`))
+  // Only the AI's own servers are measured: a plugin's connector keeps its estimate, so it does not call for --measure.
+  if (!flags.measure && summaries.some((r) => r.items.some((i) => i.kind === 'mcp' && i.estimated && i.enabled))) say(c.dim(`  ${x.realCost(CLI)}`))
   say()
   return 0
 }

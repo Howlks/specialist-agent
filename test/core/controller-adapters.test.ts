@@ -230,7 +230,20 @@ describe('MCP servers a Claude Code plugin declares', { timeout: 30000 }, () => 
     expect(Object.keys(pluginServers(root, readJsonFile(join(root, '.claude-plugin', 'plugin.json')).mcpServers)).sort()).toEqual(['flat', 'fromPath', 'inline'])
     write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'servers@mkt': [{ scope: 'user', installPath: root }] } })
     const plugin = byId(createClaudeAdapter({ home: home.home, project: null, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:plugin:servers@mkt']!
-    // Three unmeasured servers, each counted at the full estimate.
+    // Three unmeasured servers, each counted at the full estimate, and the plugin says its cost is an estimate.
     expect(plugin.tokens).toBe(3 * UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
+    expect(plugin.estimated).toBe(true)
+  })
+
+  it('a plugin whose connectors are all measured, or that has none, is not an estimate', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'measured')
+    const config = { command: 'npx', args: ['measured-mcp'] }
+    write(join(root, '.mcp.json'), { mcpServers: { m: config } })
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'measured' })
+    write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'measured@mkt': [{ scope: 'user', installPath: root }], 'vid@mkt': [{ scope: 'user', installPath: join(home.cache, 'vid') }] } })
+    const items = byId(createClaudeAdapter({ home: home.home, project: null, env: {}, os: 'linux' }).inventory({ [fingerprint(config)]: { tools, at: '2026-11-09' } }))
+    expect(items['claude:plugin:measured@mkt']!.estimated).toBeFalsy()
+    expect(items['claude:plugin:vid@mkt']!.estimated).toBeFalsy()
   })
 })

@@ -99,7 +99,8 @@ export function createClaudeAdapter(env: Environment): Adapter {
         const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
         const parts = pluginParts(id, root)
         const mcp = pluginServers(root, manifest.mcpServers)
-        const mcpCost = Object.entries(mcp || {}).reduce((s, [n, c]) => s + mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements).tokens, 0)
+        const servers = Object.entries(mcp || {}).map(([n, c]) => mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements))
+        const mcpCost = servers.reduce((s, x) => s + x.tokens, 0)
         const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
         const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks
         const prot = isProtected('plugin', id)
@@ -115,6 +116,8 @@ export function createClaudeAdapter(env: Environment): Adapter {
           enabled,
           tokens: enabled ? cost : 0,
           cost,
+          // A connector of the plugin not measured yet: its part of the cost is the estimate.
+          ...(servers.some((x) => x.estimated) ? { estimated: true } : {}),
           tags: [],
           manageable: user && !prot,
           reason: prot ? t().reason.connector : user ? (hasHooks ? t().reason.hasHooks : undefined) : t().reason.projectPlugin,
