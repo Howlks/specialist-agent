@@ -136,11 +136,15 @@ describe('MCP connector: find, load and activate a profile', { timeout: 30000 },
     expect(profile.enabled).toContain('claude:skill:remotion-video')
     expect(profile.stored).toBeGreaterThan(0)
     expect(profile.savings).toBeDefined()
-    expect(profile.command).toBe('specialist-context profile video')
+    expect(profile.command).toBe('specialist-context profile video --ai claude')
     expect(profile.confirmed).toBeUndefined()
     // "confirmed: true" does not exist: the AI does not confirm for the person.
     const tried = await call('activate_profile', { name: 'video', confirmed: true })
-    expect(tried.command).toBe('specialist-context profile video')
+    expect(tried.command).toBe('specialist-context profile video --ai claude')
+    // The command carries the AI that asked: a Cursor preview is applied to Cursor.
+    await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'cursor-vscode' } } }, tools, 'v1', options)
+    expect((await call('activate_profile', { name: 'web' })).command).toBe('specialist-context profile web --ai cursor')
+    await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } }, tools, 'v1', options)
     expect(snap()).toEqual(beforeProfile)
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video', 'SKILL.md'))).toBe(false)
     expect(existsSync(join(home.home, '.claude', 'skills', 'frontend-ui', 'SKILL.md'))).toBe(true)

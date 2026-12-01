@@ -317,7 +317,7 @@ describe('activate_profile in the MCP connector', { timeout: 60000 }, () => {
     const call = await connector(ctl)
     const before = snapshot(home.root)
     const simulated = await call('video')
-    expect(simulated.command).toBe('specialist-context profile video')
+    expect(simulated.command).toBe('specialist-context profile video --ai claude')
     expect(simulated.applied).toBeUndefined()
     expect(snapshot(home.root)).toEqual(before)
 
@@ -335,7 +335,7 @@ describe('activate_profile in the MCP connector', { timeout: 60000 }, () => {
     // another switch within the 10 minutes: only simulates, with the notice
     const early = await call('web')
     expect(early.applied).toBeUndefined()
-    expect(early.command).toBe('specialist-context profile web')
+    expect(early.command).toBe('specialist-context profile web --ai claude')
     expect(early.notice).toMatch(/10 minutes/)
     expect(active(home)).toBe('video')
     // the profile that is already active is not applied again
