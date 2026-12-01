@@ -33,11 +33,26 @@ export const isOwnLegacyRouter = (c: CreatedEntry): boolean => isLegacyRouterEnt
 
 /**
  * The created entries, among all of them, that an older build of this controller made: its old routers (by the
- * marker) and, when at least one of them is in the manifest, the old connector registrations (the two were always
- * created together). With no own old router recorded, nothing is legacy: the entries belong to the manager.
+ * marker) and the old connector registrations that go with them. Both controllers append to `criados` and create the
+ * router before the connector, so a connector entry is this controller's only when it comes after one of its marked
+ * routers and either:
+ * - its AI has that marked router of its own; or
+ * - its AI has no old router entry at all (the old build skipped the router because a marked router in a folder the
+ *   AI also reads was already visible) and the manager has no old router recorded anywhere (otherwise the manager's
+ *   router could have made it visible, and the entry may be the manager's).
+ * With no own old router recorded, nothing is legacy: the entries belong to the manager. Known limit: when the
+ * manager's router was itself made visible by this controller's marked router, the manager's connector entry for that
+ * AI looks exactly like this controller's and goes too (that router goes anyway, so the manager recreates both).
  */
 export function ownLegacyEntries(created: readonly CreatedEntry[]): CreatedEntry[] {
-  const routers = created.filter(isOwnLegacyRouter)
-  if (!routers.length) return []
-  return created.filter((c) => routers.includes(c) || isLegacyServerEntry(c))
+  const firstMarked = created.findIndex(isOwnLegacyRouter)
+  if (firstMarked < 0) return []
+  const managerRouter = created.some((c) => isLegacyRouterEntry(c) && !isOwnLegacyRouter(c))
+  const markedBefore = (ai: string, i: number) => created.slice(0, i).some((c) => c.ai === ai && isOwnLegacyRouter(c))
+  const hasRouter = (ai: string) => created.some((c) => c.ai === ai && isLegacyRouterEntry(c))
+  return created.filter((c, i) => {
+    if (isOwnLegacyRouter(c)) return true
+    if (!isLegacyServerEntry(c) || i < firstMarked) return false
+    return markedBefore(c.ai, i) || (!hasRouter(c.ai) && !managerRouter)
+  })
 }

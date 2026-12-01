@@ -756,6 +756,28 @@ describe('entries of an older build under the old names (specialist-roteador, sp
     expect(() => ctl.store(['specialist-roteador'], { ai: 'claude' })).toThrow(/Could not find/)
   })
 
+  it('with an old router of the manager recorded too, a connector of an AI without its own router stays', () => {
+    const { home, ctl } = fresh()
+    const f = withLegacy(home)
+    // The manager's old router for Codex (no automatic-mode sentence), recorded first: Cursor also reads ~/.agents/skills.
+    const managerRouter = join(home.home, '.agents', 'skills', 'specialist-roteador', 'SKILL.md')
+    write(managerRouter, oldRouter(false))
+    const manifestFile = join(home.home, '.specialist-agent', 'biblioteca', 'manifesto.json')
+    const m = json(manifestFile)
+    m.criados.unshift({ ia: 'codex', alavanca: { modo: 'arquivo', caminho: managerRouter }, valor: oldRouter(false) })
+    write(manifestFile, m)
+    ctl.store(['frontend-ui'], { ai: 'claude' })
+    // This controller's old Claude Code router and connector go.
+    expect(existsSync(f.routerFile)).toBe(false)
+    expect(json(f.claudeJson).mcpServers['specialist-agent']).toBeUndefined()
+    // The Cursor and Codex connectors may be the manager's: they stay, with their records, and so does its router.
+    expect(json(f.cursorJson).mcpServers['specialist-agent']).toEqual(OLD_CURSOR)
+    expect(parseToml(readFileSync(f.toml, 'utf8')).some((x) => x.path.join('.') === 'mcp_servers.specialist-agent')).toBe(true)
+    expect(readFileSync(managerRouter, 'utf8')).toBe(oldRouter(false))
+    const left = ctl.library.read().created.filter((c) => /"specialist-agent"|specialist-roteador/.test(JSON.stringify(c.lever)))
+    expect(left.map((c) => c.ai).sort()).toEqual(['codex', 'codex', 'cursor'])
+  })
+
   it('an old entry the person changed afterwards stays as it is', () => {
     const { home, ctl } = fresh()
     const edited = { command: 'npx', args: ['-y', 'specialist-agent', 'mcp', '--compacto', '--extra'] }

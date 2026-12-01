@@ -8,7 +8,8 @@ import { createIndex, search, stem, terms } from '../../src/core/controller/rank
 import { ROUTER_DESCRIPTION, routerRule, routerSkill } from '../../src/core/controller/router.ts'
 import { estimateTokens, formatTokens, fullMcpCost, listingCost, mcpNamesCost, toolCost } from '../../src/core/controller/tokens.ts'
 import { appendTable, keyParts, parseToml, removeTable, setKey, tableByPath } from '../../src/core/controller/toml.ts'
-import { itemId } from '../../src/core/controller/types.ts'
+import { type Ai, type CreatedEntry, itemId } from '../../src/core/controller/types.ts'
+import { LEGACY_ROUTER_MARKER, ownLegacyEntries } from '../../src/core/controller/legacy.ts'
 
 import { catalog } from './fake-catalog.ts'
 
@@ -301,5 +302,34 @@ describe('a server description without secrets (R16)', () => {
     expect(descriptionWithoutSecrets('https://h.io/mcp?api_key=SEC')).toBe('https://h.io')
     expect(descriptionWithoutSecrets('docker run -e KEY=SEC image')).toBe('docker')
     for (const fresh of ['npx package@1', 'https://h.io', 'docker', 'pnpm dlx package', 'node', '']) expect(descriptionWithoutSecrets(fresh)).toBe(fresh)
+  })
+})
+
+describe('which old-name entries an older build of this controller created', () => {
+  const marked = `# router\n\n${LEGACY_ROUTER_MARKER} and tells how to undo it.\n`
+  const router = (ai: Ai, dir: string, own: boolean): CreatedEntry => ({ ai, lever: { mode: 'file', path: `/h/${dir}/skills/specialist-roteador/SKILL.md` }, value: own ? marked : '# router\n' })
+  const server = (ai: Ai): CreatedEntry =>
+    ai === 'codex'
+      ? { ai, lever: { mode: 'toml', file: '/h/.codex/config.toml', table: ['mcp_servers', 'specialist-agent'] }, value: {} }
+      : { ai, lever: { mode: 'json', file: `/h/${ai}.json`, key: ['mcpServers', 'specialist-agent'] }, value: {} }
+
+  it('its marked routers and the connectors of its AIs and of the AIs that saw its router', () => {
+    const created = [router('claude', '.claude', true), server('claude'), server('cursor'), server('codex')]
+    expect(ownLegacyEntries(created)).toEqual(created)
+  })
+
+  it('a connector of an AI without its own router stays when the manager has an old router too: it may belong to the manager', () => {
+    const managerRouter = router('codex', '.agents', false)
+    const created = [managerRouter, server('codex'), router('claude', '.claude', true), server('claude'), server('cursor')]
+    expect(ownLegacyEntries(created)).toEqual([created[2], created[3]])
+  })
+
+  it('a connector recorded before any marked router does not belong to this controller', () => {
+    const created = [server('cursor'), router('claude', '.claude', true), server('claude')]
+    expect(ownLegacyEntries(created)).toEqual([created[1], created[2]])
+  })
+
+  it('with no marked router, nothing is legacy', () => {
+    expect(ownLegacyEntries([router('claude', '.claude', false), server('claude'), server('cursor')])).toEqual([])
   })
 })
