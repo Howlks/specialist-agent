@@ -1,9 +1,10 @@
 // Automatic mode: the state lives in ~/.specialist-agent/controlador.json. Off is the default, and a file that cannot
 // be read counts as off: when in doubt, the controller only suggests and never changes anything by itself.
-import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AUTO_COOLDOWN_MIN } from '../../controller/hook.ts'
 import { readJson, writeJson } from './files.ts'
+import { remove } from './remove.ts'
 import { type AutoState, autoStateFromDisk, autoStateToDisk } from './store-format.ts'
 
 export type { AutoState }
@@ -59,7 +60,7 @@ export function withLock<T>(root: string, fn: () => T): { done: T } | null {
       }
       if (!stale || attempt === 1) return null
       try {
-        rmSync(file, { force: true })
+        remove(file)
       } catch {
         return null
       }
@@ -69,7 +70,7 @@ export function withLock<T>(root: string, fn: () => T): { done: T } | null {
     return { done: fn() }
   } finally {
     try {
-      rmSync(file, { force: true })
+      remove(file)
     } catch {
       // a stale lock goes away by itself after STALE_LOCK_MS
     }

@@ -4,7 +4,7 @@ import { PORTABLE_HOOK_COMMAND } from '../../controller/hook.ts'
 import { LEGACY_SERVER_NAME, SERVER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import type { Environment } from './adapter.ts'
-import { FileError, readConfigJson, readJson } from './files.ts'
+import { FileError, readConfigJson, readJson, readTextStrict } from './files.ts'
 import { writeJsonLike } from './library.ts'
 import { claudePaths } from './claude.ts'
 
@@ -63,7 +63,9 @@ export function hookState(env: Environment): HookState {
  */
 export function setHook(env: Environment, on: boolean): boolean {
   const file = claudePaths(env).settings
-  const settings = readConfigJson(file)
+  // Claude Code writes settings.json too: the write checks the file is still the text read here.
+  const text = readTextStrict(file)
+  const settings = readConfigJson(file, text)
   const current = has(settings, isCurrent)
   const legacy = has(settings, isLegacy)
   if (on ? current && !legacy : !current && !legacy) return false
@@ -82,6 +84,6 @@ export function setHook(env: Environment, on: boolean): boolean {
   else delete all.UserPromptSubmit
   if (Object.keys(all).length) settings.hooks = all
   else delete settings.hooks
-  writeJsonLike(file, settings, new Set())
+  writeJsonLike(file, settings, new Set(), { expected: text })
   return true
 }

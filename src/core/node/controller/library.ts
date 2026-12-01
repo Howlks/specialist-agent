@@ -1,7 +1,7 @@
 // The library (~/.specialist-agent/biblioteca): what leaves the context comes here, never to the trash. The manifest
 // keeps each item's way back, what the controller created (router and connector) and the state before the first
 // profile, for restoring. Folder and file names are shared with the manager's controller.
-import { rmdirSync, rmSync } from 'node:fs'
+import { rmdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
 import { ownLegacyEntries } from '../../controller/legacy.ts'
@@ -9,7 +9,8 @@ import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { appendTable, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
-import { type OperationBackups, FileError, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
+import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
+import { remove } from './remove.ts'
 import { MANIFEST_VERSION, manifestFromDisk, manifestToDisk } from './store-format.ts'
 
 type Obj = Record<string, unknown>
@@ -45,14 +46,21 @@ function removeAt(o: Obj, key: readonly string[]): void {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-/** Writes the JSON with the indentation, line break and end of file it already had, keeping the .sa-bak copy. */
-export function writeJsonLike(file: string, data: unknown, backups: OperationBackups): void {
-  const before = readText(file)
+/** The JSON with the indentation, line break and end of file the previous text already had (null: a new file). */
+function jsonLike(before: string | null, data: unknown): string {
   const eol = before?.includes('\r\n') ? '\r\n' : '\n'
   const indent = (before && /\n([ \t]+)\S/.exec(before)?.[1]) || '  '
   const end = before === null || /\n$/.test(before) ? eol : ''
   const text = JSON.stringify(data, null, indent)
-  writeConfig(file, (eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text) + end, backups)
+  return (eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text) + end
+}
+
+/**
+ * Writes the JSON with the indentation, line break and end of file it already had, keeping the .sa-bak copy. With
+ * `expected` (the text that was read), a file another program rewrote in the meantime is not touched.
+ */
+export function writeJsonLike(file: string, data: unknown, backups: OperationBackups, { expected }: { expected?: string | null } = {}): void {
+  writeConfig(file, jsonLike(expected !== undefined ? expected : readText(file), data), backups, expected !== undefined ? { expected } : {})
 }
 
 export class LibraryError extends Error {
@@ -89,6 +97,42 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     }
   }
 
+  // The text of each configuration file of another tool, as it was read. Writing checks that the file is still that:
+  // if another program (Claude Code, for example) wrote to it in the meantime, the change stops without overwriting.
+  const readTexts = new Map<string, string | null>()
+  function readTextOf(f: string): string | null {
+    const text = readTextStrict(f)
+    readTexts.set(f, text)
+    return text
+  }
+  function readConfig(f: string): Obj {
+    return readConfigJson(f, readTextOf(f))
+  }
+  /** Writes the configuration file, with the .sa-bak copy, only if it still has the text that was read. */
+  function writeCfg(f: string, text: string): void {
+    writeConfig(f, text, backups, readTexts.has(f) ? { expected: readTexts.get(f) } : {})
+    readTexts.set(f, text)
+  }
+  /** Deletes a configuration file the controller created and emptied, only if it still has the text that was read. */
+  function removeCfg(f: string): void {
+    checkUnchanged(f, readTexts.get(f) ?? null)
+    remove(f)
+    readTexts.set(f, null)
+  }
+  /** The same, for JSON: keeps the indentation, line break and end of file it had when it was read. */
+  function writeCfgJson(f: string, data: unknown): void {
+    writeCfg(f, jsonLike(readTexts.has(f) ? readTexts.get(f)! : readText(f), data))
+  }
+  /** Runs `fn`; if it fails, undoes what came before and lets the error go up. */
+  function orUndo(fn: () => void, undo: () => void): void {
+    try {
+      fn()
+    } catch (e) {
+      undo()
+      throw e
+    }
+  }
+
   // A server description written before with the whole line (which could carry a secret) is replaced on reading.
   const clean = (m: Manifest): Manifest => ({ ...m, stored: m.stored.map((g) => (g.kind === 'mcp' ? { ...g, description: descriptionWithoutSecrets(g.description) } : g)) })
 
@@ -117,7 +161,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   /**
    * Takes the item out of the context. First it notes it in the manifest, then it moves: if it stops in the middle,
    * the item is in both places (the way back says it already exists) and never vanishes. If the change fails, the
-   * note goes away.
+   * note goes away, except when the item is already whole in the library and only the source did not go
+   * (SourceLeftError): then the note stays, or the copy would have no record.
    */
   function store(item: ContextItem): StoredItem {
     const l = item.lever
@@ -136,7 +181,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         break
       }
       case 'json': {
-        const data = readConfigJson(l.file)
+        const data = readConfig(l.file)
         const value = getAt(data, l.key)
         if (value === undefined) throw new LibraryError(t().err.keyNotFound(l.key.join('.'), l.file))
         const target = freePath(join(folder, item.ai, KIND_SEGMENT[item.kind], safeName(item.name) + '.json'))
@@ -146,25 +191,26 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         act = () => {
           writeJson(target, value, { mode: 0o600 })
           removeAt(data, l.key)
-          writeJsonLike(l.file, data, backups)
+          // If the configuration cannot be written (another program changed it), the library copy goes too.
+          orUndo(() => writeCfgJson(l.file, data), () => remove(target))
         }
         break
       }
       case 'toml': {
-        const text = readTextStrict(l.file) || ''
+        const text = readTextOf(l.file) || ''
         const table = tableByPath(parseToml(text), l.table)
         const next = table ? setKey(text, l.table, 'enabled', 'false') : null
         if (!table || next === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
         previous = table.values.enabled ?? null
-        act = () => writeConfig(l.file, next, backups)
+        act = () => writeCfg(l.file, next)
         break
       }
       case 'flag': {
-        const data = readConfigJson(l.file)
+        const data = readConfig(l.file)
         previous = getAt(data, l.key) ?? null
         act = () => {
           setAt(data, l.key, false)
-          writeJsonLike(l.file, data, backups)
+          writeCfgJson(l.file, data)
         }
         break
       }
@@ -196,6 +242,9 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     try {
       act()
     } catch (e) {
+      // The item is whole in the library and only part of the source is left: the note stays. The error goes up
+      // and says what to delete by hand.
+      if (e instanceof SourceLeftError) throw e
       change((m) => {
         m.stored = m.stored.filter((x) => !(x.id === g.id && x.at === g.at && x.storedPath === g.storedPath))
         if (ordersBefore) m.keyOrders = ordersBefore
@@ -210,38 +259,45 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   function unstore(g: StoredItem): void {
     const l = g.lever
     readStrict()
+    // The item came back whole, but part of the library copy did not go: the note goes anyway and the error goes up at the end.
+    let leftover: SourceLeftError | null = null
     switch (l.mode) {
       case 'file':
         if (exists(l.path)) throw new LibraryError(t().err.anotherExists(l.path, String(g.storedPath)))
         if (!g.storedPath || !exists(g.storedPath)) throw new LibraryError(t().err.goneFromLibrary(String(g.storedPath)))
-        move(g.storedPath, l.path)
+        try {
+          move(g.storedPath, l.path)
+        } catch (e) {
+          if (!(e instanceof SourceLeftError)) throw e
+          leftover = e
+        }
         break
       case 'json': {
-        const data = readConfigJson(l.file)
+        const data = readConfig(l.file)
         if (getAt(data, l.key) !== undefined) throw new LibraryError(t().err.keyExists(l.key.join('.'), l.file, String(g.storedPath)))
         const value = g.storedPath ? readJson<unknown>(g.storedPath, undefined) : undefined
         if (value === undefined) throw new LibraryError(t().err.goneFromLibrary(String(g.storedPath)))
         setAt(data, l.key, value)
         const order = read().keyOrders?.[orderKey(l.file, l.key.slice(0, -1))]
         if (order) reorder(getAt(data, l.key.slice(0, -1)), order)
-        writeJsonLike(l.file, data, backups)
+        writeCfgJson(l.file, data)
         // The copy belongs to the controller: after putting it back, it goes.
-        rmSync(g.storedPath!, { force: true })
+        remove(g.storedPath!)
         break
       }
       case 'toml': {
-        const text = readTextStrict(l.file)
+        const text = readTextOf(l.file)
         const previous = g.previous === null || g.previous === undefined ? null : String(g.previous)
         const next = text === null ? null : setKey(text, l.table, 'enabled', previous)
         // If the person took the server out of the file in the meantime, there is nothing to put back.
-        if (next !== null) writeConfig(l.file, next, backups)
+        if (next !== null) writeCfg(l.file, next)
         break
       }
       case 'flag': {
-        const data = readConfigJson(l.file)
+        const data = readConfig(l.file)
         if (g.previous === null || g.previous === undefined) removeAt(data, l.key)
         else setAt(data, l.key, g.previous)
-        writeJsonLike(l.file, data, backups)
+        writeCfgJson(l.file, data)
         break
       }
     }
@@ -254,6 +310,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         if (!Object.keys(m.keyOrders).length) delete m.keyOrders
       }
     })
+    if (leftover) throw leftover
   }
 
   /** Creates the router or the connector registration, if it does not exist yet. Returns false when it already existed. */
@@ -267,18 +324,18 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         writeText(l.path, String(c.value))
         break
       case 'json': {
-        const data = readConfigJson(l.file)
+        const data = readConfig(l.file)
         if (getAt(data, l.key) !== undefined) return false
         entry.newlyCreated = { file: !exists(l.file), parent: getAt(data, l.key.slice(0, -1)) === undefined }
         setAt(data, l.key, c.value)
-        writeJsonLike(l.file, data, backups)
+        writeCfgJson(l.file, data)
         break
       }
       case 'toml': {
-        const text = readTextStrict(l.file)
+        const text = readTextOf(l.file)
         if (tableByPath(parseToml(text || ''), l.table)) return false
         entry.newlyCreated = { file: text === null, parent: false }
-        writeConfig(l.file, appendTable(text || '', l.table, c.value as Record<string, string | string[]>), backups)
+        writeCfg(l.file, appendTable(text || '', l.table, c.value as Record<string, string | string[]>))
         break
       }
       default:
@@ -298,19 +355,19 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     const c = m.created.find((x) => x.ai === ai && x.lever.mode === l.mode && ('key' in l ? 'key' in x.lever && same(x.lever.key, l.key) && x.lever.file === l.file : 'table' in l && 'table' in x.lever && same(x.lever.table, l.table) && x.lever.file === l.file))
     if (!c || same(c.value, registration.value)) return false
     if (l.mode === 'json') {
-      const data = readConfigJson(l.file)
+      const data = readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
       setAt(data, l.key, registration.value)
-      writeJsonLike(l.file, data, backups)
+      writeCfgJson(l.file, data)
     } else if (l.mode === 'toml') {
-      const text = readTextStrict(l.file)
+      const text = readTextOf(l.file)
       const table = text === null ? undefined : tableByPath(parseToml(text), l.table)
       const before = c.value as Obj
       if (!table || text === null || !same(table.values.command, before.command) || !same(table.values.args, before.args)) return false
       const list = JSON.stringify(registration.value.args).replace(/","/g, '", "')
       const next = setKey(setKey(text, l.table, 'command', JSON.stringify(registration.value.command)) ?? text, l.table, 'args', list)
       if (next === null) return false
-      writeConfig(l.file, next, backups)
+      writeCfg(l.file, next)
     } else return false
     change((mm) => {
       const x = mm.created.find((y) => y.ai === ai && same(y.lever, c.lever))
@@ -319,12 +376,17 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return true
   }
 
-  /** Checks that every file the controller created for this AI can be read. One that cannot throws, with nothing changed. */
-  function checkCreated(ai: Ai): void {
-    for (const c of readStrict().created.filter((x) => x.ai === ai)) {
+  /** Checks that every file in these created entries can be read. One that cannot throws, with nothing changed. */
+  function checkReadable(entries: readonly CreatedEntry[]): void {
+    for (const c of entries) {
       if (c.lever.mode === 'json' || c.lever.mode === 'flag') readConfigJson(c.lever.file)
       else if (c.lever.mode === 'toml') readTextStrict(c.lever.file)
     }
+  }
+
+  /** Checks that every file the controller created for this AI can be read. One that cannot throws, with nothing changed. */
+  function checkCreated(ai: Ai): void {
+    checkReadable(readStrict().created.filter((x) => x.ai === ai))
   }
 
   /** Removes one created entry if its content is still what was created. Returns whether it went. */
@@ -332,7 +394,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     const l = c.lever
     if (l.mode === 'file') {
       if (readText(l.path) !== String(c.value)) return false
-      rmSync(l.path, { force: true })
+      remove(l.path)
       if ([ROUTER_NAME, LEGACY_ROUTER_NAME].includes(basename(dirname(l.path)))) {
         try {
           rmdirSync(dirname(l.path))
@@ -343,22 +405,22 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       return true
     }
     if (l.mode === 'json') {
-      const data = readConfigJson(l.file)
+      const data = readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
       removeAt(data, l.key)
       const parent = l.key.slice(0, -1)
       if (c.newlyCreated?.parent && parent.length && !Object.keys((getAt(data, parent) as Obj) || {}).length) removeAt(data, parent)
-      if (c.newlyCreated?.file && !Object.keys(data).length) rmSync(l.file, { force: true })
-      else writeJsonLike(l.file, data, backups)
+      if (c.newlyCreated?.file && !Object.keys(data).length) removeCfg(l.file)
+      else writeCfgJson(l.file, data)
       return true
     }
     if (l.mode === 'toml') {
-      const text = readTextStrict(l.file) || ''
+      const text = readTextOf(l.file) || ''
       const table = tableByPath(parseToml(text), l.table)
       const next = table && table.values.command === (c.value as Obj).command ? removeTable(text, l.table) : null
       if (next === null) return false
-      if (c.newlyCreated?.file && !next.trim()) rmSync(l.file, { force: true })
-      else writeConfig(l.file, next, backups)
+      if (c.newlyCreated?.file && !next.trim()) removeCfg(l.file)
+      else writeCfg(l.file, next)
       return true
     }
     return false
@@ -383,8 +445,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   function removeLegacy(): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
     const legacy = ownLegacyEntries(readStrict().created)
     if (!legacy.length) return []
-    for (const c of legacy) if (c.lever.mode === 'json' || c.lever.mode === 'flag') readConfigJson(c.lever.file)
-    else if (c.lever.mode === 'toml') readTextStrict(c.lever.file)
+    checkReadable(legacy)
     const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c) }))
     change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
     return out

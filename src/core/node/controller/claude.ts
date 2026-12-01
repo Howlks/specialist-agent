@@ -9,6 +9,7 @@ import { t } from '../../texts.ts'
 import { KIND_SEGMENT, type ContextItem, type PluginPart } from '../../controller/types.ts'
 import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, isProtected, itemId, markdownsIn, mcpItem, mcpItemsFromJson, routerIn, serverCommand, skillsIn } from './adapter.ts'
 import { exists, listFiles, listFolders, readJson, readText } from './files.ts'
+import { pluginServers } from './plugin-servers.ts'
 
 interface ClaudeJson {
   mcpServers?: Record<string, McpConfig>
@@ -95,9 +96,9 @@ export function createClaudeAdapter(env: Environment): Adapter {
         if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
         const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
         const root = r.installPath
-        const manifest = readJson<{ description?: string; mcpServers?: Record<string, McpConfig>; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
+        const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
         const parts = pluginParts(id, root)
-        const mcp = readJson<{ mcpServers?: Record<string, McpConfig> }>(join(root, '.mcp.json'), {}).mcpServers || (typeof manifest.mcpServers === 'object' ? manifest.mcpServers : {})
+        const mcp = pluginServers(root, manifest.mcpServers)
         const mcpCost = Object.entries(mcp || {}).reduce((s, [n, c]) => s + mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements).tokens, 0)
         const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
         const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks

@@ -211,6 +211,10 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')).toBe(toml)
     expect(run(home, 'library', 'store').code).toBe(1)
     expect(run(home, 'library', 'play').code).toBe(1)
+    // --project only works with library router: anywhere else it would be dropped without a word.
+    const project = run(home, 'library', 'store', 'blender', '--project')
+    expect(project.code).toBe(1)
+    expect(project.err).toContain('--project only works with specialist-context library router')
     expect(run(home, 'profile', 'pin', 'caveman').out).toContain('caveman')
     run(home, 'profile', 'data')
     expect(existsSync(join(home.home, '.claude', 'skills', 'caveman', 'SKILL.md'))).toBe(true)

@@ -1,7 +1,9 @@
-// Controller files: JSON and text written atomically, moving without deleting and listing folders.
-import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+// Controller files: JSON and text written atomically and durably, moving without deleting and listing folders.
+import { chmodSync, closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { t } from '../../texts.ts'
+import { copyTree, fsyncFolder } from './copy.ts'
+import { remove } from './remove.ts'
 
 export function readText(file: string): string | null {
   try {
@@ -46,14 +48,15 @@ export function readTextStrict(file: string): string | null {
 /**
  * The JSON of a configuration file that is about to be rewritten. Absent counts as empty ({}). A read error, JSON that
  * JSON.parse rejects (comments and trailing commas included) and a top level that is not an object stop with the path
- * in the error: rewriting from a default would erase the person's configuration.
+ * in the error: rewriting from a default would erase the person's configuration. With `text`, it uses the text
+ * already read (null: absent).
  */
-export function readConfigJson(file: string): Record<string, unknown> {
-  const text = readTextStrict(file)
-  if (text === null) return {}
+export function readConfigJson(file: string, text?: string | null): Record<string, unknown> {
+  const s = text === undefined ? readTextStrict(file) : text
+  if (s === null) return {}
   let data: unknown
   try {
-    data = JSON.parse(stripBom(text))
+    data = JSON.parse(stripBom(s))
   } catch (e) {
     throw new FileError(t().err.invalidJson(file, (e as Error).message))
   }
@@ -71,14 +74,64 @@ function modeOf(file: string): number | null {
   }
 }
 
-/** Writes to a temporary file and renames it: never leaves the file half written. Keeps the file's mode (or uses the one asked). */
-export function writeText(file: string, text: string, { mode }: { mode?: number } = {}): void {
+export interface WriteOptions {
+  mode?: number
+  /** The text the file had when it was read (null: it did not exist). If it is no longer that, nothing is written. */
+  expected?: string | null
+}
+
+/** A temporary file older than this belongs to a process that died before renaming: a write takes milliseconds. */
+const STALE_TEMP_MS = 60_000
+
+/** Deletes a file's orphan temporaries: `<file>.<pid>.sa-tmp` and `<file>.<pid>.tmp` (the name the manager used). */
+function cleanTemporaries(file: string): void {
+  const dir = dirname(file)
+  const base = basename(file) + '.'
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return
+  }
+  for (const n of names) {
+    if (!n.startsWith(base) || !/^\d+\.(?:sa-)?tmp$/.test(n.slice(base.length))) continue
+    try {
+      const p = join(dir, n)
+      if (Date.now() - statSync(p).mtimeMs > STALE_TEMP_MS) remove(p)
+    } catch {
+      // in use or already deleted by another process: left for the next write
+    }
+  }
+}
+
+/**
+ * Writes to a temporary file, sends it to the disk (fsync) and renames it: the file is never left half written, not
+ * even on a power cut. Keeps the file's mode (or uses the one asked). If writing fails, the temporary file goes. A
+ * temporary left by a dead process goes on the file's next write. With `expected`, it checks right before the rename
+ * that the file still has the text that was read (`ChangedMeanwhileError` if not).
+ */
+export function writeText(file: string, text: string, { mode, expected }: WriteOptions = {}): void {
   mkdirSync(dirname(file), { recursive: true })
+  cleanTemporaries(file)
   const tmp = `${file}.${process.pid}.sa-tmp`
   const m = mode ?? modeOf(file)
-  writeFileSync(tmp, text)
-  if (m !== null && withMode) chmodSync(tmp, m)
-  renameSync(tmp, file)
+  try {
+    // The mode holds from creation: a file with a secret is never open to others, not even for an instant.
+    const fd = openSync(tmp, 'w', m !== null && withMode ? m : 0o666)
+    try {
+      writeFileSync(fd, text)
+      // The text goes to the disk before the rename: on a power cut, the new file does not show up empty.
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    if (m !== null && withMode) chmodSync(tmp, m)
+    if (expected !== undefined) checkUnchanged(file, expected)
+    renameSync(tmp, file)
+  } catch (e) {
+    remove(tmp)
+    throw e
+  }
 }
 
 /** The files that already got their .sa-bak copy in the current operation. */
@@ -86,10 +139,11 @@ export type OperationBackups = Set<string>
 
 /**
  * Writes another tool's configuration file. On the file's first write in the operation, keeps <file>.sa-bak with the
- * previous content and the same mode, replacing the copy of the previous operation. A file that did not exist has
- * no copy.
+ * previous content and the same mode, replacing the copy of the previous operation. A file that did not exist has no
+ * copy. With `expected` (the text that was read), a file another program rewrote in the meantime is not touched.
  */
-export function writeConfig(file: string, text: string, backups: OperationBackups): void {
+export function writeConfig(file: string, text: string, backups: OperationBackups, { expected }: Pick<WriteOptions, 'expected'> = {}): void {
+  if (expected !== undefined) checkUnchanged(file, expected)
   if (!backups.has(file)) {
     backups.add(file)
     const mode = modeOf(file)
@@ -99,10 +153,23 @@ export function writeConfig(file: string, text: string, backups: OperationBackup
       if (withMode) chmodSync(bak, mode)
     }
   }
-  writeText(file, text)
+  writeText(file, text, { expected })
 }
 
-export const writeJson = (file: string, data: unknown, options?: { mode?: number }) => writeText(file, JSON.stringify(data, null, 2) + '\n', options)
+export const writeJson = (file: string, data: unknown, options?: WriteOptions) => writeText(file, JSON.stringify(data, null, 2) + '\n', options)
+
+/** The file changed between reading and writing: another program wrote to it. Nothing was written. */
+export class ChangedMeanwhileError extends FileError {
+  constructor(file: string) {
+    super(t().err.changedMeanwhile(file))
+    this.name = 'ChangedMeanwhileError'
+  }
+}
+
+/** Stops if the file no longer has the text that was read (`expected`; null: it did not exist). */
+export function checkUnchanged(file: string, expected: string | null): void {
+  if (readTextStrict(file) !== expected) throw new ChangedMeanwhileError(file)
+}
 
 export function isDirectory(p: string): boolean {
   try {
@@ -159,16 +226,106 @@ export function freePath(p: string): string {
   for (let n = 2; ; n++) if (!exists(`${base}-${n}${ext}`)) return `${base}-${n}${ext}`
 }
 
-/** Moves a file or folder (a link moves as a link). On another disk, copies and only then removes the source. */
-export function move(from: string, to: string): void {
+/** The disk operations of `move`. Tests replace them to simulate another disk, a failing copy and a stuck source. */
+export interface MoveOps {
+  rename?: (from: string, to: string) => void
+  copy?: (from: string, to: string) => void
+  /** Deletes the source, once the target is complete. */
+  removeSource?: (from: string) => void
+}
+
+/**
+ * The move to another disk happened (the target is complete), but the source did not go entirely: another program
+ * uses the folder (a terminal open in it, for example). What could not be deleted is left at `source`, to delete by hand.
+ */
+export class SourceLeftError extends FileError {
+  readonly source: string
+  readonly target: string
+  readonly cause: string
+  constructor(source: string, target: string, cause: string) {
+    super(t().err.sourceLeft(source, target, cause))
+    this.name = 'SourceLeftError'
+    this.source = source
+    this.target = target
+    this.cause = cause
+  }
+}
+
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    // EPERM: the process exists, it is just not ours
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** Counts this process's copies: each `move` to another disk has its own partial folder. */
+let partialCopies = 0
+
+/**
+ * Deletes the partial copies (`.<name>.<pid>.<n>.sa-movendo`) a process left when it died in the middle of a `move`
+ * to this target. The one of a process that still exists stays: it may be a copy in progress.
+ */
+function cleanPartialCopies(to: string): void {
+  const dir = dirname(to)
+  const base = `.${basename(to)}.`
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return
+  }
+  for (const n of names) {
+    const m = n.startsWith(base) ? /^([1-9]\d*)\.\d+\.sa-movendo$/.exec(n.slice(base.length)) : null
+    if (!m || processAlive(Number(m[1]))) continue
+    try {
+      remove(join(dir, n))
+    } catch {
+      // in use or already deleted by another process: left for the next attempt
+    }
+  }
+}
+
+/**
+ * Moves a file or folder (a link moves as a link). On another disk, it copies to `.<name>.<pid>.<n>.sa-movendo` in
+ * the target's folder, renames it to the target and only then removes the source: the target never shows up half
+ * done. The partial copy's name belongs to each process (two processes on the same target do not touch each other's
+ * copy) and starts with a dot (folder listings do not show it). If the copy fails, the copied part goes and the source
+ * stays whole; the leftover of a process that died in the middle goes on the next attempt for the same target. The
+ * copy goes to the disk (`fsync`) before the source goes: on a power cut, the item is not empty on both disks. If the
+ * source does not go (a folder in use), the move counts and the error is SourceLeftError.
+ */
+export function move(from: string, to: string, ops: MoveOps = {}): void {
   if (exists(to)) throw new Error(t().err.alreadyExists(to))
   mkdirSync(dirname(to), { recursive: true })
+  const rename = ops.rename ?? renameSync
   try {
-    renameSync(from, to)
+    rename(from, to)
+    return
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
-    cpSync(from, to, { recursive: true, verbatimSymlinks: true })
-    rmSync(from, { recursive: true, force: true })
+  }
+  cleanPartialCopies(to)
+  const partial = join(dirname(to), `.${basename(to)}.${process.pid}.${++partialCopies}.sa-movendo`)
+  try {
+    if (ops.copy) ops.copy(from, partial)
+    else copyTree(from, partial, { fsync: true })
+    // Another process may have finished the same move while this one copied: its target is not replaced.
+    if (exists(to)) throw new Error(t().err.alreadyExists(to))
+    rename(partial, to)
+  } catch (e) {
+    remove(partial)
+    throw e
+  }
+  try {
+    // The rename goes to the disk too before the source goes (on Windows, only the files do).
+    fsyncFolder(dirname(to))
+    if (ops.removeSource) ops.removeSource(from)
+    else remove(from)
+  } catch (e) {
+    throw new SourceLeftError(from, to, (e as NodeJS.ErrnoException).code || (e as Error).message)
   }
 }
 

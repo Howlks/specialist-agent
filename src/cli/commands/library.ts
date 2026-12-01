@@ -60,6 +60,8 @@ export async function library(ctl: Controller, rest: string[], flags: Flags): Pr
   const [first, ...targets] = rest
   const action = first ? ACTIONS[first.toLowerCase()] : 'list'
   if (!action) throw new UsageError(t().lib.unknownAction(String(first)))
+  // Only the router reads --project: with the other actions the option would be dropped without a word.
+  if (flags.project && action !== 'router') throw new UsageError(t().lib.projectOnlyForRouter(CLI))
   const asked = parseAi(flagText(flags, 'ai'))
   const ais = asked && asked !== 'all' ? [asked] : ctl.present()
   if (action === 'list') return list(ctl, ais)

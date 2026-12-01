@@ -7,6 +7,10 @@ import { createCursorAdapter, ruleCost } from '../../src/core/node/controller/cu
 import { fingerprint, type Measurements } from '../../src/core/node/controller/adapter.ts'
 import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../src/core/controller/tokens.ts'
 import { makeHome, skill, write } from './fake-home.ts'
+import { pluginServers } from '../../src/core/node/controller/plugin-servers.ts'
+import { readFileSync } from 'node:fs'
+
+const readJsonFile = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 
 const byId = <T extends { id: string }>(list: T[]) => Object.fromEntries(list.map((x) => [x.id, x]))
 const tools = [
@@ -212,5 +216,21 @@ describe('the controller server on Windows: cmd /c npx (R14)', () => {
       for (const os of ['linux', 'mac'] as const) expect(create(env(os)).router().server!.value.command, `${create.name} ${os}`).toBe('npx')
     }
     expect(createCursorAdapter(env('linux')).router().server!.value).toEqual({ command: 'npx', args: ARGS })
+  })
+})
+
+describe('MCP servers a Claude Code plugin declares', { timeout: 30000 }, () => {
+  it('.mcp.json with or without mcpServers, and the manifest mcpServers as an object, a path or a list; never outside the plugin', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'servers')
+    write(join(root, '.mcp.json'), { flat: { command: 'npx', args: ['flat'] }, notAServer: { foo: 1 } })
+    write(join(root, 'more.json'), { mcpServers: { fromPath: { url: 'https://x.io/mcp' } } })
+    write(join(home.root, 'outside.json'), { mcpServers: { outside: { command: 'x' } } })
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'servers', mcpServers: ['${CLAUDE_PLUGIN_ROOT}/more.json', { inline: { command: 'uvx', args: ['inline'] } }, '../../outside.json'] })
+    expect(Object.keys(pluginServers(root, readJsonFile(join(root, '.claude-plugin', 'plugin.json')).mcpServers)).sort()).toEqual(['flat', 'fromPath', 'inline'])
+    write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'servers@mkt': [{ scope: 'user', installPath: root }] } })
+    const plugin = byId(createClaudeAdapter({ home: home.home, project: null, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:plugin:servers@mkt']!
+    // Three unmeasured servers, each counted at the full estimate.
+    expect(plugin.tokens).toBe(3 * UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
   })
 })

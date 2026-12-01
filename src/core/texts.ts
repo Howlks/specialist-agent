@@ -194,6 +194,7 @@ const en = {
     routerAlreadyThere: 'the router was already there.',
     sayWhat: (action: 'store' | 'return', cli: string) => `Say what to ${action}: ${cli} library ${action} <id or name>, or --all.`,
     nothingTo: (action: 'store' | 'return') => `Nothing to ${action}.`,
+    projectOnlyForRouter: (cli: string) => `The option --project only works with ${cli} library router.`,
   },
 
   // --- profile (command)
@@ -239,6 +240,9 @@ const en = {
     invalidJson: (file: string, cause: string) => `The JSON of ${file} is not valid (${cause}). I changed nothing in it; fix the file and try again.`,
     jsonNotObject: (file: string) => `The JSON of ${file} is not an object. I changed nothing in it.`,
     alreadyExists: (path: string) => `already exists: ${path}`,
+    changedMeanwhile: (file: string) => `${file} changed while I was preparing the change (another program wrote to it). I changed nothing in it; try again.`,
+    sourceLeft: (source: string, target: string, cause: string) =>
+      `I moved ${source} to ${target}, but ${source} did not go entirely (${cause}); another program may be using the folder. The whole item is at ${target}: close what uses the folder and delete ${source} by hand.`,
     manifestOtherVersion: (file: string) => `The library manifest (${file}) is from another version. I changed nothing in it.`,
     cannotStore: (id: string, reason?: string) => `${id} cannot go to the library${reason ? ` (${reason})` : ''}`,
     keyNotFound: (key: string, file: string) => `could not find ${key} in ${file}`,
@@ -504,6 +508,7 @@ const pt: Texts = {
     routerAlreadyThere: 'o roteador já estava lá.',
     sayWhat: (action, cli) => `Diga o que ${action === 'store' ? 'guardar' : 'devolver'}: ${cli} library ${action} <id ou nome>, ou --all.`,
     nothingTo: (action) => `Nada para ${action === 'store' ? 'guardar' : 'devolver'}.`,
+    projectOnlyForRouter: (cli) => `A opção --project só serve para ${cli} library router.`,
   },
 
   prof: {
@@ -546,6 +551,9 @@ const pt: Texts = {
     invalidJson: (file, cause) => `O JSON de ${file} não é válido (${cause}). Não mudei nada nele; conserte o arquivo e tente de novo.`,
     jsonNotObject: (file) => `O JSON de ${file} não é um objeto. Não mudei nada nele.`,
     alreadyExists: (path) => `já existe: ${path}`,
+    changedMeanwhile: (file) => `${file} mudou enquanto eu preparava a mudança (outro programa gravou nele). Não mudei nada nele; tente de novo.`,
+    sourceLeft: (source, target, cause) =>
+      `Movi ${source} para ${target}, mas ${source} não saiu inteira (${cause}); outro programa pode estar usando a pasta. O item inteiro está em ${target}: feche o que usa a pasta e apague ${source} à mão.`,
     manifestOtherVersion: (file) => `O manifesto da biblioteca (${file}) é de outra versão. Não mudei nada nele.`,
     cannotStore: (id, reason) => `${id} não pode ir para a biblioteca${reason ? ` (${reason})` : ''}`,
     keyNotFound: (key, file) => `não achei ${key} em ${file}`,
