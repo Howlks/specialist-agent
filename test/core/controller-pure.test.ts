@@ -256,6 +256,34 @@ describe('profiles', () => {
     expect(matches(p('jogos'), { ...item('anything'), catalogId: p('jogos').catalogItems[0] })).toBe(true)
   })
 
+  it('a default profile does not pull an item by one generic word; a precise word still does', () => {
+    const item = (name: string, description = '') => ({ id: `claude:skill:${name}`, name, description, tags: [] })
+    for (const [profile, generic] of [
+      ['dev', 'code-helper'],
+      ['dev', 'test-runner'],
+      ['dev', 'git-notes'],
+      ['web', 'web-scraper'],
+      ['web', 'ui-kit'],
+      ['dados', 'data-cleaner'],
+      ['local', 'model-picker'],
+      ['video', 'image-resizer'],
+      ['video', 'edit-notes'],
+      ['terminal', 'token-counter'],
+    ] as const)
+      expect(matches(p(profile), item(generic)), `${profile} ${generic}`).toBe(false)
+    for (const [profile, precise] of [
+      ['dev', 'typescript-helper'],
+      ['web', 'tailwind-kit'],
+      ['dados', 'sql-helper'],
+      ['local', 'ollama-runner'],
+      ['video', 'ffmpeg-tools'],
+      ['terminal', 'tmux-layouts'],
+    ] as const)
+      expect(matches(p(profile), item(precise)), `${profile} ${precise}`).toBe(true)
+    // The 2-point rule stays: two description words still add up.
+    expect(matches(p('dev'), item('helper', 'Lint and refactor TypeScript'))).toBe(true)
+  })
+
   it('the person changes and creates profiles; include and exclude beat the keywords', () => {
     const m = mergeProfiles(profiles, { version: 1, pinned: [], profiles: { video: { include: ['frontend-ui'], exclude: ['remotion-video'] }, podcast: { name: 'Podcast', keywords: ['podcast', 'audio'] }, 'X Y': { name: 'invalid' } } })
     const video = m.find((x) => x.id === 'video')!
@@ -269,7 +297,9 @@ describe('profiles', () => {
   it('suggests the task profile, in Portuguese or English', () => {
     expect(suggestProfile(profiles, 'editar um vídeo para o youtube')!.id).toBe('video')
     expect(suggestProfile(profiles, 'consulta sql no postgres')!.id).toBe('dados')
-    expect(suggestProfile(profiles, 'a new level in godot')!.id).toBe('jogos')
+    expect(suggestProfile(profiles, 'a new level in my godot game')!.id).toBe('jogos')
+    // "level" is no longer a keyword (it is generic) and "godot" alone is one keyword: 1 point, below the rule.
+    expect(suggestProfile(profiles, 'a new level in godot')).toBeNull()
     expect(suggestProfile(profiles, 'xyzzy')).toBeNull()
     expect(suggestProfile(profiles, 'edit a video with subtitles')!.id).toBe('video')
   })
