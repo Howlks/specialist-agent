@@ -352,26 +352,29 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
 
   /**
    * Puts the connector registration in today's format (on Windows, `cmd /c npx`), but only if what is in the file is
-   * still exactly what the controller created. A registration of the person's, or one they changed later, stays.
+   * still exactly what the controller created. A registration of the person's, or one they changed later, stays. With
+   * `simulate`, it only reads and says whether it would update.
    */
-  function updateServer(ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }): boolean {
+  function updateServer(ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }, { simulate = false } = {}): boolean {
     const m = readStrict()
     const l = registration.lever
     const c = m.created.find((x) => x.ai === ai && x.lever.mode === l.mode && ('key' in l ? 'key' in x.lever && same(x.lever.key, l.key) && x.lever.file === l.file : 'table' in l && 'table' in x.lever && same(x.lever.table, l.table) && x.lever.file === l.file))
     if (!c || same(c.value, registration.value)) return false
     if (l.mode === 'json') {
-      const data = readConfig(l.file)
+      const data = simulate ? readConfigJson(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
+      if (simulate) return true
       setAt(data, l.key, registration.value)
       writeCfgJson(l.file, data)
     } else if (l.mode === 'toml') {
-      const text = readTextOf(l.file)
+      const text = simulate ? readTextStrict(l.file) : readTextOf(l.file)
       const table = text === null ? undefined : tableByPath(parseToml(text), l.table)
       const before = c.value as Obj
       if (!table || text === null || !same(table.values.command, before.command) || !same(table.values.args, before.args)) return false
       const list = JSON.stringify(registration.value.args).replace(/","/g, '", "')
       const next = setKey(setKey(text, l.table, 'command', JSON.stringify(registration.value.command)) ?? text, l.table, 'args', list)
       if (next === null) return false
+      if (simulate) return true
       writeCfg(l.file, next)
     } else return false
     change((mm) => {
@@ -394,11 +397,15 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     checkReadable(readStrict().created.filter((x) => x.ai === ai))
   }
 
-  /** Removes one created entry if its content is still what was created. Returns whether it went. */
-  function removeEntry(c: CreatedEntry): boolean {
+  /**
+   * Removes one created entry if its content is still what was created. Returns whether it went. With `simulate`, it
+   * only reads and says whether it would go.
+   */
+  function removeEntry(c: CreatedEntry, { simulate = false } = {}): boolean {
     const l = c.lever
     if (l.mode === 'file') {
       if (readText(l.path) !== String(c.value)) return false
+      if (simulate) return true
       remove(l.path)
       if ([ROUTER_NAME, LEGACY_ROUTER_NAME].includes(basename(dirname(l.path)))) {
         try {
@@ -410,8 +417,9 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       return true
     }
     if (l.mode === 'json') {
-      const data = readConfig(l.file)
+      const data = simulate ? readConfigJson(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
+      if (simulate) return true
       removeAt(data, l.key)
       const parent = l.key.slice(0, -1)
       if (c.newlyCreated?.parent && parent.length && !Object.keys((getAt(data, parent) as Obj) || {}).length) removeAt(data, parent)
@@ -420,7 +428,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       return true
     }
     if (l.mode === 'toml') {
-      const text = readTextOf(l.file) || ''
+      const text = (simulate ? readTextStrict(l.file) : readTextOf(l.file)) || ''
       const tables = parseToml(text)
       const table = tableByPath(tables, l.table)
       // Only a table still exactly as created goes: the same keys with the same values, and no subtable the person
@@ -433,6 +441,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         !tables.some((x) => x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p))
       const next = unchanged ? removeTable(text, l.table) : null
       if (next === null) return false
+      if (simulate) return true
       if (c.newlyCreated?.file && !next.trim()) removeCfg(l.file)
       else writeCfg(l.file, next)
       return true
@@ -454,14 +463,14 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
    * Removes, in every AI at once, the router and connector entries an older build of this controller created under
    * the old names (see legacy.ts), so the current ones can take their place. Only entries still exactly as created
    * leave the disk; their records go either way. Entries the manager created stay. Every file is checked before
-   * anything changes.
+   * anything changes. With `simulate`, nothing changes and `removed` says what would leave the disk.
    */
-  function removeLegacy(): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
+  function removeLegacy({ simulate = false } = {}): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
     const legacy = ownLegacyEntries(readStrict().created)
     if (!legacy.length) return []
     checkReadable(legacy)
-    const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c) }))
-    change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
+    const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c, { simulate }) }))
+    if (!simulate) change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
     return out
   }
 
@@ -493,7 +502,11 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
     removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
     removeLegacy: () => operation(() => removeLegacy()),
+    /** What `removeLegacy` would do, reading only. */
+    previewLegacy: () => removeLegacy({ simulate: true }),
     updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
+    /** Whether `updateServer` would update the registration, reading only. */
+    wouldUpdateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => updateServer(ai, registration, { simulate: true }),
     setProfile,
     updateBefore,
   }

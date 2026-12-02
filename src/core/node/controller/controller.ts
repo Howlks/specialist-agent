@@ -9,7 +9,7 @@ import { parseFrontmatter } from '../../controller/frontmatter.ts'
 import { confidentProfile, defaultProfiles, findProfile, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
-import { AIS, AI_NAME, type Ai, type ContextItem, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { AIS, AI_NAME, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, isProtected } from './adapter.ts'
 import { exists, listFiles, readConfigJson, readJson, readText, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
@@ -242,18 +242,49 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * Makes sure the router (and the connector registration) is in the AI. Returns what it created. With `simulate`, it
-   * changes nothing and returns what it would create (the old-name entries of an older build are not looked at).
+   * changes nothing and returns the lines the real run would: the old-name entries it would remove, the routers and
+   * connectors it would create and the registrations it would update.
    */
   function ensureRouter(ai: Ai, { project = false, simulate = false }: { project?: boolean; simulate?: boolean } = {}): string[] {
-    if (simulate) {
-      const plan = adapters[ai].router({ project })
-      return [...(!plan.alreadyVisible && !exists(plan.file) ? [plan.file] : []), ...(plan.server ? [`${SERVER_NAME} (MCP)`] : [])]
-    }
+    if (simulate) return simulateRouter(ai, { project })
     return lib.operation(() => ensureRouterNow(ai, { project }))
   }
 
   function ensureRouterNow(ai: Ai, { project }: { project: boolean }): string[] {
     return [...replaceLegacy(), ...createCurrent(ai, { project })]
+  }
+
+  /**
+   * The same steps as `ensureRouterNow`, reading only. A line the real run would print once per AI (the router of the
+   * legacy step is already there when the AI's own step comes) is listed once.
+   */
+  function simulateRouter(ai: Ai, { project }: { project: boolean }): string[] {
+    const done = lib.previewLegacy()
+    const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
+    const steps = legacyTargets(done)
+    if (!steps.some((s) => s.ai === ai && s.project === project)) steps.push({ ai, project })
+    const seen = new Set<string>()
+    for (const s of steps) {
+      for (const line of createCurrent(s.ai, { project: s.project, simulate: true })) {
+        if (seen.has(`${s.ai}\n${line}`)) continue
+        seen.add(`${s.ai}\n${line}`)
+        lines.push(line)
+      }
+    }
+    return lines
+  }
+
+  /**
+   * The AIs that get the current router after the old-name entries go: present, with something stored (or an active
+   * profile), and whether theirs was a Cursor project rule of the open project.
+   */
+  function legacyTargets(done: readonly { ai: Ai; lever: Lever }[]): { ai: Ai; project: boolean }[] {
+    if (!done.length) return []
+    const manifest = lib.read()
+    const proj = environment.project
+    return [...new Set(done.map((d) => d.ai))]
+      .filter((ai) => adapters[ai].present() && (manifest.stored.some((g) => g.ai === ai) || !!manifest.profiles[ai]))
+      .map((ai) => ({ ai, project: !!proj && done.some((d) => d.ai === ai && d.lever.mode === 'file' && d.lever.path.endsWith('.mdc') && d.lever.path.startsWith(proj)) }))
   }
 
   /**
@@ -265,23 +296,18 @@ export function createController(op: ControllerOptions = {}) {
   function replaceLegacy(): string[] {
     const done = lib.removeLegacy()
     const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
-    const manifest = done.length ? lib.read() : null
-    for (const ai of new Set(done.map((d) => d.ai))) {
-      if (!adapters[ai].present() || !(manifest!.stored.some((g) => g.ai === ai) || manifest!.profiles[ai])) continue
-      const proj = environment.project
-      const projectRule = !!proj && done.some((d) => d.ai === ai && d.lever.mode === 'file' && d.lever.path.endsWith('.mdc') && d.lever.path.startsWith(proj))
-      lines.push(...createCurrent(ai, { project: projectRule }))
-    }
+    for (const s of legacyTargets(done)) lines.push(...createCurrent(s.ai, { project: s.project }))
     return lines
   }
 
-  function createCurrent(ai: Ai, { project }: { project: boolean }): string[] {
+  /** Creates the current router and connector of the AI. With `simulate`, it only reads and returns what it would do. */
+  function createCurrent(ai: Ai, { project, simulate = false }: { project: boolean; simulate?: boolean }): string[] {
     const plan = adapters[ai].router({ project })
     const created: string[] = []
-    if (!plan.alreadyVisible && lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text })) created.push(plan.file)
-    if (plan.server && lib.create({ ai, lever: plan.server.lever, value: plan.server.value })) created.push(`${SERVER_NAME} (MCP)`)
+    if (!plan.alreadyVisible && (simulate ? !exists(plan.file) : lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text }))) created.push(plan.file)
+    if (plan.server && (simulate || lib.create({ ai, lever: plan.server.lever, value: plan.server.value }))) created.push(`${SERVER_NAME} (MCP)`)
     // On Windows, the npx registration the controller created before becomes cmd /c npx.
-    else if (environment.os === 'win' && lib.updateServer(ai, plan.registration)) created.push(`${SERVER_NAME} (MCP, cmd /c npx)`)
+    else if (environment.os === 'win' && (simulate ? lib.wouldUpdateServer(ai, plan.registration) : lib.updateServer(ai, plan.registration))) created.push(`${SERVER_NAME} (MCP, cmd /c npx)`)
     return created
   }
 

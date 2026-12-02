@@ -694,6 +694,20 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(json(cursorMcp).mcpServers['specialist-context']).toBeUndefined()
   })
 
+  it('--simulate lists the npx registration it would turn into cmd /c npx, without changing it', () => {
+    const { home } = fresh()
+    const linux = withOs(home, 'linux')
+    linux.ensureRouter('cursor')
+    linux.ensureRouter('codex')
+    const win = withOs(home, 'win')
+    const before = snapshot(home.root, () => false)
+    const simulated = [win.ensureRouter('cursor', { simulate: true }), win.ensureRouter('codex', { simulate: true })]
+    expect(simulated).toEqual([['specialist-context (MCP, cmd /c npx)'], ['specialist-context (MCP, cmd /c npx)']])
+    expect(snapshot(home.root, () => false)).toEqual(before)
+    // The real run prints the same lines.
+    expect([win.ensureRouter('cursor'), win.ensureRouter('codex')]).toEqual(simulated)
+  })
+
   it("an npx registration the person created or changed stays as it is", () => {
     const { home } = fresh()
     const cursorMcp = join(home.home, '.cursor', 'mcp.json')
@@ -925,6 +939,17 @@ describe('entries of an older build under the old names (specialist-roteador, sp
     ctl.unstore(['cursor-web'], { ai: 'cursor' })
     expect(snapshot(home.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak') || rel.endsWith('config.toml'))).toEqual(before)
     expect(readFileSync(f.toml, 'utf8').trimEnd()).toBe(tomlBefore.trimEnd())
+  })
+
+  it('library router --simulate lists the old entries it would remove, and changes nothing', () => {
+    const { home, ctl } = fresh()
+    withLegacy(home)
+    const before = snapshot(home.root, () => false)
+    const simulated = ctl.ensureRouter('claude', { simulate: true })
+    expect(simulated.filter((x) => x.startsWith('- '))).toHaveLength(4)
+    expect(snapshot(home.root, () => false)).toEqual(before)
+    // The real run prints the same lines.
+    expect(ctl.ensureRouter('claude')).toEqual(simulated)
   })
 
   it('the Claude Code ones are replaced when Claude Code uses the library', () => {
