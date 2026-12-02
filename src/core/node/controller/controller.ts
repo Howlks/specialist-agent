@@ -351,7 +351,7 @@ export function createController(op: ControllerOptions = {}) {
     }
   }
 
-  function applyProfile(name: string, ai: Ai = 'claude', { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
+  function applyProfile(name: string, ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
     return lib.operation(() => applyProfileNow(name, ai, simulate))
   }
 
@@ -393,7 +393,7 @@ export function createController(op: ControllerOptions = {}) {
    * `busy` and does not switch. The checks are redone with the lock held, and controlador.json is read again after
    * applying: if the person turned it off in the middle, what was done is undone and nothing is noted over their choice.
    */
-  function applyAuto(name: string, ai: Ai = 'claude'): AutoResult {
+  function applyAuto(name: string, ai: Ai): AutoResult {
     const prior = autoState()
     if (!prior.enabled) return { applied: false, reason: 'off' }
     const p = profile(name)
@@ -460,7 +460,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /** Goes back to the state before the first profile. */
-  function restore(ai: Ai = 'claude', { simulate = false }: { simulate?: boolean } = {}): ChangeResult | null {
+  function restore(ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult | null {
     return lib.operation(() => restoreNow(ai, simulate))
   }
 
@@ -563,7 +563,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /** The items that best fit the task. By default only the ones not loaded (the AI already sees the rest). */
-  function find(task: string, { ai = 'claude', limit = 5, all = false }: { ai?: Ai; limit?: number; all?: boolean } = {}) {
+  function find(task: string, { ai, limit = 5, all = false }: { ai: Ai; limit?: number; all?: boolean }) {
     type Doc = { id: string; name: string; description: string; tags: string[]; kind: string; enabled: boolean }
     const docs: Doc[] = []
     for (const i of items(ai)) {
@@ -599,7 +599,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /** An item's instructions, on demand. */
-  function load(id: string, { ai = 'claude' }: { ai?: Ai } = {}): Record<string, unknown> {
+  function load(id: string, { ai }: { ai: Ai }): Record<string, unknown> {
     const target = String(id || '').trim().toLowerCase()
     const list = items(ai)
     const part = findPart(target, list)

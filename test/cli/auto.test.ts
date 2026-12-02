@@ -234,7 +234,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(readState(home).ultimaTroca).toBeUndefined()
     // the failure counts for the cooldown too: it does not repeat on every message
     expect(readState(home).ultimaFalha).toBe(clock.now.toISOString())
-    expect(ctl.applyAuto('video')).toEqual({ applied: false, reason: 'cooldown' })
+    expect(ctl.applyAuto('video', 'claude')).toEqual({ applied: false, reason: 'cooldown' })
     // after the cooldown and without the error, it applies
     clock.now = minutes(clock.now, 11)
     expect(hookResponse(prompt(VIDEO), () => ctl)).toContain('automatic mode')
@@ -259,7 +259,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
       if (++n === 1) throw new Error('place taken')
       return real(g)
     })
-    const r = ctl.applyAuto('video')
+    const r = ctl.applyAuto('video', 'claude')
     vi.restoreAllMocks()
     expect(n).toBeGreaterThan(1)
     expect(r).toMatchObject({ applied: false, reason: 'failed' })
@@ -279,7 +279,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(existsSync(join(home.home, '.claude', 'skills', 'sql-helper', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(home.home, '.claude', 'skills', 'caveman', 'SKILL.md'))).toBe(false)
     expect(snapshot(home.project)).toEqual(projectBefore)
-    expect(() => ctl.applyAuto('missing')).toThrow(/Unknown profile/)
+    expect(() => ctl.applyAuto('missing', 'claude')).toThrow(/Unknown profile/)
   })
 })
 
