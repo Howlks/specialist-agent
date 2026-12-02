@@ -759,6 +759,8 @@ describe('the npx server registration on Windows (R14) and the secret out of the
       inside: { type: 'stdio', command: `npx -y @org/inside-mcp --token=${SECRET}` },
       windows: { type: 'stdio', command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\srv\\index.js', `--key=${SECRET}`] },
       quoted: { type: 'stdio', command: `"C:\\My Tools\\npx" -y pkg-q --key=${SECRET}` },
+      mac: { type: 'stdio', command: '/Users/ana/Library/Application Support/Foo/server', args: ['--port', '1', `--key=${SECRET}`] },
+      spaced: { type: 'stdio', command: 'C:\\Program Files\\nodejs\\npx', args: ['-y', 'pkg', `--key=${SECRET}`] },
     }
     writeFileSync(file, JSON.stringify(cfg, null, 2))
     return c
@@ -774,8 +776,15 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(d('playwright')).toBe('npx @playwright/mcp@latest')
     expect(d('inside')).toBe('npx @org/inside-mcp')
     expect(d('windows')).toBe('C:\\Program Files\\nodejs\\node.exe')
-    expect(d('quoted')).toBe('C:\\My Tools\\npx pkg-q')
-    for (const i of ctl.items('claude')) expect(JSON.stringify(i.description), i.id).not.toContain(SECRET)
+    expect(d('quoted')).toBe('"C:\\My Tools\\npx" pkg-q')
+    // With the arguments apart, the command is the whole executable, even with spaces and no .exe.
+    expect(d('mac')).toBe('"/Users/ana/Library/Application Support/Foo/server"')
+    expect(d('spaced')).toBe('"C:\\Program Files\\nodejs\\npx" pkg')
+    for (const i of ctl.items('claude')) {
+      expect(JSON.stringify(i.description), i.id).not.toContain(SECRET)
+      // The manifest description goes through this on every read: read again, it stays the same.
+      if (i.kind === 'mcp') expect(descriptionWithoutSecrets(i.description), i.id).toBe(i.description)
+    }
   })
 
   it('a command with the arguments inside it is split first; a description read again stays the same', () => {
@@ -784,7 +793,9 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(commandDescription(`npx -y mcp.example.com --token=${SECRET}`)).toBe('npx mcp.example.com')
     expect(commandDescription(`docker run -e KEY=${SECRET} image`)).toBe('docker')
     // The manifest description goes through this on every read: a path with spaces is not cut at the first space.
-    for (const ok of ['C:\\Program Files\\nodejs\\node.exe', 'npx pkg', 'C:\\Program Files\\nodejs\\npx.cmd pkg', 'docker', 'https://x.io']) expect(descriptionWithoutSecrets(ok)).toBe(ok)
+    for (const ok of ['C:\\Program Files\\nodejs\\node.exe', 'npx pkg', 'C:\\Program Files\\nodejs\\npx.cmd pkg', 'docker', 'https://x.io', '"C:\\My Tools\\npx" pkg-q', '"/Users/ana/Library/Application Support/Foo/server"'])
+      expect(descriptionWithoutSecrets(ok)).toBe(ok)
+    expect(commandDescription(`"C:\\My Tools\\npx" -y pkg-q --key=${SECRET}`)).toBe('"C:\\My Tools\\npx" pkg-q')
     expect(descriptionWithoutSecrets(`npx -y pkg --token=${SECRET}`)).toBe('npx pkg')
   })
 

@@ -42,27 +42,37 @@ export function splitCommand(command: string): { exe: string; args: string[] } {
   return { exe: exe!, args }
 }
 
+/** A command wrapped whole in quotes, without them. */
+const unquote = (s: string) => /^(["'])(.*)\1$/.exec(s)?.[2] ?? s
+
+/**
+ * The executable as the description shows it: in double quotes when it has a space and `splitCommand` would not read
+ * it back whole (a path without .exe, .cmd, .bat or .com), so the description read again stays the same.
+ */
+const shown = (exe: string) => (/\s/.test(exe) && splitCommand(`${exe} x`).exe !== exe ? `"${exe}"` : exe)
+
 /**
  * By command: the executable and, for npx, uvx, bunx and pnpm dlx, the first argument that is not an option; for the
  * others (docker, node <script>), only the executable. On Windows, `cmd /c npx ...` counts as the inner `npx ...`. A
- * command with the arguments inside it is split first (see `splitCommand`).
+ * command with the arguments inside it (no separate `args`) is split first (see `splitCommand`); with separate `args`,
+ * the command is the whole executable, spaces and all (`/Users/ana/Library/Application Support/Foo/server`).
  */
 export function commandDescription(command: string, args: readonly string[] = []): string {
-  const split = splitCommand(command)
+  const split = args.length ? { exe: unquote(String(command || '').trim()), args: [] } : splitCommand(command)
   const exe = split.exe
   if (!exe) return ''
-  if (split.args.length) args = [...split.args, ...args]
+  if (split.args.length) args = split.args
   const name = programName(exe)
   if (name === 'cmd' && String(args[0] || '').toLowerCase() === '/c' && args[1]) return commandDescription(String(args[1]), args.slice(2).map(String))
   if (LAUNCHERS.has(name)) {
     const pkg = firstArgument(args.map(String))
-    return pkg ? `${exe} ${pkg}` : exe
+    return pkg ? `${shown(exe)} ${pkg}` : shown(exe)
   }
   if (name === 'pnpm' && args[0] === 'dlx') {
     const pkg = firstArgument(args.slice(1).map(String))
-    return pkg ? `${exe} dlx ${pkg}` : `${exe} dlx`
+    return pkg ? `${shown(exe)} dlx ${pkg}` : `${shown(exe)} dlx`
   }
-  return exe
+  return shown(exe)
 }
 
 /** The description of a server from its configuration: the origin of the address or the summarized command. */
@@ -73,7 +83,7 @@ export function serverDescription(c: { url?: unknown; command?: unknown; args?: 
 
 /**
  * A description written with the whole line (before this rule) becomes the new one. A description that already is
- * the new one stays the same.
+ * the new one stays the same (an executable with spaces comes in quotes, which `splitCommand` reads back whole).
  */
 export function descriptionWithoutSecrets(line: string): string {
   const t = String(line || '').trim()
