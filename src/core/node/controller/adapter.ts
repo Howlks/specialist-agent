@@ -170,21 +170,34 @@ export function markdownsIn(dir: string, op: MarkdownOptions): ContextItem[] {
   })
 }
 
-/** Instructions that load whole (CLAUDE.md, AGENTS.md). */
-export function instructionsIn(ai: Ai, file: string, scope: Scope, limit = Infinity): ContextItem[] {
+/** The text cut to its first `limit` UTF-8 bytes, without splitting a character. */
+export function firstBytes(text: string, limit: number): string {
+  const buf = Buffer.from(text, 'utf8')
+  if (buf.length <= limit) return text
+  let n = Math.max(0, Math.floor(limit))
+  // A continuation byte (10xxxxxx) at the cut: back to the start of that character.
+  while (n > 0 && (buf[n]! & 0xc0) === 0x80) n--
+  return buf.subarray(0, n).toString('utf8')
+}
+
+/**
+ * Instructions that load whole (CLAUDE.md, AGENTS.md), up to `limit` UTF-8 bytes. `name` (default: the file name) is
+ * the item's name; a path in it ("sub/AGENTS.md") becomes ":" in the id.
+ */
+export function instructionsIn(ai: Ai, file: string, scope: Scope, limit = Infinity, name = basename(file)): ContextItem[] {
   const text = readText(file)
   if (text === null || !text.trim()) return []
   return [
     {
-      id: itemId(ai, 'instructions', basename(file), scope),
+      id: itemId(ai, 'instructions', name.replace(/\//g, ':'), scope),
       ai,
       kind: 'instructions',
-      name: basename(file),
+      name,
       description: firstLine(text).slice(0, 120),
       scope,
       path: file,
       enabled: true,
-      tokens: estimateTokens(text.slice(0, limit)),
+      tokens: estimateTokens(limit === Infinity ? text : firstBytes(text, limit)),
       tags: [],
       manageable: false,
       reason: t().reason.instructions,

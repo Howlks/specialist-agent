@@ -106,7 +106,8 @@ function cleanTemporaries(file: string): void {
 
 /**
  * Writes to a temporary file, sends it to the disk (fsync) and renames it: the file is never left half written, not
- * even on a power cut. Keeps the file's mode (or uses the one asked). If writing fails, the temporary file goes. A
+ * even on a power cut. On Mac and Linux the folder goes to the disk after the rename too, so the rename itself
+ * survives a power cut. Keeps the file's mode (or uses the one asked). If writing fails, the temporary file goes. A
  * temporary left by a dead process goes on the file's next write. With `expected`, it checks right before the rename
  * that the file still has the text that was read (`ChangedMeanwhileError` if not).
  */
@@ -131,6 +132,11 @@ export function writeText(file: string, text: string, { mode, expected }: WriteO
   } catch (e) {
     remove(tmp)
     throw e
+  }
+  try {
+    fsyncFolder(dirname(file))
+  } catch {
+    // The file is already whole under its name: a folder that cannot be flushed does not undo the write.
   }
 }
 

@@ -70,11 +70,22 @@ describe('writeText: a temporary file and a rename', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
-  it('the text goes to the disk (fsync) before the rename', () => {
+  /** Runs fn as if on another system (fsyncFolder reads process.platform on every call). */
+  const onPlatform = (platform: NodeJS.Platform, fn: () => void) => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+    try {
+      fn()
+    } finally {
+      Object.defineProperty(process, 'platform', real)
+    }
+  }
+
+  it('the text goes to the disk (fsync) before the rename; on Windows only the file', () => {
     const dir = tmp()
     const file = join(dir, 'data.json')
     for (const spy of [openSync, fsyncSync, renameSync]) vi.mocked(spy).mockClear()
-    writeJson(file, { a: 1 })
+    onPlatform('win32', () => writeJson(file, { a: 1 }))
     const temporary = `${file}.${process.pid}.sa-tmp`
     expect(vi.mocked(renameSync).mock.calls).toEqual([[temporary, file]])
     // The fsync is of the temporary file (the descriptor openSync returned) and comes before the rename.
@@ -82,6 +93,40 @@ describe('writeText: a temporary file and a rename', () => {
     expect(vi.mocked(fsyncSync).mock.calls).toEqual([[vi.mocked(openSync).mock.results[0]!.value]])
     expect(vi.mocked(fsyncSync).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(renameSync).mock.invocationCallOrder[0]!)
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ a: 1 })
+  })
+
+  it('on Mac and Linux the folder goes to the disk after the rename too', () => {
+    const dir = tmp()
+    const file = join(dir, 'data.json')
+    for (const spy of [openSync, fsyncSync, renameSync]) vi.mocked(spy).mockClear()
+    // Windows cannot fsync a folder: here the folder fsync is only counted.
+    vi.mocked(fsyncSync).mockImplementation((fd) => (vi.mocked(openSync).mock.calls.length > 1 ? undefined : fsReal.fsyncSync(fd)))
+    try {
+      onPlatform('linux', () => writeJson(file, { a: 1 }))
+    } finally {
+      vi.mocked(fsyncSync).mockImplementation(fsReal.fsyncSync)
+    }
+    expect(vi.mocked(openSync).mock.calls.map((c) => c[0])).toEqual([`${file}.${process.pid}.sa-tmp`, dir])
+    expect(vi.mocked(fsyncSync).mock.calls).toHaveLength(2)
+    expect(vi.mocked(fsyncSync).mock.invocationCallOrder[1]!).toBeGreaterThan(vi.mocked(renameSync).mock.invocationCallOrder[0]!)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ a: 1 })
+  })
+
+  it('a folder the file system will not flush does not undo the write', () => {
+    const dir = tmp()
+    const file = join(dir, 'data.json')
+    vi.mocked(openSync).mockClear()
+    vi.mocked(fsyncSync).mockImplementation((fd) => {
+      if (vi.mocked(openSync).mock.calls.length > 1) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      fsReal.fsyncSync(fd)
+    })
+    try {
+      onPlatform('linux', () => writeText(file, 'after'))
+    } finally {
+      vi.mocked(fsyncSync).mockImplementation(fsReal.fsyncSync)
+    }
+    expect(readFileSync(file, 'utf8')).toBe('after')
+    expect(readdirSync(dir)).toEqual(['data.json'])
   })
 
   it('if fsync fails, the rename does not happen, the temporary goes and the previous file stays', () => {

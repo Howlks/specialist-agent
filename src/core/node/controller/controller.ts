@@ -9,12 +9,12 @@ import { parseFrontmatter } from '../../controller/frontmatter.ts'
 import { confidentProfile, defaultProfiles, findProfile, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
-import { AIS, AI_NAME, type Ai, type ContextItem, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { AIS, AI_NAME, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, isProtected } from './adapter.ts'
-import { listFiles, readJson, readText, writeJson } from './files.ts'
+import { exists, listFiles, readConfigJson, readJson, readText, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
-import { createClaudeAdapter } from './claude.ts'
+import { claudePaths, createClaudeAdapter } from './claude.ts'
 import { createCodexAdapter } from './codex.ts'
 import { createCursorAdapter } from './cursor.ts'
 import { MEASUREMENTS_FILE, measureAll, readMeasurements } from './measure.ts'
@@ -204,7 +204,8 @@ export function createController(op: ControllerOptions = {}) {
       const config = server ? adapters[r.ai].servers().find((c) => c.name === SERVER_NAME)?.config : undefined
       const line = config ? [config.command, ...(config.args || [])].filter(Boolean).join(' ') : ''
       if (server && !/--compact(o)?\b/.test(line) && new RegExp(`${SERVER_NAME}\\b.*\\bmcp\\b`).test(line)) out.push({ ai: r.ai, text: t().rec.notCompact, command: undefined, savings: 0 })
-      const toolSearch = environment.env.ENABLE_TOOL_SEARCH
+      // The same reading as the cost: the environment, or the env of Claude Code's settings.json.
+      const toolSearch = r.ai === 'claude' ? (environment.env.ENABLE_TOOL_SEARCH ?? readJson<{ env?: Record<string, string> }>(claudePaths(environment).settings, {}).env?.ENABLE_TOOL_SEARCH) : undefined
       if (r.ai === 'claude' && toolSearch && toolSearch !== 'true' && toolSearch !== '1' && r.items.some((i) => i.kind === 'mcp' && i.enabled)) {
         out.push({ ai: r.ai, text: t().rec.toolSearch(toolSearch), savings: 0 })
       }
@@ -212,7 +213,15 @@ export function createController(op: ControllerOptions = {}) {
     return out.sort((a, b) => b.savings - a.savings)
   }
 
-  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => pinned.has(i.id) || pinned.has(i.name) || (i.kind === 'plugin' && !!i.hasHooks)
+  /** A pinned entry points to the item like a target does: the whole id, the name or the end of the id; for a plugin, also its name before the @. */
+  const pinMatches = (i: ContextItem, pin: string) => {
+    const a = String(pin).trim().toLowerCase()
+    if (!a) return false
+    const id = i.id.toLowerCase()
+    const name = i.name.toLowerCase()
+    return id === a || name === a || id.endsWith(':' + a) || (i.kind === 'plugin' && name.split('@')[0] === a)
+  }
+  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => (i.kind === 'plugin' && !!i.hasHooks) || [...pinned].some((p) => pinMatches(i, p))
   const partsAsItems = (i: ContextItem) => (i.parts || []).map((p) => ({ id: p.id, name: p.name, description: p.description, tags: i.tags }))
 
   function profilePlan(name: string, ai: Ai): Change & { profile: Profile } {
@@ -231,13 +240,51 @@ export function createController(op: ControllerOptions = {}) {
     return m
   }
 
-  /** Makes sure the router (and the connector registration) is in the AI. Returns what it created. */
-  function ensureRouter(ai: Ai, { project = false }: { project?: boolean } = {}): string[] {
+  /**
+   * Makes sure the router (and the connector registration) is in the AI. Returns what it created. With `simulate`, it
+   * changes nothing and returns the lines the real run would: the old-name entries it would remove, the routers and
+   * connectors it would create and the registrations it would update.
+   */
+  function ensureRouter(ai: Ai, { project = false, simulate = false }: { project?: boolean; simulate?: boolean } = {}): string[] {
+    if (simulate) return simulateRouter(ai, { project })
     return lib.operation(() => ensureRouterNow(ai, { project }))
   }
 
   function ensureRouterNow(ai: Ai, { project }: { project: boolean }): string[] {
     return [...replaceLegacy(), ...createCurrent(ai, { project })]
+  }
+
+  /**
+   * The same steps as `ensureRouterNow`, reading only. A line the real run would print once per AI (the router of the
+   * legacy step is already there when the AI's own step comes) is listed once.
+   */
+  function simulateRouter(ai: Ai, { project }: { project: boolean }): string[] {
+    const done = lib.previewLegacy()
+    const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
+    const steps = legacyTargets(done)
+    if (!steps.some((s) => s.ai === ai && s.project === project)) steps.push({ ai, project })
+    const seen = new Set<string>()
+    for (const s of steps) {
+      for (const line of createCurrent(s.ai, { project: s.project, simulate: true })) {
+        if (seen.has(`${s.ai}\n${line}`)) continue
+        seen.add(`${s.ai}\n${line}`)
+        lines.push(line)
+      }
+    }
+    return lines
+  }
+
+  /**
+   * The AIs that get the current router after the old-name entries go: present, with something stored (or an active
+   * profile), and whether theirs was a Cursor project rule of the open project.
+   */
+  function legacyTargets(done: readonly { ai: Ai; lever: Lever }[]): { ai: Ai; project: boolean }[] {
+    if (!done.length) return []
+    const manifest = lib.read()
+    const proj = environment.project
+    return [...new Set(done.map((d) => d.ai))]
+      .filter((ai) => adapters[ai].present() && (manifest.stored.some((g) => g.ai === ai) || !!manifest.profiles[ai]))
+      .map((ai) => ({ ai, project: !!proj && done.some((d) => d.ai === ai && d.lever.mode === 'file' && d.lever.path.endsWith('.mdc') && d.lever.path.startsWith(proj)) }))
   }
 
   /**
@@ -249,24 +296,32 @@ export function createController(op: ControllerOptions = {}) {
   function replaceLegacy(): string[] {
     const done = lib.removeLegacy()
     const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
-    const manifest = done.length ? lib.read() : null
-    for (const ai of new Set(done.map((d) => d.ai))) {
-      if (!adapters[ai].present() || !(manifest!.stored.some((g) => g.ai === ai) || manifest!.profiles[ai])) continue
-      const proj = environment.project
-      const projectRule = !!proj && done.some((d) => d.ai === ai && d.lever.mode === 'file' && d.lever.path.endsWith('.mdc') && d.lever.path.startsWith(proj))
-      lines.push(...createCurrent(ai, { project: projectRule }))
-    }
+    for (const s of legacyTargets(done)) lines.push(...createCurrent(s.ai, { project: s.project }))
     return lines
   }
 
-  function createCurrent(ai: Ai, { project }: { project: boolean }): string[] {
+  /** Creates the current router and connector of the AI. With `simulate`, it only reads and returns what it would do. */
+  function createCurrent(ai: Ai, { project, simulate = false }: { project: boolean; simulate?: boolean }): string[] {
     const plan = adapters[ai].router({ project })
     const created: string[] = []
-    if (!plan.alreadyVisible && lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text })) created.push(plan.file)
-    if (plan.server && lib.create({ ai, lever: plan.server.lever, value: plan.server.value })) created.push(`${SERVER_NAME} (MCP)`)
+    if (!plan.alreadyVisible && (simulate ? !exists(plan.file) : lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text }))) created.push(plan.file)
+    if (plan.server && (simulate || lib.create({ ai, lever: plan.server.lever, value: plan.server.value }))) created.push(`${SERVER_NAME} (MCP)`)
     // On Windows, the npx registration the controller created before becomes cmd /c npx.
-    else if (environment.os === 'win' && lib.updateServer(ai, plan.registration)) created.push(`${SERVER_NAME} (MCP, cmd /c npx)`)
+    else if (environment.os === 'win' && (simulate ? lib.wouldUpdateServer(ai, plan.registration) : lib.updateServer(ai, plan.registration))) created.push(`${SERVER_NAME} (MCP, cmd /c npx)`)
     return created
+  }
+
+  /**
+   * The router of `ai` went: another AI that still uses the library may have relied on it (Cursor reads
+   * ~/.claude/skills and skips its own router when it sees Claude Code's). Each such AI gets what it now lacks, at user
+   * level: what it relied on was a user router, seen in every project. A Cursor project rule stays, but it covers only
+   * its own project, so it does not stand in for the user router.
+   */
+  function routersOfOthers(ai: Ai): string[] {
+    const man = lib.read()
+    return present()
+      .filter((x) => x !== ai && (man.stored.some((g) => g.ai === x) || !!man.profiles[x]))
+      .flatMap((x) => createCurrent(x, { project: false }))
   }
 
   function execute(m: Change, { simulate = false, profile: profileName }: { simulate?: boolean; profile?: string } = {}): ChangeResult {
@@ -302,7 +357,12 @@ export function createController(op: ControllerOptions = {}) {
     if (!simulate) {
       const left = lib.read().stored.some((g) => g.ai === m.ai)
       if (left) router = ensureRouter(m.ai)
-      else if (!lib.read().profiles[m.ai]) router = lib.removeCreated(m.ai).removed.map((x) => `- ${x}`)
+      else if (!lib.read().profiles[m.ai]) {
+        const files = new Set(lib.read().created.flatMap((c) => (c.ai === m.ai && c.lever.mode === 'file' ? [c.lever.path] : [])))
+        const removed = lib.removeCreated(m.ai).removed
+        router = removed.map((x) => `- ${x}`)
+        if (removed.some((x) => files.has(x))) router.push(...routersOfOthers(m.ai))
+      }
     }
     return {
       ...m,
@@ -317,7 +377,7 @@ export function createController(op: ControllerOptions = {}) {
     }
   }
 
-  function applyProfile(name: string, ai: Ai = 'claude', { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
+  function applyProfile(name: string, ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
     return lib.operation(() => applyProfileNow(name, ai, simulate))
   }
 
@@ -359,7 +419,7 @@ export function createController(op: ControllerOptions = {}) {
    * `busy` and does not switch. The checks are redone with the lock held, and controlador.json is read again after
    * applying: if the person turned it off in the middle, what was done is undone and nothing is noted over their choice.
    */
-  function applyAuto(name: string, ai: Ai = 'claude'): AutoResult {
+  function applyAuto(name: string, ai: Ai): AutoResult {
     const prior = autoState()
     if (!prior.enabled) return { applied: false, reason: 'off' }
     const p = profile(name)
@@ -416,9 +476,9 @@ export function createController(op: ControllerOptions = {}) {
   function undoNow(ai: Ai, storedBefore: ReadonlySet<string>, stateBefore: ProfileState | null): void {
     const m: Change = { ai, enable: [], store: [], pinned: [] }
     for (const i of items(ai)) {
-      const id = baseId(i.id)
-      if (i.inLibrary && !storedBefore.has(id)) m.enable.push(i)
-      else if (!i.inLibrary && i.enabled && i.manageable && storedBefore.has(id)) m.store.push(i)
+      const was = storedBefore.has(i.id) || storedBefore.has(baseId(i.id))
+      if (i.inLibrary && !was) m.enable.push(i)
+      else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
     }
     lib.setProfile(ai, stateBefore)
     const r = execute(m, {})
@@ -426,7 +486,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /** Goes back to the state before the first profile. */
-  function restore(ai: Ai = 'claude', { simulate = false }: { simulate?: boolean } = {}): ChangeResult | null {
+  function restore(ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult | null {
     return lib.operation(() => restoreNow(ai, simulate))
   }
 
@@ -437,9 +497,10 @@ export function createController(op: ControllerOptions = {}) {
     const before = new Set(state.before)
     const m: Change = { ai, enable: [], store: [], pinned: [] }
     for (const i of items(ai)) {
-      const id = baseId(i.id)
-      if (i.inLibrary && !before.has(id)) m.enable.push(i)
-      else if (!i.inLibrary && i.enabled && i.manageable && before.has(id)) m.store.push(i)
+      // A repeated item stored by hand is noted with its suffix (x#2): either form counts.
+      const was = before.has(i.id) || before.has(baseId(i.id))
+      if (i.inLibrary && !was) m.enable.push(i)
+      else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
     }
     if (!simulate) lib.setProfile(ai, null)
     return execute(m, { simulate })
@@ -522,17 +583,18 @@ export function createController(op: ControllerOptions = {}) {
       const picked = all ? stored : chosen?.get(x) || []
       if (!picked.length) return []
       const r = execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate })
-      if (!simulate) for (const i of r.enable) lib.updateBefore(x, baseId(i.id), false)
+      if (!simulate) for (const i of r.enable) for (const id of new Set([i.id, baseId(i.id)])) lib.updateBefore(x, id, false)
       return [r]
     })
   }
 
   /** The items that best fit the task. By default only the ones not loaded (the AI already sees the rest). */
-  function find(task: string, { ai = 'claude', limit = 5, all = false }: { ai?: Ai; limit?: number; all?: boolean } = {}) {
+  function find(task: string, { ai, limit = 5, all = false }: { ai: Ai; limit?: number; all?: boolean }) {
     type Doc = { id: string; name: string; description: string; tags: string[]; kind: string; enabled: boolean }
     const docs: Doc[] = []
     for (const i of items(ai)) {
-      if (isProtected(i.kind, i.name) || i.kind === 'instructions') continue
+      // A project server waiting for approval is the person's decision in Claude Code, not something to load.
+      if (isProtected(i.kind, i.name) || i.kind === 'instructions' || i.pendingApproval) continue
       const out = !i.enabled || !!i.inLibrary
       if (all || out) docs.push({ id: i.id, name: i.name, description: i.description, tags: i.tags, kind: i.kind, enabled: !out })
       if (i.kind === 'plugin' && (all || out)) for (const p of i.parts || []) docs.push({ id: p.id, name: p.name, description: p.description, tags: i.tags, kind: p.kind, enabled: !out })
@@ -555,8 +617,15 @@ export function createController(op: ControllerOptions = {}) {
     return null
   }
 
+  /** Where the person turns on a plugin or server that is off outside the library (in the AI's own settings). */
+  function howToEnableOff(item: ContextItem): string {
+    const x = t().mcp.enableOff
+    if (item.kind === 'plugin') return x.plugin(item.name)
+    return item.ai === 'codex' ? x.codex(item.name, item.path) : item.ai === 'cursor' ? x.cursor(item.name) : x.claude(item.name)
+  }
+
   /** An item's instructions, on demand. */
-  function load(id: string, { ai = 'claude' }: { ai?: Ai } = {}): Record<string, unknown> {
+  function load(id: string, { ai }: { ai: Ai }): Record<string, unknown> {
     const target = String(id || '').trim().toLowerCase()
     const list = items(ai)
     const part = findPart(target, list)
@@ -569,7 +638,7 @@ export function createController(op: ControllerOptions = {}) {
         kind: item.kind,
         enabled: item.enabled && !item.inLibrary,
         ...(item.parts?.length ? { parts: item.parts.map((p) => ({ id: p.id, name: p.name, kind: p.kind })) } : {}),
-        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli) : null,
+        howToEnable: item.inLibrary ? t().mcp.howToEnable(item.id, cli, autoState().enabled) : item.enabled ? null : howToEnableOff(item),
       }
     }
     const file = part ? part.part.file : item!.instructionsFile
@@ -586,7 +655,7 @@ export function createController(op: ControllerOptions = {}) {
       kind,
       instructions: body.length > LIMIT ? body.slice(0, LIMIT) + '\n[...]' : body.trim(),
       ...(folder ? { folder, files } : {}),
-      ...(kind === 'agent' ? { note: t().mcp.agentNote } : {}),
+      ...(kind === 'agent' ? { note: autoState().enabled ? t().mcp.agentNote : t().mcp.agentNoteManual } : {}),
     }
   }
 
@@ -595,10 +664,15 @@ export function createController(op: ControllerOptions = {}) {
     return exts.flatMap((e) => listFiles(folder, e)).sort()
   }
 
+  /**
+   * Rewrites the pinned list of perfis.json, keeping every other key. The file is the person's: one that cannot be
+   * read (bad JSON, not an object, a read error) stops with the path in the error and stays as it is.
+   */
   function changePinned(ids: readonly string[], pin: boolean): string[] {
-    const set = new Set(profilesConfig().pinned)
+    const raw = readConfigJson(profilesFile)
+    const set = new Set(profilesConfigFromDisk(raw).pinned)
     for (const id of ids) pin ? set.add(id) : set.delete(id)
-    writeJson(profilesFile, withPinned(readJson<unknown>(profilesFile, {}), [...set]))
+    writeJson(profilesFile, withPinned(raw, [...set]))
     return [...set]
   }
 
@@ -635,6 +709,11 @@ export function createController(op: ControllerOptions = {}) {
     load,
     pin: (ids: readonly string[]) => changePinned(ids, true),
     unpin: (ids: readonly string[]) => changePinned(ids, false),
+    /** The pin targets that point to no item of any present AI (they still go on the list: the item may come later). */
+    unmatchedPins: (ids: readonly string[]): string[] => {
+      const all = present().flatMap((ai) => items(ai))
+      return ids.filter((p) => !all.some((i) => pinMatches(i, p)))
+    },
     measure,
     serverArgs: SERVER_ARGS,
   }

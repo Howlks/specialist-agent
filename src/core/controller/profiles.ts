@@ -13,45 +13,48 @@ interface Base {
 
 // Catalog theme → profile. The ids are part of the shared state (perfis.json, the manifest) and stay as they are.
 // "dados" has no catalog theme and comes in by its keywords. Keywords are in Portuguese and English on purpose.
+// One keyword in an item's name or tags is worth 2 points, which already reaches the 2-point rule: so the keywords are
+// only precise words. Generic ones (code, test, web, data, model, image, git, token, edit, design...) would pull in
+// items of every area; the categories and the catalog link still use them.
 const BASE: Record<string, Base> = {
   video: {
     theme: 'midia',
     categories: 'video anim img voz dub legenda avatar musica youtube',
-    keywords: 'video animacao animation motion remotion ffmpeg render voz voice tts audio legenda subtitle caption musica music imagem image youtube shorts editar edit',
+    keywords: 'video animacao animation remotion ffmpeg voz voice tts legenda subtitle caption musica music youtube shorts',
   },
   web: {
     theme: 'design',
     categories: 'design sites',
-    keywords: 'web site website frontend react nextjs vue svelte css tailwind html ui ux design figma layout landing componente component navegador browser playwright pagina',
+    keywords: 'website frontend react nextjs vue svelte css tailwind html figma landing navegador browser playwright',
   },
   dados: {
     categories: 'docs',
-    keywords: 'dados data sql database banco postgres mysql sqlite supabase csv excel xlsx planilha spreadsheet pandas analytics analise grafico chart dashboard bigquery etl notebook jupyter',
+    keywords: 'sql database postgres mysql sqlite supabase csv excel xlsx planilha spreadsheet pandas analytics grafico dashboard bigquery etl jupyter',
   },
   jogos: {
     theme: 'jogos',
     categories: 'jogos pixel',
-    keywords: 'jogo game gamedev godot unity unreal roblox sprite pixel tilemap shader level fase blender',
+    keywords: 'jogo game gamedev godot unity unreal roblox sprite tilemap blender',
   },
   dev: {
     theme: 'dev',
     categories: 'codigo',
-    keywords: 'programacao code review revisao test teste debug refactor git github typescript python deploy commit lint',
+    keywords: 'programacao refactor github typescript python deploy commit lint',
   },
   terminal: {
     theme: 'terminal',
     categories: 'mods',
-    keywords: 'terminal shell statusline hud mod tmux prompt token economia memoria memory',
+    keywords: 'terminal shell statusline hud tmux',
   },
   local: {
     theme: 'local',
     categories: 'local auto',
-    keywords: 'ollama llm modelo model gpu automacao automation workflow n8n',
+    keywords: 'ollama llm gpu n8n',
   },
   reversa: {
     theme: 'reversa',
     categories: '',
-    keywords: 'reversa reverse ghidra ida binario binary disassembler decompiler apk android frida firmware ctf malware exploit',
+    keywords: 'reversa ghidra ida disassembler decompiler apk frida firmware ctf malware exploit',
   },
 }
 
@@ -141,14 +144,18 @@ export function matches(profile: Profile, item: ProfileCandidate): boolean {
   return score >= 2
 }
 
-/** The profile that best fits the task, or null. */
-export function suggestProfile(profiles: readonly Profile[], task: string): Profile | null {
-  const index = createIndex(profiles.map((p) => ({ id: p.id, name: `${p.id} ${p.name}`, tags: p.categories, description: `${p.keywords.join(' ')} ${p.description}`, profile: p })))
-  return search(index, task, { limit: 1 })[0]?.doc.profile || null
-}
-
 /** Minimum score of the leading profile for automatic mode to act: the same 2-point rule as items. */
 export const AUTO_MIN_SCORE = 2
+
+/**
+ * The profile that best fits the task, or null. The best one by the ranking counts only if it scores at least
+ * AUTO_MIN_SCORE (`profileScore`): one weak word in common (a keyword or the description) is not enough.
+ */
+export function suggestProfile(profiles: readonly Profile[], task: string): Profile | null {
+  const index = createIndex(profiles.map((p) => ({ id: p.id, name: `${p.id} ${p.name}`, tags: p.categories, description: `${p.keywords.join(' ')} ${p.description}`, profile: p })))
+  const best = search(index, task, { limit: 1 })[0]?.doc.profile
+  return best && rate(best, task).score >= AUTO_MIN_SCORE ? best : null
+}
 /** How far ahead of the runner-up the leader must be, in points. */
 export const AUTO_MARGIN = 2
 

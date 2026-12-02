@@ -84,6 +84,8 @@ export interface ContextItem {
   hasHooks?: boolean
   /** MCP: tool names, when measured. */
   tools?: string[]
+  /** MCP of a project's .mcp.json that Claude Code has not approved yet: it does not load and is not offered. */
+  pendingApproval?: boolean
   /** The item's id in a catalog, when recognized. */
   catalogId?: string
 }

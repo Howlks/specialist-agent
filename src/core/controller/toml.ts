@@ -194,3 +194,27 @@ export function removeTable(text: string, path: readonly string[]): string | nul
 }
 
 export const tableByPath = (tables: readonly TomlTable[], path: readonly string[]) => tables.find((t) => !t.isList && same(t.path, path))
+
+const startsWith = (a: readonly string[], b: readonly string[]) => b.every((x, i) => a[i] === x)
+
+/** Whether `rest` is defined inside a value: keys come flattened with dots ("env.KEY") and inline tables nest. */
+function definedIn(value: unknown, rest: readonly string[]): boolean {
+  if (!rest.length) return true
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.entries(value).some(([k, v]) => {
+    const parts = k.split('.')
+    if (parts.length >= rest.length) return startsWith(parts, rest)
+    return startsWith(rest, parts) && definedIn(v, rest.slice(parts.length))
+  })
+}
+
+/**
+ * Whether the key path exists in any form TOML allows: a [header] at it or under it, a dotted key
+ * (`mcp_servers.x.command = ...`, also inside `[mcp_servers]`) or an inline table (`x = { ... }`).
+ */
+export function keyDefined(tables: readonly TomlTable[], path: readonly string[]): boolean {
+  return tables.some((t) => {
+    if (t.path.length >= path.length) return startsWith(t.path, path)
+    return startsWith(path, t.path) && definedIn(t.values, path.slice(t.path.length))
+  })
+}

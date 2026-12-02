@@ -19,6 +19,9 @@ export async function measureServer(c: McpConfig, { timeout = 20000, env = proce
   const child = win
     ? spawn([c.command, ...(c.args || [])].map(quote).join(' '), { shell: true, env: { ...env, ...(c.env || {}) }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     : spawn(c.command, c.args || [], { env: { ...env, ...(c.env || {}) }, stdio: ['pipe', 'pipe', 'ignore'] })
+  // A server that dies before reading makes the pipe fail (EPIPE): without a listener that error would end this
+  // process. The exit and the timeout already end the measurement with a message.
+  child.stdin.on('error', () => undefined)
   const send = (m: unknown) => child.stdin.write(JSON.stringify(m) + '\n')
   const tools: McpTool[] = []
   try {

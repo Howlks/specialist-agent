@@ -58,6 +58,7 @@ export async function profile(ctl: Controller, rest: string[], flags: Flags): Pr
   if (pinAction) {
     if (!others.length) throw new UsageError(t().prof.sayWhat(pinAction, CLI))
     const pinned = pinAction === 'pin' ? ctl.pin(others) : ctl.unpin(others)
+    if (pinAction === 'pin') for (const x of ctl.unmatchedPins(others)) say(c.yellow(`  ! ${t().prof.pinNotFound(x)}`))
     say(`  ${t().prof.pinned(pinned.length ? pinned.join(', ') : t().prof.none)}`)
     return 0
   }

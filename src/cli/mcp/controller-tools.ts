@@ -104,7 +104,8 @@ export function controllerTools(ctl: () => Controller, ai: () => Ai | null) {
           stored: r.store.length,
           savings: r.savings,
           restart: r.restartNeeded ? t().mcp.restart : null,
-          command: `${CLI} profile ${r.profile}`,
+          // With the AI that asked: without --ai the terminal would apply it to Claude Code.
+          command: `${CLI} profile ${r.profile} --ai ${who}`,
           notice,
         }
       } catch (e) {

@@ -5,9 +5,10 @@ import { describe, expect, it } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { appendTable, parseToml, tableByPath } from '../../src/core/controller/toml.ts'
+import { commandDescription, descriptionWithoutSecrets } from '../../src/core/controller/mcp-description.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { measureServer } from '../../src/core/node/controller/measure.ts'
-import { makeHome, snapshot, write } from './fake-home.ts'
+import { makeHome, skill, snapshot, write } from './fake-home.ts'
 
 import { catalog } from './fake-catalog.ts'
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
@@ -93,6 +94,56 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers.figma).toBeUndefined()
     expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers['specialist-context']).toBeTruthy()
     ctl.unstore([], { ai: 'cursor', all: true })
+    expect(snap()).toEqual(before)
+  })
+
+  it("when Claude Code's router goes, Cursor (which relied on it) gets its own", () => {
+    const { home, ctl } = fresh()
+    const claudeRouter = join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md')
+    const cursorRouter = join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md')
+    ctl.store(['remotion-video'], { ai: 'claude' })
+    ctl.store(['cursor-web'], { ai: 'cursor' })
+    // Cursor reads ~/.claude/skills: it saw the Claude Code router and made none.
+    expect(existsSync(claudeRouter)).toBe(true)
+    expect(existsSync(cursorRouter)).toBe(false)
+    const [r] = ctl.unstore([], { ai: 'claude', all: true })
+    expect(existsSync(claudeRouter)).toBe(false)
+    expect(existsSync(cursorRouter)).toBe(true)
+    expect(r!.router).toContain(cursorRouter)
+    expect(ctl.library.read().created.some((c) => c.ai === 'cursor' && c.lever.mode === 'file' && c.lever.path === cursorRouter)).toBe(true)
+    // When Cursor's library empties too, its router goes as well.
+    ctl.unstore([], { ai: 'cursor', all: true })
+    expect(existsSync(cursorRouter)).toBe(false)
+  })
+
+  it("a Cursor project rule does not stand in for the user router Cursor relied on when Claude Code's goes", () => {
+    const { home, ctl } = fresh()
+    const cursorRouter = join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md')
+    const rule = join(home.project, '.cursor', 'rules', 'specialist-context-router.mdc')
+    ctl.store(['remotion-video'], { ai: 'claude' })
+    ctl.store(['cursor-web'], { ai: 'cursor' })
+    expect(ctl.ensureRouter('cursor', { project: true })).toContain(rule)
+    // Claude Code's library empties while another project is open: Cursor still needs a router in every project.
+    const other = join(home.root, 'other-project')
+    mkdirSync(other, { recursive: true })
+    const elsewhere = createController({ home: home.home, project: other, env: {}, os: 'linux', catalog, now: NOW })
+    const [r] = elsewhere.unstore([], { ai: 'claude', all: true })
+    expect(existsSync(cursorRouter)).toBe(true)
+    expect(r!.router).toContain(cursorRouter)
+    // The project rule stays as it was.
+    expect(existsSync(rule)).toBe(true)
+  })
+
+  it('a JSON file on a single line stays on a single line, and the way back leaves it byte by byte', () => {
+    const { home, ctl, snap } = fresh()
+    const file = join(home.home, '.cursor', 'mcp.json')
+    writeFileSync(file, '{"mcpServers":{"figma":{"url":"https://mcp.figma.com/mcp"},"other":{"command":"x"}}}\n')
+    const before = snap()
+    ctl.store(['figma'], { ai: 'cursor' })
+    const stored = readFileSync(file, 'utf8')
+    expect(stored.trimEnd()).not.toContain('\n')
+    expect(JSON.parse(stored).mcpServers.figma).toBeUndefined()
+    ctl.unstore(['figma'], { ai: 'cursor' })
     expect(snap()).toEqual(before)
   })
 
@@ -261,6 +312,37 @@ describe('profiles: turn on, turn off and restore', { timeout: 30000 }, () => {
     expect(inLib).toEqual(['claude:mcp:postgres', 'claude:skill:sql-helper'])
   })
 
+  it('a repeated item (id with #2) stored by hand while a profile is active stays stored on restore', () => {
+    const { home, ctl } = fresh()
+    // The same skill in ~/.agents/skills and in the old ~/.codex/skills: the second one is codex:skill:dup-video#2.
+    for (const dir of [join(home.home, '.agents', 'skills'), join(home.home, '.codex', 'skills')]) write(join(dir, 'dup-video', 'SKILL.md'), skill('dup-video', 'Render video clips with ffmpeg.'))
+    expect(ctl.items('codex').filter((i) => i.name === 'dup-video').map((i) => i.id)).toEqual(['codex:skill:dup-video', 'codex:skill:dup-video#2'])
+    ctl.applyProfile('video', 'codex')
+    ctl.store(['codex:skill:dup-video#2'], { ai: 'codex' })
+    ctl.restore('codex')
+    expect(ctl.items('codex').filter((i) => i.name === 'dup-video').map((i) => [i.id, !!i.inLibrary])).toEqual([
+      ['codex:skill:dup-video', false],
+      ['codex:skill:dup-video#2', true],
+    ])
+  })
+
+  it('a pin matches like a target: a plugin by its name before the @, an item by the end of its id', () => {
+    const { home, ctl } = fresh()
+    const root = join(home.cache, 'caveman-plugin')
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'caveman', description: 'Terse answers' })
+    write(join(root, 'skills', 'talk', 'SKILL.md'), '---\nname: talk\ndescription: Talk with fewer words.\n---\n\nTalk.\n')
+    const installed = join(home.home, '.claude', 'plugins', 'installed_plugins.json')
+    const data = json(installed)
+    data.plugins['caveman@other-mkt'] = [{ scope: 'user', installPath: root }]
+    write(installed, data)
+    ctl.pin(['caveman', 'agente:game-designer'])
+    const r = ctl.applyProfile('video', 'claude')
+    expect(ids(r.store)).not.toContain('claude:plugin:caveman@other-mkt')
+    expect(ids(r.store)).not.toContain('claude:agente:game-designer')
+    expect(ids(r.pinned)).toEqual(expect.arrayContaining(['claude:plugin:caveman@other-mkt', 'claude:skill:caveman', 'claude:agente:game-designer']))
+    expect(ctl.unmatchedPins(['caveman', 'nothing-like-it'])).toEqual(['nothing-like-it'])
+  })
+
   it('a profile in Codex uses enabled = false and comes back; the English alias finds it', () => {
     const { ctl, snap } = fresh()
     const before = snap()
@@ -302,7 +384,23 @@ describe('router on demand: find and load', { timeout: 30000 }, () => {
     expect(String(s.folder)).toMatch(/biblioteca/)
     const mcp = ctl.load('claude:mcp:postgres', { ai: 'claude' })
     expect(mcp.howToEnable).toMatch(/library return/)
+    // activate_profile only previews with automatic mode off: it is offered only with it on.
+    expect(mcp.howToEnable).not.toMatch(/activate_profile/)
+    ctl.enableAuto()
+    expect(ctl.load('claude:mcp:postgres', { ai: 'claude' }).howToEnable).toMatch(/library return .*activate_profile/)
+    ctl.disableAuto()
     expect(ctl.load('nothing', { ai: 'claude' })).toEqual({ error: 'Could not find "nothing". Call find_skills first.' })
+  })
+
+  it('a .mcp.json server waiting for approval in Claude Code is not offered; one turned off in /mcp is', () => {
+    const { home, ctl } = fresh()
+    const found = () => ctl.find('shared server', { ai: 'claude' }).items.map((i) => i.id)
+    expect(found()).not.toContain('claude:projeto:mcp:shared')
+    write(join(home.project, '.claude', 'settings.local.json'), { enabledMcpjsonServers: ['shared'] })
+    const cfg = json(join(home.home, '.claude.json'))
+    cfg.projects[home.project.replace(/\\/g, '/')].disabledMcpServers = ['shared']
+    write(join(home.home, '.claude.json'), cfg)
+    expect(found()).toContain('claude:projeto:mcp:shared')
   })
 
   it('finds and loads a skill from inside a turned-off plugin', () => {
@@ -313,7 +411,10 @@ describe('router on demand: find and load', { timeout: 30000 }, () => {
     const s = ctl.load('claude:skill:vid:subtitles', { ai: 'claude' })
     expect(s.instructions).toMatch(/Instructions of subtitles/)
     const a = ctl.load('claude:agente:vid:editor', { ai: 'claude' })
-    expect(a.note).toMatch(/subagent/)
+    expect(a.note).toMatch(/subagent/i)
+    expect(a.note).not.toMatch(/activate_profile/)
+    ctl.enableAuto()
+    expect(ctl.load('claude:agente:vid:editor', { ai: 'claude' }).note).toMatch(/activate_profile/)
   })
 })
 
@@ -341,9 +442,31 @@ describe('context and recommendations', { timeout: 30000 }, () => {
     expect(Object.values(JSON.parse(saved))[0]).toMatchObject({ ferramentas: [{ name: 'one' }, { name: 'two' }], em: '2026-11-09T12:00:00.000Z' })
   })
 
+  it('ENABLE_TOOL_SEARCH turned off in settings.json (not in the environment) also gives the recommendation', () => {
+    const { home, ctl } = fresh()
+    const toolSearch = () => ctl.recommendations(ctl.context(['claude'])).filter((r) => /ENABLE_TOOL_SEARCH/.test(r.text))
+    expect(toolSearch()).toEqual([])
+    const settings = join(home.home, '.claude', 'settings.json')
+    write(settings, { ...json(settings), env: { ENABLE_TOOL_SEARCH: 'false' } })
+    expect(toolSearch().map((r) => r.text)).toEqual([expect.stringContaining('ENABLE_TOOL_SEARCH=false')])
+    // The environment wins over settings.json, as in the cost.
+    const env = createController({ home: home.home, project: home.project, env: { ENABLE_TOOL_SEARCH: 'true' }, os: 'linux', catalog, now: NOW })
+    expect(env.recommendations(env.context(['claude'])).filter((r) => /ENABLE_TOOL_SEARCH/.test(r.text))).toEqual([])
+  })
+
   it('the meter refuses a remote server and says when the server does not answer', async () => {
     await expect(measureServer({ url: 'https://x' })).rejects.toThrow(/remote/)
     await expect(measureServer({ command: process.execPath, args: ['-e', 'setTimeout(()=>{},5000)'] }, { timeout: 300 })).rejects.toThrow(/in time/)
+  })
+
+  it('a server that dies before reading what is sent fails the measurement, not the process (EPIPE)', async () => {
+    const { home } = fresh()
+    // Answers initialize with stdin already closed and exits: the next message finds the pipe closed (on Mac and Linux
+    // the write fails with EPIPE; on Windows the shell in between keeps the pipe open, so only the exit shows).
+    const server = join(home.root, 'dies.mjs')
+    write(server, "process.stdin.destroy()\nprocess.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }) + '\\n', () => process.exit(0))\n")
+    for (let n = 0; n < 5; n++) await expect(measureServer({ command: process.execPath, args: [server] }, { timeout: 5000 })).rejects.toThrow(/closed|EPIPE|EOF/)
+    await expect(measureServer({ command: process.execPath, args: ['-e', ''] }, { timeout: 5000 })).rejects.toThrow(/closed/)
   })
 })
 
@@ -571,6 +694,20 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(json(cursorMcp).mcpServers['specialist-context']).toBeUndefined()
   })
 
+  it('--simulate lists the npx registration it would turn into cmd /c npx, without changing it', () => {
+    const { home } = fresh()
+    const linux = withOs(home, 'linux')
+    linux.ensureRouter('cursor')
+    linux.ensureRouter('codex')
+    const win = withOs(home, 'win')
+    const before = snapshot(home.root, () => false)
+    const simulated = [win.ensureRouter('cursor', { simulate: true }), win.ensureRouter('codex', { simulate: true })]
+    expect(simulated).toEqual([['specialist-context (MCP, cmd /c npx)'], ['specialist-context (MCP, cmd /c npx)']])
+    expect(snapshot(home.root, () => false)).toEqual(before)
+    // The real run prints the same lines.
+    expect([win.ensureRouter('cursor'), win.ensureRouter('codex')]).toEqual(simulated)
+  })
+
   it("an npx registration the person created or changed stays as it is", () => {
     const { home } = fresh()
     const cursorMcp = join(home.home, '.cursor', 'mcp.json')
@@ -593,6 +730,53 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(read(toml)).toBe(before)
   })
 
+  it('the Codex connector table the person changed (args, another key, a subtable) stays when the library empties', () => {
+    for (const change of [
+      (text: string) => text.replace('"--compact"', '"--compact", "--extra"'),
+      (text: string) => text.replace(/(\[mcp_servers\.specialist-context\]\n)/, '$1env = { KEY = "x" }\n'),
+      (text: string) => text + '\n[mcp_servers.specialist-context.env]\nKEY = "x"\n',
+    ]) {
+      const { home, ctl } = fresh()
+      const toml = join(home.home, '.codex', 'config.toml')
+      ctl.store(['codex:mcp:blender'])
+      expect(tableByPath(parseToml(read(toml)), ['mcp_servers', 'specialist-context'])).toBeTruthy()
+      writeFileSync(toml, change(read(toml)))
+      const edited = read(toml)
+      ctl.unstore(['codex:mcp:blender'])
+      // Only the blender line changed back: the edited connector table is all there.
+      expect(read(toml)).toBe(edited.replace('[mcp_servers.blender]\nenabled = false\n', '[mcp_servers.blender]\n'))
+      expect(ctl.library.read().created.filter((c) => c.ai === 'codex')).toEqual([])
+    }
+    // Unchanged, it goes.
+    const { home, ctl } = fresh()
+    ctl.store(['codex:mcp:blender'])
+    const r = ctl.unstore(['codex:mcp:blender'])
+    expect(r[0]!.router.join(' ')).toContain('mcp_servers.specialist-context')
+    expect(tableByPath(parseToml(read(join(home.home, '.codex', 'config.toml'))), ['mcp_servers', 'specialist-context'])).toBeUndefined()
+  })
+
+  it('a Codex connector written as an inline table or with dotted keys is not appended again: config.toml stays the same', () => {
+    for (const form of ['[mcp_servers]\nspecialist-context = { command = "npx", args = ["x"] }\n', 'mcp_servers.specialist-context.command = "npx"\n\n[mcp_servers.blender]\ncommand = "uvx"\n']) {
+      const { home, ctl } = fresh()
+      const toml = join(home.home, '.codex', 'config.toml')
+      writeFileSync(toml, form)
+      ctl.ensureRouter('codex')
+      expect(read(toml)).toBe(form)
+      expect(ctl.library.create({ ai: 'codex', lever: { mode: 'toml', file: toml, table: ['mcp_servers', 'specialist-context'] }, value: { command: 'npx' } })).toBe(false)
+      expect(read(toml)).toBe(form)
+    }
+  })
+
+  it('removing what was created lists an edited Codex connector as kept', () => {
+    const { home, ctl } = fresh()
+    const toml = join(home.home, '.codex', 'config.toml')
+    ctl.ensureRouter('codex')
+    writeFileSync(toml, read(toml).replace('"--compact"', '"--compact", "--extra"'))
+    const r = ctl.library.removeCreated('codex')
+    expect(r.kept).toEqual([`${toml} (mcp_servers.specialist-context)`])
+    expect(read(toml)).toContain('"--extra"')
+  })
+
   const SECRET = 'sk-SECRET-123'
   const withSecret = () => {
     const c = fresh()
@@ -604,6 +788,11 @@ describe('the npx server registration on Windows (R14) and the secret out of the
       command: { type: 'stdio', command: 'npx', args: ['-y', '@org/server-mcp@1.2.3', `--token=${SECRET}`], env: { KEY: SECRET } },
       docker: { type: 'stdio', command: 'docker', args: ['run', '-i', '-e', `KEY=${SECRET}`, 'image'] },
       script: { type: 'stdio', command: 'node', args: ['/home/ana/server.js', `--password=${SECRET}`] },
+      inside: { type: 'stdio', command: `npx -y @org/inside-mcp --token=${SECRET}` },
+      windows: { type: 'stdio', command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\srv\\index.js', `--key=${SECRET}`] },
+      quoted: { type: 'stdio', command: `"C:\\My Tools\\npx" -y pkg-q --key=${SECRET}` },
+      mac: { type: 'stdio', command: '/Users/ana/Library/Application Support/Foo/server', args: ['--port', '1', `--key=${SECRET}`] },
+      spaced: { type: 'stdio', command: 'C:\\Program Files\\nodejs\\npx', args: ['-y', 'pkg', `--key=${SECRET}`] },
     }
     writeFileSync(file, JSON.stringify(cfg, null, 2))
     return c
@@ -617,7 +806,29 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(d('docker')).toBe('docker')
     expect(d('script')).toBe('node')
     expect(d('playwright')).toBe('npx @playwright/mcp@latest')
-    for (const i of ctl.items('claude')) expect(JSON.stringify(i.description), i.id).not.toContain(SECRET)
+    expect(d('inside')).toBe('npx @org/inside-mcp')
+    expect(d('windows')).toBe('C:\\Program Files\\nodejs\\node.exe')
+    expect(d('quoted')).toBe('"C:\\My Tools\\npx" pkg-q')
+    // With the arguments apart, the command is the whole executable, even with spaces and no .exe.
+    expect(d('mac')).toBe('"/Users/ana/Library/Application Support/Foo/server"')
+    expect(d('spaced')).toBe('"C:\\Program Files\\nodejs\\npx" pkg')
+    for (const i of ctl.items('claude')) {
+      expect(JSON.stringify(i.description), i.id).not.toContain(SECRET)
+      // The manifest description goes through this on every read: read again, it stays the same.
+      if (i.kind === 'mcp') expect(descriptionWithoutSecrets(i.description), i.id).toBe(i.description)
+    }
+  })
+
+  it('a command with the arguments inside it is split first; a description read again stays the same', () => {
+    expect(commandDescription(`npx -y pkg --token=${SECRET}`)).toBe('npx pkg')
+    expect(commandDescription(`C:\\Program Files\\nodejs\\node.exe server.js --token=${SECRET}`)).toBe('C:\\Program Files\\nodejs\\node.exe')
+    expect(commandDescription(`npx -y mcp.example.com --token=${SECRET}`)).toBe('npx mcp.example.com')
+    expect(commandDescription(`docker run -e KEY=${SECRET} image`)).toBe('docker')
+    // The manifest description goes through this on every read: a path with spaces is not cut at the first space.
+    for (const ok of ['C:\\Program Files\\nodejs\\node.exe', 'npx pkg', 'C:\\Program Files\\nodejs\\npx.cmd pkg', 'docker', 'https://x.io', '"C:\\My Tools\\npx" pkg-q', '"/Users/ana/Library/Application Support/Foo/server"'])
+      expect(descriptionWithoutSecrets(ok)).toBe(ok)
+    expect(commandDescription(`"C:\\My Tools\\npx" -y pkg-q --key=${SECRET}`)).toBe('"C:\\My Tools\\npx" pkg-q')
+    expect(descriptionWithoutSecrets(`npx -y pkg --token=${SECRET}`)).toBe('npx pkg')
   })
 
   it('storing puts no secret in the manifest nor in the find summary; the whole configuration goes to the library with mode 600', () => {
@@ -728,6 +939,17 @@ describe('entries of an older build under the old names (specialist-roteador, sp
     ctl.unstore(['cursor-web'], { ai: 'cursor' })
     expect(snapshot(home.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak') || rel.endsWith('config.toml'))).toEqual(before)
     expect(readFileSync(f.toml, 'utf8').trimEnd()).toBe(tomlBefore.trimEnd())
+  })
+
+  it('library router --simulate lists the old entries it would remove, and changes nothing', () => {
+    const { home, ctl } = fresh()
+    withLegacy(home)
+    const before = snapshot(home.root, () => false)
+    const simulated = ctl.ensureRouter('claude', { simulate: true })
+    expect(simulated.filter((x) => x.startsWith('- '))).toHaveLength(4)
+    expect(snapshot(home.root, () => false)).toEqual(before)
+    // The real run prints the same lines.
+    expect(ctl.ensureRouter('claude')).toEqual(simulated)
   })
 
   it('the Claude Code ones are replaced when Claude Code uses the library', () => {

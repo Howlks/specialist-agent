@@ -8,7 +8,7 @@ import { fingerprint, type Measurements } from '../../src/core/node/controller/a
 import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../src/core/controller/tokens.ts'
 import { makeHome, skill, write } from './fake-home.ts'
 import { pluginServers } from '../../src/core/node/controller/plugin-servers.ts'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 
 const readJsonFile = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 
@@ -90,6 +90,33 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
     expect(i['claude:mcp:a']!.enabled).toBe(false)
   })
 
+  it(".mcp.json servers load only once approved (enableAllProjectMcpServers, enabledMcpjsonServers), never if in disabledMcpjsonServers", () => {
+    const h = makeHome()
+    const full = UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool
+    const shared = () => byId(createClaudeAdapter({ home: h.home, project: h.project, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:projeto:mcp:shared']!
+    // Not approved yet: it does not load, and the reason says so.
+    expect(shared()).toMatchObject({ enabled: false, tokens: 0, pendingApproval: true, reason: expect.stringMatching(/approval/) })
+    // Approved by name in the project's settings.local.json.
+    write(join(h.project, '.claude', 'settings.local.json'), { enabledMcpjsonServers: ['shared'] })
+    expect(shared()).toMatchObject({ enabled: true, tokens: full })
+    expect(shared().pendingApproval).toBeUndefined()
+    // Approved by name in the project entry of ~/.claude.json.
+    write(join(h.project, '.claude', 'settings.local.json'), {})
+    const claudeJson = join(h.home, '.claude.json')
+    const cfg = readJsonFile(claudeJson)
+    cfg.projects[h.project.replace(/\\/g, '/')].enabledMcpjsonServers = ['shared']
+    write(claudeJson, cfg)
+    expect(shared().tokens).toBe(full)
+    // All approved in the user settings, but this one turned down: it does not load.
+    cfg.projects[h.project.replace(/\\/g, '/')].enabledMcpjsonServers = []
+    write(claudeJson, cfg)
+    write(join(h.home, '.claude', 'settings.json'), { enableAllProjectMcpServers: true })
+    expect(shared().tokens).toBe(full)
+    write(join(h.project, '.claude', 'settings.json'), { disabledMcpjsonServers: ['shared'] })
+    expect(shared()).toMatchObject({ enabled: false, tokens: 0 })
+    expect(shared().pendingApproval).toBeUndefined()
+  })
+
   it('CLAUDE_CONFIG_DIR changes the folder', () => {
     const h3 = makeHome()
     const other = join(h3.root, 'other')
@@ -112,6 +139,30 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
     const h4 = makeHome()
     write(join(h4.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'specialist-context@specialist-context': [{ scope: 'user', installPath: join(h4.cache, 'sa') }] } })
     expect(createClaudeAdapter({ home: h4.home, project: null, env: {}, os: 'linux' }).router().server).toBeNull()
+  })
+
+  it("the controller plugin turned off, or installed in another project, does not cover the connector: it is registered", () => {
+    const h = makeHome()
+    const id = 'specialist-context@specialist-context'
+    const installed = join(h.home, '.claude', 'plugins', 'installed_plugins.json')
+    const router = (project: string | null = h.project) => createClaudeAdapter({ home: h.home, project, env: {}, os: 'linux' }).router().server
+    // Of another project only.
+    write(installed, { plugins: { [id]: [{ scope: 'project', projectPath: join(h.root, 'elsewhere'), installPath: join(h.cache, 'sa') }] } })
+    expect(router()).not.toBeNull()
+    // Of this project, turned on there: covered.
+    write(installed, { plugins: { [id]: [{ scope: 'project', projectPath: h.project, installPath: join(h.cache, 'sa') }] } })
+    write(join(h.project, '.claude', 'settings.json'), { enabledPlugins: { [id]: true } })
+    expect(router()).toBeNull()
+    // A user plugin turned off in this project's settings.
+    write(installed, { plugins: { [id]: [{ scope: 'user', installPath: join(h.cache, 'sa') }] } })
+    write(join(h.project, '.claude', 'settings.json'), { enabledPlugins: { [id]: false } })
+    expect(router()).not.toBeNull()
+    // A user plugin turned off in the user settings.
+    write(join(h.project, '.claude', 'settings.json'), {})
+    write(join(h.home, '.claude', 'settings.json'), { enabledPlugins: { [id]: false } })
+    expect(router()).not.toBeNull()
+    write(join(h.home, '.claude', 'settings.json'), {})
+    expect(router()).toBeNull()
   })
 })
 
@@ -185,6 +236,30 @@ describe('Codex adapter', { timeout: 30000 }, () => {
     expect(byId(codex.inventory({}))['codex:instrucoes:AGENTS.override.md']!.tokens).toBe(estimateTokens('override'))
   })
 
+  it('the AGENTS files from the repository root down to the open folder share 32,768 bytes; the user one has its own', () => {
+    const h = makeHome()
+    const sub = join(h.project, 'packages', 'app')
+    mkdirSync(join(h.project, '.git'), { recursive: true })
+    const rootText = '# Root\n\nRun the tests.\n'
+    // Two bytes per letter: over the limit in bytes, under it in characters.
+    const accents = 'ç'.repeat(20000)
+    write(join(sub, 'AGENTS.md'), accents)
+    write(join(h.project, 'packages', 'AGENTS.override.md'), '   ')
+    write(join(h.project, 'packages', 'AGENTS.md'), 'Packages.\n')
+    write(join(h.home, '.codex', 'AGENTS.md'), accents)
+    write(join(h.project, 'AGENTS.md'), rootText)
+    const nested = byId(createCodexAdapter({ home: h.home, project: sub, env: {}, os: 'linux' }).inventory({}))
+    // Root, then packages (an empty override does not count), then the open folder with what is left of the budget.
+    expect(Object.keys(nested).filter((id) => id.startsWith('codex:projeto:instrucoes'))).toEqual(['codex:projeto:instrucoes:AGENTS.md', 'codex:projeto:instrucoes:packages:AGENTS.md', 'codex:projeto:instrucoes:packages:app:AGENTS.md'])
+    expect(nested['codex:projeto:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens(rootText))
+    expect(nested['codex:projeto:instrucoes:packages:AGENTS.md']!.tokens).toBe(estimateTokens('Packages.\n'))
+    const left = 32768 - Buffer.byteLength(rootText) - Buffer.byteLength('Packages.\n')
+    expect(nested['codex:projeto:instrucoes:packages:app:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(Math.floor(left / 2))))
+    expect(nested['codex:projeto:instrucoes:packages:app:AGENTS.md']!.name).toBe('packages/app/AGENTS.md')
+    // The user file (CODEX_HOME) has its own 32 KiB.
+    expect(nested['codex:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(16384)))
+  })
+
   it('CODEX_HOME changes the folder; the router in ~/.agents/skills and a table in config.toml', () => {
     const other = join(home.root, 'codex-home')
     write(join(other, 'config.toml'), '[mcp_servers.only-here]\ncommand = "x"\n')
@@ -193,6 +268,35 @@ describe('Codex adapter', { timeout: 30000 }, () => {
     const r = codex.router()
     expect(r.file).toBe(join(home.home, '.agents', 'skills', 'specialist-context-router', 'SKILL.md'))
     expect(r.server!.lever).toEqual({ mode: 'toml', file: join(home.home, '.codex', 'config.toml'), table: ['mcp_servers', 'specialist-context'] })
+  })
+
+  it('servers as an inline table or with dotted keys are listed, not manageable; the router sees its own in any form', () => {
+    const h = makeHome()
+    const file = join(h.home, '.codex', 'config.toml')
+    write(
+      file,
+      [
+        'mcp_servers.dotted.command = "uvx"',
+        'mcp_servers.dotted.args = ["dotted-mcp"]',
+        '',
+        '[mcp_servers]',
+        'inline = { command = "npx", args = ["inline-mcp"] }',
+        'specialist-context = { command = "npx", args = ["-y", "specialist-context", "mcp", "--compact"] }',
+        '',
+        '[mcp_servers.blender]',
+        'command = "uvx"',
+        'args = ["blender-mcp"]',
+        '',
+      ].join('\n'),
+    )
+    const c = createCodexAdapter({ home: h.home, project: null, env: {}, os: 'linux' })
+    const items = byId(c.inventory({}))
+    expect(c.servers().map((s) => s.name).sort()).toEqual(['blender', 'dotted', 'inline', 'specialist-context'])
+    expect(c.servers().find((s) => s.name === 'dotted')!.config).toEqual({ command: 'uvx', args: ['dotted-mcp'] })
+    expect(items['codex:mcp:inline']).toMatchObject({ manageable: false, description: 'npx inline-mcp', reason: expect.stringMatching(/by hand/) })
+    expect(items['codex:mcp:dotted']!.manageable).toBe(false)
+    expect(items['codex:mcp:blender']!.manageable).toBe(true)
+    expect(c.router().server).toBeNull()
   })
 
   it('without the AI folder, it is not present', () => {
@@ -230,7 +334,42 @@ describe('MCP servers a Claude Code plugin declares', { timeout: 30000 }, () => 
     expect(Object.keys(pluginServers(root, readJsonFile(join(root, '.claude-plugin', 'plugin.json')).mcpServers)).sort()).toEqual(['flat', 'fromPath', 'inline'])
     write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'servers@mkt': [{ scope: 'user', installPath: root }] } })
     const plugin = byId(createClaudeAdapter({ home: home.home, project: null, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:plugin:servers@mkt']!
-    // Three unmeasured servers, each counted at the full estimate.
+    // Three unmeasured servers, each counted at the full estimate, and the plugin says its cost is an estimate.
     expect(plugin.tokens).toBe(3 * UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
+    expect(plugin.estimated).toBe(true)
+  })
+
+  it('connectors declared only in the marketplace entry (strict: false) count too, with paths inside the plugin', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'fromentry')
+    const market = join(home.home, '.claude', 'plugins', 'marketplaces', 'mkt')
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'fromentry' })
+    write(join(root, 'servers.json'), { mcpServers: { byPath: { command: 'npx', args: ['by-path'] } } })
+    write(join(market, '.claude-plugin', 'marketplace.json'), {
+      name: 'mkt',
+      plugins: [
+        { name: 'other', source: './other', mcpServers: { wrong: { command: 'x' } } },
+        { name: 'fromentry', source: './fromentry', strict: false, mcpServers: [{ entry: { command: 'uvx', args: ['entry'] } }, './servers.json'] },
+      ],
+    })
+    write(join(home.home, '.claude', 'plugins', 'known_marketplaces.json'), { mkt: { source: { source: 'github', repo: 'x/mkt' }, installLocation: market } })
+    write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'fromentry@mkt': [{ scope: 'user', installPath: root }] } })
+    const plugin = byId(createClaudeAdapter({ home: home.home, project: null, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:plugin:fromentry@mkt']!
+    expect(plugin.tokens).toBe(2 * UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
+    // Without the marketplace list, only plugin.json counts (nothing here).
+    write(join(home.home, '.claude', 'plugins', 'known_marketplaces.json'), {})
+    expect(byId(createClaudeAdapter({ home: home.home, project: null, env: {}, os: 'linux' }).inventory({}))['claude:plugin:fromentry@mkt']!.tokens).toBe(0)
+  })
+
+  it('a plugin whose connectors are all measured, or that has none, is not an estimate', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'measured')
+    const config = { command: 'npx', args: ['measured-mcp'] }
+    write(join(root, '.mcp.json'), { mcpServers: { m: config } })
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'measured' })
+    write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'measured@mkt': [{ scope: 'user', installPath: root }], 'vid@mkt': [{ scope: 'user', installPath: join(home.cache, 'vid') }] } })
+    const items = byId(createClaudeAdapter({ home: home.home, project: null, env: {}, os: 'linux' }).inventory({ [fingerprint(config)]: { tools, at: '2026-11-09' } }))
+    expect(items['claude:plugin:measured@mkt']!.estimated).toBeFalsy()
+    expect(items['claude:plugin:vid@mkt']!.estimated).toBeFalsy()
   })
 })

@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createController } from '../../src/core/node/controller/controller.ts'
-import { snapshot, makeHome } from '../core/fake-home.ts'
+import { snapshot, makeHome, write } from '../core/fake-home.ts'
 import { checkFlags, parseArgs, UsageError, COMMANDS } from '../../src/cli/args.ts'
 import { aiOfClient, parseAi } from '../../src/cli/controller.ts'
 import { handleMessage } from '../../src/cli/mcp/server.ts'
@@ -136,16 +136,45 @@ describe('MCP connector: find, load and activate a profile', { timeout: 30000 },
     expect(profile.enabled).toContain('claude:skill:remotion-video')
     expect(profile.stored).toBeGreaterThan(0)
     expect(profile.savings).toBeDefined()
-    expect(profile.command).toBe('specialist-context profile video')
+    expect(profile.command).toBe('specialist-context profile video --ai claude')
     expect(profile.confirmed).toBeUndefined()
     // "confirmed: true" does not exist: the AI does not confirm for the person.
     const tried = await call('activate_profile', { name: 'video', confirmed: true })
-    expect(tried.command).toBe('specialist-context profile video')
+    expect(tried.command).toBe('specialist-context profile video --ai claude')
+    // The command carries the AI that asked: a Cursor preview is applied to Cursor.
+    await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'cursor-vscode' } } }, tools, 'v1', options)
+    expect((await call('activate_profile', { name: 'web' })).command).toBe('specialist-context profile web --ai cursor')
+    await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } }, tools, 'v1', options)
     expect(snap()).toEqual(beforeProfile)
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video', 'SKILL.md'))).toBe(false)
     expect(existsSync(join(home.home, '.claude', 'skills', 'frontend-ui', 'SKILL.md'))).toBe(true)
     expect(ctl.library.read().profiles).toEqual({})
     expect((await call('activate_profile', { name: 'missing' })).error).toMatch(/Unknown profile/)
+  })
+})
+
+describe('load_skill of a plugin or server that is off', { timeout: 30000 }, () => {
+  it('turned off outside the library: enabled false, its parts and where the person turns it on; stored: the library command', async () => {
+    const home = makeHome()
+    const settings = join(home.home, '.claude', 'settings.json')
+    write(settings, { ...JSON.parse(readFileSync(settings, 'utf8')), enabledPlugins: { 'vid@mkt': false, 'hooky@mkt': true } })
+    const toml = join(home.home, '.codex', 'config.toml')
+    const ctl = createController({ home: home.home, project: home.project, env: {}, os: 'linux', catalog })
+    ctl.store(['playwright'], { ai: 'claude' })
+    let ai: 'claude' | 'codex' = 'claude'
+    const tools = createTools({ controller: () => ctl, ai: () => ai })
+    // Compact mode drops nulls: a missing howToEnable would vanish from the answer.
+    const load = async (id: string) => JSON.parse(((await handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'load_skill', arguments: { id } } }, tools, 'v1', { compact: true })) as any).result.content[0].text)
+    const plugin = await load('claude:plugin:vid@mkt')
+    expect(plugin.enabled).toBe(false)
+    expect(plugin.parts.map((p: any) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agente:vid:editor'])
+    expect(plugin.howToEnable).toContain('claude plugin enable vid@mkt')
+    expect((await load('claude:mcp:playwright')).howToEnable).toMatch(/specialist-context library return claude:mcp:playwright/)
+    expect((await load('claude:projeto:mcp:shared')).howToEnable).toMatch(/\/mcp/)
+    // On: nothing to turn on.
+    expect((await load('claude:plugin:hooky@mkt')).howToEnable).toBeUndefined()
+    ai = 'codex'
+    expect((await load('codex:mcp:idle')).howToEnable).toContain(`enabled = true in [mcp_servers.idle] of ${toml}`)
   })
 })
 
@@ -159,6 +188,19 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(only.out).toContain('Codex')
     expect(only.out).not.toContain('Cursor  ')
     expect(run(home, 'context', 'x').code).toBe(1)
+  })
+
+  it('a plugin with a connector not measured yet shows its cost with ~', () => {
+    const home = makeHome()
+    const root = join(home.cache, 'srv')
+    write(join(root, '.claude-plugin', 'plugin.json'), { name: 'srv', description: 'Server plugin' })
+    write(join(root, '.mcp.json'), { mcpServers: { srv: { command: 'npx', args: ['srv-mcp'] } } })
+    const installed = join(home.home, '.claude', 'plugins', 'installed_plugins.json')
+    const data = JSON.parse(readFileSync(installed, 'utf8'))
+    data.plugins['srv@mkt'] = [{ scope: 'user', installPath: root }]
+    write(installed, data)
+    const line = run(home, 'context', '--ai', 'claude', '--all').out.split('\n').find((l) => l.includes('srv@mkt'))
+    expect(line).toMatch(/~\d/)
   })
 
   it('profile turns on and off, and --restore leaves everything as before', () => {
@@ -202,6 +244,32 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.cursor', 'skills', 'cursor-web'))).toBe(false)
   })
 
+  it('an unreadable perfis.json stops pin and unpin with the path, and the file stays the same', () => {
+    const home = makeHome()
+    const file = join(home.home, '.specialist-agent', 'perfis.json')
+    write(file, '{ bad')
+    for (const args of [['profile', 'pin', 'caveman'], ['perfil', 'soltar', 'caveman']]) {
+      const r = run(home, ...args)
+      expect(r.code).toBe(1)
+      expect(r.out + r.err).toContain(file)
+      expect(readFileSync(file, 'utf8')).toBe('{ bad')
+    }
+  })
+
+  it('library router --simulate lists what it would create and changes nothing', () => {
+    const home = makeHome()
+    const before = snapshot(home.root)
+    const r = run(home, 'library', 'router', '--simulate', '--ai', 'cursor')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('specialist-context-router')
+    expect(r.out).toContain('specialist-context (MCP)')
+    expect(r.out).toMatch(/dry run/)
+    // Not even the controller's own folder is touched.
+    expect(snapshot(home.root)).toEqual(before)
+    expect(run(home, 'biblioteca', 'roteador', '--simular', '--ia', 'cursor').out).toContain('specialist-context-router')
+    expect(existsSync(join(home.home, '.cursor', 'skills', 'specialist-context-router'))).toBe(false)
+  })
+
   it('library stores and returns by name, and pin holds for profiles', () => {
     const home = makeHome()
     const toml = readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')
@@ -221,5 +289,10 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.claude', 'skills', 'sql-helper', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video'))).toBe(false)
     expect(run(home, 'perfil', 'soltar', 'caveman').out).toContain('Pinned: none')
+    // A pin that matches nothing warns, stays on the list and is not an error.
+    const unknown = run(home, 'profile', 'pin', 'nothing-like-it')
+    expect(unknown.code).toBe(0)
+    expect(unknown.out).toContain('Could not find nothing-like-it in any AI; it stays on the list.')
+    expect(unknown.out).toContain('Pinned: nothing-like-it')
   })
 })

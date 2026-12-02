@@ -234,7 +234,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(readState(home).ultimaTroca).toBeUndefined()
     // the failure counts for the cooldown too: it does not repeat on every message
     expect(readState(home).ultimaFalha).toBe(clock.now.toISOString())
-    expect(ctl.applyAuto('video')).toEqual({ applied: false, reason: 'cooldown' })
+    expect(ctl.applyAuto('video', 'claude')).toEqual({ applied: false, reason: 'cooldown' })
     // after the cooldown and without the error, it applies
     clock.now = minutes(clock.now, 11)
     expect(hookResponse(prompt(VIDEO), () => ctl)).toContain('automatic mode')
@@ -259,7 +259,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
       if (++n === 1) throw new Error('place taken')
       return real(g)
     })
-    const r = ctl.applyAuto('video')
+    const r = ctl.applyAuto('video', 'claude')
     vi.restoreAllMocks()
     expect(n).toBeGreaterThan(1)
     expect(r).toMatchObject({ applied: false, reason: 'failed' })
@@ -279,7 +279,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(existsSync(join(home.home, '.claude', 'skills', 'sql-helper', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(home.home, '.claude', 'skills', 'caveman', 'SKILL.md'))).toBe(false)
     expect(snapshot(home.project)).toEqual(projectBefore)
-    expect(() => ctl.applyAuto('missing')).toThrow(/Unknown profile/)
+    expect(() => ctl.applyAuto('missing', 'claude')).toThrow(/Unknown profile/)
   })
 })
 
@@ -317,7 +317,7 @@ describe('activate_profile in the MCP connector', { timeout: 60000 }, () => {
     const call = await connector(ctl)
     const before = snapshot(home.root)
     const simulated = await call('video')
-    expect(simulated.command).toBe('specialist-context profile video')
+    expect(simulated.command).toBe('specialist-context profile video --ai claude')
     expect(simulated.applied).toBeUndefined()
     expect(snapshot(home.root)).toEqual(before)
 
@@ -335,7 +335,7 @@ describe('activate_profile in the MCP connector', { timeout: 60000 }, () => {
     // another switch within the 10 minutes: only simulates, with the notice
     const early = await call('web')
     expect(early.applied).toBeUndefined()
-    expect(early.command).toBe('specialist-context profile web')
+    expect(early.command).toBe('specialist-context profile web --ai claude')
     expect(early.notice).toMatch(/10 minutes/)
     expect(active(home)).toBe('video')
     // the profile that is already active is not applied again

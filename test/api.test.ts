@@ -58,7 +58,28 @@ describe('library API', { timeout: 120000 }, () => {
     const home = makeHome()
     const ctl = api.createController({ home: home.home, project: null, env: {}, os: 'linux', cli: 'specialist-agent' })
     expect(() => ctl.store(['missing'], { ai: 'claude' })).toThrow('specialist-agent context')
-    expect(api.createController({ home: home.home, project: null, env: {}, os: 'linux' }).load('claude:skill:missing').error).toBeTruthy()
+    expect(api.createController({ home: home.home, project: null, env: {}, os: 'linux' }).load('claude:skill:missing', { ai: 'claude' }).error).toBeTruthy()
+  })
+
+  it('the calls that act for an AI require it: none falls back to Claude Code (typecheck)', () => {
+    const ctl = api.createController({ home: makeHome().home, project: null, env: {}, os: 'linux' })
+    // Each line below is a type error the typecheck must keep finding; at run time it is never called.
+    const unchecked = () => {
+      // @ts-expect-error the AI is required
+      ctl.applyProfile('video')
+      // @ts-expect-error the AI is required
+      ctl.applyAuto('video')
+      // @ts-expect-error the AI is required
+      ctl.restore()
+      // @ts-expect-error the AI is required
+      ctl.find('video')
+      // @ts-expect-error the AI is required
+      ctl.load('x')
+      // @ts-expect-error the AI is required
+      ctl.find('video', { limit: 3 })
+    }
+    expect(typeof unchecked).toBe('function')
+    expect(ctl.find('video', { ai: 'cursor' }).items.every((i) => i.ai === 'cursor')).toBe(true)
   })
 
   it('builds with tsc into ESM with declarations that import as .js, and the built index loads', async () => {

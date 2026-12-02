@@ -11,15 +11,36 @@ import { type Adapter, type Environment, type McpConfig, type Measurements, inst
 import { exists, listFiles, listFolders, readJson, readText } from './files.ts'
 import { pluginServers } from './plugin-servers.ts'
 
-interface ClaudeJson {
-  mcpServers?: Record<string, McpConfig>
-  projects?: Record<string, { mcpServers?: Record<string, McpConfig>; disabledMcpServers?: string[] }>
+/** The keys with which Claude Code approves the servers of a project's .mcp.json (settings and the ~/.claude.json project entry). */
+interface McpJsonApproval {
+  enableAllProjectMcpServers?: boolean
+  enabledMcpjsonServers?: string[]
+  disabledMcpjsonServers?: string[]
 }
 
-interface Settings {
+interface ClaudeJson {
+  mcpServers?: Record<string, McpConfig>
+  projects?: Record<string, { mcpServers?: Record<string, McpConfig>; disabledMcpServers?: string[] } & McpJsonApproval>
+}
+
+interface Settings extends McpJsonApproval {
   enabledPlugins?: Record<string, boolean>
   skillOverrides?: Record<string, string>
   env?: Record<string, string>
+}
+
+const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/**
+ * Claude Code loads a server of the project's .mcp.json only once approved: enableAllProjectMcpServers, or its name in
+ * enabledMcpjsonServers, and not in disabledMcpjsonServers (any of the settings files or the project entry of
+ * ~/.claude.json). Not approved yet: 'pending'.
+ */
+function mcpJsonState(sources: readonly McpJsonApproval[]): (name: string) => 'on' | 'off' | 'pending' {
+  const all = sources.some((s) => s.enableAllProjectMcpServers === true)
+  const on = new Set(sources.flatMap((s) => names(s.enabledMcpjsonServers)))
+  const off = new Set(sources.flatMap((s) => names(s.disabledMcpjsonServers)))
+  return (name) => (off.has(name) ? 'off' : all || on.has(name) ? 'on' : 'pending')
 }
 
 interface PluginRecord {
@@ -40,6 +61,7 @@ export function claudePaths(env: Environment) {
     agents: join(dir, 'agents'),
     commands: join(dir, 'commands'),
     plugins: join(dir, 'plugins', 'installed_plugins.json'),
+    marketplaces: join(dir, 'plugins', 'known_marketplaces.json'),
   }
 }
 
@@ -84,47 +106,77 @@ export function createClaudeAdapter(env: Environment): Adapter {
     return out
   }
 
-  function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
+  /**
+   * The plugin's entry in its marketplace (`<name>@<marketplace>`: known_marketplaces.json gives the folder, and its
+   * .claude-plugin/marketplace.json lists the plugins). It can declare mcpServers of its own (strict: false). Null if
+   * any of it is missing.
+   */
+  function marketplaceEntry(id: string, known: Record<string, { installLocation?: unknown }>): Record<string, unknown> | null {
+    const at = id.lastIndexOf('@')
+    if (at <= 0) return null
+    const folder = known[id.slice(at + 1)]?.installLocation
+    if (typeof folder !== 'string' || !folder) return null
+    const list = readJson<{ plugins?: unknown }>(join(folder, '.claude-plugin', 'marketplace.json'), {}).plugins
+    const entry = Array.isArray(list) ? list.find((e) => !!e && typeof e === 'object' && (e as { name?: unknown }).name === id.slice(0, at)) : null
+    return (entry as Record<string, unknown>) || null
+  }
+
+  /**
+   * The installed plugins Claude Code sees here: the user ones and the project ones of the open project (another
+   * project's are left out). A user plugin is on unless `false` in enabledPlugins (user or project settings); a project
+   * plugin only with `true`.
+   */
+  function pluginRecords(): { id: string; root: string; user: boolean; enabled: boolean }[] {
     const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
     const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
     const inProject = Object.assign({}, ...projectSettings().map((s) => s.enabledPlugins || {})) as Record<string, boolean>
-    const out: ContextItem[] = []
+    const out: { id: string; root: string; user: boolean; enabled: boolean }[] = []
     for (const [id, records] of Object.entries(installed)) {
       for (const r of Array.isArray(records) ? records : [records]) {
         if (!r || !r.installPath) continue
         const user = (r.scope || 'user') === 'user'
         if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
         const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
-        const root = r.installPath
-        const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
-        const parts = pluginParts(id, root)
-        const mcp = pluginServers(root, manifest.mcpServers)
-        const mcpCost = Object.entries(mcp || {}).reduce((s, [n, c]) => s + mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements).tokens, 0)
-        const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
-        const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks
-        const prot = isProtected('plugin', id)
-        const scope = user ? 'user' : 'project'
-        out.push({
-          id: itemId('claude', 'plugin', id, scope),
-          ai: 'claude',
-          kind: 'plugin',
-          name: id,
-          description: manifest.description || '',
-          scope,
-          path: root,
-          enabled,
-          tokens: enabled ? cost : 0,
-          cost,
-          tags: [],
-          manageable: user && !prot,
-          reason: prot ? t().reason.connector : user ? (hasHooks ? t().reason.hasHooks : undefined) : t().reason.projectPlugin,
-          lever: { mode: 'flag', file: p.settings, key: ['enabledPlugins', id] },
-          parts,
-          hasHooks,
-        })
+        out.push({ id, root: r.installPath, user, enabled })
       }
     }
     return out
+  }
+
+  function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
+    const known = readJson<Record<string, { installLocation?: unknown }>>(p.marketplaces, {})
+    return pluginRecords().map(({ id, root, user, enabled }): ContextItem => {
+      const manifest = readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
+      const parts = pluginParts(id, root)
+      // plugin.json and the marketplace entry both declare servers; paths in either resolve against the plugin folder.
+      const mcp = pluginServers(root, [manifest.mcpServers, marketplaceEntry(id, known)?.mcpServers].flat())
+      const servers = Object.entries(mcp || {}).map(([n, c]) => mcpItem(n, c, { ai: 'claude', scope: 'user', file: root, manageable: false, namesOnly: () => namesOnly && c.alwaysLoad !== true }, measurements))
+      const mcpCost = servers.reduce((s, x) => s + x.tokens, 0)
+      const cost = parts.reduce((s, x) => s + listingCost(x.name, x.description), 0) + mcpCost
+      const hasHooks = exists(join(root, 'hooks', 'hooks.json')) || !!manifest.hooks
+      const prot = isProtected('plugin', id)
+      const scope = user ? 'user' : 'project'
+      return {
+        id: itemId('claude', 'plugin', id, scope),
+        ai: 'claude',
+        kind: 'plugin',
+        name: id,
+        description: manifest.description || '',
+        scope,
+        path: root,
+        enabled,
+        tokens: enabled ? cost : 0,
+        cost,
+        // A connector of the plugin not measured yet: its part of the cost is the estimate.
+        ...(servers.some((x) => x.estimated) ? { estimated: true } : {}),
+        tags: [],
+        manageable: user && !prot,
+        reason: prot ? t().reason.connector : user ? (hasHooks ? t().reason.hasHooks : undefined) : t().reason.projectPlugin,
+        lever: { mode: 'flag', file: p.settings, key: ['enabledPlugins', id] },
+        parts,
+        hasHooks,
+      }
+    })
   }
 
   function inventory(measurements: Measurements): ContextItem[] {
@@ -144,6 +196,13 @@ export function createClaudeAdapter(env: Environment): Adapter {
         nameOnly: (name) => ov[name] === 'name-only',
       })
     const md = (dir: string, kind: 'agent' | 'command', scope: 'user' | 'project') => markdownsIn(dir, { ai: 'claude', kind, scope, manageable: scope === 'user', reason: scope === 'project' ? t().reason.fromProject : undefined })
+    const mcpJson = (): ContextItem[] => {
+      const file = join(proj!, '.mcp.json')
+      const state = mcpJsonState([readJson<Settings>(p.settings, {}), ...projectSettings(), local || {}])
+      return mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(file, {}).mcpServers, { ai: 'claude', scope: 'project', file, manageable: false, reason: t().reason.mcpJsonServer, ...mcpOp, disabled: (n) => disabledServers.has(n) || state(n) !== 'on' }, measurements).map((i) =>
+        state(i.name) === 'pending' ? { ...i, reason: t().reason.mcpJsonPending, pendingApproval: true } : i,
+      )
+    }
     return [
       ...skills(p.skills, 'user'),
       ...md(p.agents, 'agent', 'user'),
@@ -157,7 +216,7 @@ export function createClaudeAdapter(env: Environment): Adapter {
             ...md(join(proj, '.claude', 'agents'), 'agent', 'project'),
             ...md(join(proj, '.claude', 'commands'), 'command', 'project'),
             ...mcpItemsFromJson(local?.mcpServers, { ai: 'claude', scope: 'project', file: p.json, manageable: false, reason: t().reason.localServer, ...mcpOp }, measurements),
-            ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.mcp.json'), {}).mcpServers, { ai: 'claude', scope: 'project', file: join(proj, '.mcp.json'), manageable: false, reason: t().reason.mcpJsonServer, ...mcpOp }, measurements),
+            ...mcpJson(),
             ...instructionsIn('claude', join(proj, 'CLAUDE.md'), 'project'),
             ...instructionsIn('claude', join(proj, '.claude', 'CLAUDE.md'), 'project'),
             ...instructionsIn('claude', join(proj, 'CLAUDE.local.md'), 'project'),
@@ -175,9 +234,8 @@ export function createClaudeAdapter(env: Environment): Adapter {
     servers: () => Object.entries(readJson<ClaudeJson>(p.json, {}).mcpServers || {}).map(([name, config]) => ({ name, config })),
     router() {
       const json = readJson<ClaudeJson>(p.json, {})
-      const installed = Object.keys(readJson<{ plugins?: Record<string, unknown> }>(p.plugins, {}).plugins || {})
-      const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
-      const hasServer = !!json.mcpServers?.[SERVER_NAME] || installed.some((id) => id.split('@')[0] === SERVER_NAME && enabledPlugins[id] !== false)
+      // The controller's plugin covers the connector only where Claude Code loads it: on, and of the user or of this project.
+      const hasServer = !!json.mcpServers?.[SERVER_NAME] || pluginRecords().some((r) => r.enabled && r.id.split('@')[0] === SERVER_NAME)
       // On Windows, Claude Code needs cmd /c to run npx.
       const value: McpConfig = { type: 'stdio', ...serverCommand(env.os) }
       const lever = { mode: 'json' as const, file: p.json, key: ['mcpServers', SERVER_NAME] }

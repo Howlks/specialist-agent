@@ -7,7 +7,7 @@ import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
 import { ownLegacyEntries } from '../../controller/legacy.ts'
 import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
-import { appendTable, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
+import { appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
 import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
 import { remove } from './remove.ts'
@@ -46,12 +46,16 @@ function removeAt(o: Obj, key: readonly string[]): void {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-/** The JSON with the indentation, line break and end of file the previous text already had (null: a new file). */
+/**
+ * The JSON with the indentation, line break and end of file the previous text already had (null: a new file). JSON on
+ * a single line stays on a single line; any other layout follows JSON.stringify with the indentation found.
+ */
 function jsonLike(before: string | null, data: unknown): string {
   const eol = before?.includes('\r\n') ? '\r\n' : '\n'
   const indent = (before && /\n([ \t]+)\S/.exec(before)?.[1]) || '  '
   const end = before === null || /\n$/.test(before) ? eol : ''
-  const text = JSON.stringify(data, null, indent)
+  const oneLine = before !== null && !/\n/.test(before.replace(/\r?\n$/, ''))
+  const text = oneLine ? JSON.stringify(data) : JSON.stringify(data, null, indent)
   return (eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text) + end
 }
 
@@ -333,7 +337,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       }
       case 'toml': {
         const text = readTextOf(l.file)
-        if (tableByPath(parseToml(text || ''), l.table)) return false
+        // Defined in any form (a header, an inline table, dotted keys): appending a header would make the file invalid.
+        if (keyDefined(parseToml(text || ''), l.table)) return false
         entry.newlyCreated = { file: text === null, parent: false }
         writeCfg(l.file, appendTable(text || '', l.table, c.value as Record<string, string | string[]>))
         break
@@ -347,26 +352,29 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
 
   /**
    * Puts the connector registration in today's format (on Windows, `cmd /c npx`), but only if what is in the file is
-   * still exactly what the controller created. A registration of the person's, or one they changed later, stays.
+   * still exactly what the controller created. A registration of the person's, or one they changed later, stays. With
+   * `simulate`, it only reads and says whether it would update.
    */
-  function updateServer(ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }): boolean {
+  function updateServer(ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }, { simulate = false } = {}): boolean {
     const m = readStrict()
     const l = registration.lever
     const c = m.created.find((x) => x.ai === ai && x.lever.mode === l.mode && ('key' in l ? 'key' in x.lever && same(x.lever.key, l.key) && x.lever.file === l.file : 'table' in l && 'table' in x.lever && same(x.lever.table, l.table) && x.lever.file === l.file))
     if (!c || same(c.value, registration.value)) return false
     if (l.mode === 'json') {
-      const data = readConfig(l.file)
+      const data = simulate ? readConfigJson(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
+      if (simulate) return true
       setAt(data, l.key, registration.value)
       writeCfgJson(l.file, data)
     } else if (l.mode === 'toml') {
-      const text = readTextOf(l.file)
+      const text = simulate ? readTextStrict(l.file) : readTextOf(l.file)
       const table = text === null ? undefined : tableByPath(parseToml(text), l.table)
       const before = c.value as Obj
       if (!table || text === null || !same(table.values.command, before.command) || !same(table.values.args, before.args)) return false
       const list = JSON.stringify(registration.value.args).replace(/","/g, '", "')
       const next = setKey(setKey(text, l.table, 'command', JSON.stringify(registration.value.command)) ?? text, l.table, 'args', list)
       if (next === null) return false
+      if (simulate) return true
       writeCfg(l.file, next)
     } else return false
     change((mm) => {
@@ -389,11 +397,15 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     checkReadable(readStrict().created.filter((x) => x.ai === ai))
   }
 
-  /** Removes one created entry if its content is still what was created. Returns whether it went. */
-  function removeEntry(c: CreatedEntry): boolean {
+  /**
+   * Removes one created entry if its content is still what was created. Returns whether it went. With `simulate`, it
+   * only reads and says whether it would go.
+   */
+  function removeEntry(c: CreatedEntry, { simulate = false } = {}): boolean {
     const l = c.lever
     if (l.mode === 'file') {
       if (readText(l.path) !== String(c.value)) return false
+      if (simulate) return true
       remove(l.path)
       if ([ROUTER_NAME, LEGACY_ROUTER_NAME].includes(basename(dirname(l.path)))) {
         try {
@@ -405,8 +417,9 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       return true
     }
     if (l.mode === 'json') {
-      const data = readConfig(l.file)
+      const data = simulate ? readConfigJson(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
+      if (simulate) return true
       removeAt(data, l.key)
       const parent = l.key.slice(0, -1)
       if (c.newlyCreated?.parent && parent.length && !Object.keys((getAt(data, parent) as Obj) || {}).length) removeAt(data, parent)
@@ -415,10 +428,20 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       return true
     }
     if (l.mode === 'toml') {
-      const text = readTextOf(l.file) || ''
-      const table = tableByPath(parseToml(text), l.table)
-      const next = table && table.values.command === (c.value as Obj).command ? removeTable(text, l.table) : null
+      const text = (simulate ? readTextStrict(l.file) : readTextOf(l.file)) || ''
+      const tables = parseToml(text)
+      const table = tableByPath(tables, l.table)
+      // Only a table still exactly as created goes: the same keys with the same values, and no subtable the person
+      // added under it (removing only the header would leave that subtable defining a broken server).
+      const created = isObj(c.value) ? c.value : {}
+      const unchanged =
+        !!table &&
+        same(Object.keys(table.values).sort(), Object.keys(created).sort()) &&
+        Object.keys(created).every((k) => same(table.values[k], created[k])) &&
+        !tables.some((x) => x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p))
+      const next = unchanged ? removeTable(text, l.table) : null
       if (next === null) return false
+      if (simulate) return true
       if (c.newlyCreated?.file && !next.trim()) removeCfg(l.file)
       else writeCfg(l.file, next)
       return true
@@ -440,14 +463,14 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
    * Removes, in every AI at once, the router and connector entries an older build of this controller created under
    * the old names (see legacy.ts), so the current ones can take their place. Only entries still exactly as created
    * leave the disk; their records go either way. Entries the manager created stay. Every file is checked before
-   * anything changes.
+   * anything changes. With `simulate`, nothing changes and `removed` says what would leave the disk.
    */
-  function removeLegacy(): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
+  function removeLegacy({ simulate = false } = {}): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
     const legacy = ownLegacyEntries(readStrict().created)
     if (!legacy.length) return []
     checkReadable(legacy)
-    const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c) }))
-    change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
+    const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c, { simulate }) }))
+    if (!simulate) change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
     return out
   }
 
@@ -479,7 +502,11 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
     removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
     removeLegacy: () => operation(() => removeLegacy()),
+    /** What `removeLegacy` would do, reading only. */
+    previewLegacy: () => removeLegacy({ simulate: true }),
     updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
+    /** Whether `updateServer` would update the registration, reading only. */
+    wouldUpdateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => updateServer(ai, registration, { simulate: true }),
     setProfile,
     updateBefore,
   }
