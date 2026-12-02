@@ -287,14 +287,14 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * The router of `ai` went: another AI that still uses the library may have relied on it (Cursor reads
-   * ~/.claude/skills and skips its own router when it sees Claude Code's). Each such AI gets what it now lacks. An AI
-   * whose router is a Cursor project rule keeps it.
+   * ~/.claude/skills and skips its own router when it sees Claude Code's). Each such AI gets what it now lacks, at user
+   * level: what it relied on was a user router, seen in every project. A Cursor project rule stays, but it covers only
+   * its own project, so it does not stand in for the user router.
    */
   function routersOfOthers(ai: Ai): string[] {
     const man = lib.read()
     return present()
       .filter((x) => x !== ai && (man.stored.some((g) => g.ai === x) || !!man.profiles[x]))
-      .filter((x) => !man.created.some((c) => c.ai === x && c.lever.mode === 'file' && c.lever.path.endsWith('.mdc')))
       .flatMap((x) => createCurrent(x, { project: false }))
   }
 

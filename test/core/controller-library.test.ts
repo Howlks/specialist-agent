@@ -116,6 +116,24 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(existsSync(cursorRouter)).toBe(false)
   })
 
+  it("a Cursor project rule does not stand in for the user router Cursor relied on when Claude Code's goes", () => {
+    const { home, ctl } = fresh()
+    const cursorRouter = join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md')
+    const rule = join(home.project, '.cursor', 'rules', 'specialist-context-router.mdc')
+    ctl.store(['remotion-video'], { ai: 'claude' })
+    ctl.store(['cursor-web'], { ai: 'cursor' })
+    expect(ctl.ensureRouter('cursor', { project: true })).toContain(rule)
+    // Claude Code's library empties while another project is open: Cursor still needs a router in every project.
+    const other = join(home.root, 'other-project')
+    mkdirSync(other, { recursive: true })
+    const elsewhere = createController({ home: home.home, project: other, env: {}, os: 'linux', catalog, now: NOW })
+    const [r] = elsewhere.unstore([], { ai: 'claude', all: true })
+    expect(existsSync(cursorRouter)).toBe(true)
+    expect(r!.router).toContain(cursorRouter)
+    // The project rule stays as it was.
+    expect(existsSync(rule)).toBe(true)
+  })
+
   it('a JSON file on a single line stays on a single line, and the way back leaves it byte by byte', () => {
     const { home, ctl, snap } = fresh()
     const file = join(home.home, '.cursor', 'mcp.json')
