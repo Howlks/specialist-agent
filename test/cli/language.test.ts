@@ -58,7 +58,7 @@ describe('Portuguese in the terminal', { timeout: 120000 }, () => {
     expect(general.out).toContain('Controlador de contexto para IA')
     expect(general.out).toContain('Uso')
     expect(general.out).not.toContain('Context controller for AI')
-    expect(run('pt', home, 'ajuda', 'perfil').out).toContain('Um perfil liga só o que uma tarefa usa')
+    expect(run('pt', home, 'help', 'profile').out).toContain('Um perfil liga só o que uma tarefa usa')
     expect(run('en', home, 'help').out).toContain('Context controller for AI')
   })
 
@@ -85,7 +85,7 @@ describe('Portuguese in the terminal', { timeout: 120000 }, () => {
   it('in Cursor, an item of another AI folder shows as "outra IA" (not "fixo") and the tokens come in Portuguese', () => {
     const home = makeHome()
     const en = run('en', home, 'context', '--ai', 'cursor', '--all')
-    const pt = run('pt', home, 'contexto', '--ia', 'cursor', '--todos')
+    const pt = run('pt', home, 'context', '--ai', 'cursor', '--all')
     expect(en.code).toBe(0)
     expect(en.out).toContain('other AI')
     expect(pt.out).toContain('outra IA')

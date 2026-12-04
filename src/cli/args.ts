@@ -1,4 +1,4 @@
-// Argument parsing: English commands and options, with the Portuguese names as aliases.
+// Argument parsing: the commands and options have English names only.
 import { t } from '../core/texts.ts'
 
 export class UsageError extends Error {
@@ -11,32 +11,32 @@ export class UsageError extends Error {
 export type Command = 'mcp' | 'context' | 'library' | 'profile' | 'suggest' | 'hook' | 'auto' | 'help' | 'version'
 
 export const COMMANDS: Record<string, Command> = {
-  mcp: 'mcp', conector: 'mcp',
-  context: 'context', contexto: 'context',
-  library: 'library', biblioteca: 'library',
-  profile: 'profile', profiles: 'profile', perfil: 'profile', perfis: 'profile',
-  suggest: 'suggest', sugerir: 'suggest',
-  hook: 'hook', gancho: 'hook',
-  auto: 'auto', automatic: 'auto', automatico: 'auto', 'automático': 'auto',
-  help: 'help', ajuda: 'help',
-  version: 'version', versao: 'version', 'versão': 'version',
+  mcp: 'mcp',
+  context: 'context',
+  library: 'library',
+  profile: 'profile', profiles: 'profile',
+  suggest: 'suggest',
+  hook: 'hook',
+  auto: 'auto', automatic: 'auto',
+  help: 'help',
+  version: 'version',
 }
 
 export type Flag = 'all' | 'simulate' | 'help' | 'version' | 'ai' | 'measure' | 'restore' | 'compact' | 'project' | 'hook' | 'yes'
 
-/** Each option's names: the English one first, then the aliases. */
+/** Each option's names: the long one first, then the short or other English ones. */
 export const FLAGS: Record<Flag, string[]> = {
-  all: ['all', 'todos'],
-  simulate: ['simulate', 'dry-run', 'simular'],
-  help: ['help', 'h', 'ajuda'],
-  version: ['version', 'v', 'versao', 'versão'],
-  ai: ['ai', 'ia'],
-  measure: ['measure', 'medir'],
-  restore: ['restore', 'restaurar'],
-  compact: ['compact', 'compacto'],
-  project: ['project', 'projeto'],
-  hook: ['hook', 'gancho'],
-  yes: ['yes', 'y', 'sim'],
+  all: ['all'],
+  simulate: ['simulate', 'dry-run'],
+  help: ['help', 'h'],
+  version: ['version', 'v'],
+  ai: ['ai'],
+  measure: ['measure'],
+  restore: ['restore'],
+  compact: ['compact'],
+  project: ['project'],
+  hook: ['hook'],
+  yes: ['yes', 'y'],
 }
 const VALUE_FLAGS: Partial<Record<Flag, string>> = { ai: 'claude' }
 const LOOKUP: Record<string, Flag> = Object.fromEntries((Object.entries(FLAGS) as [Flag, string[]][]).flatMap(([key, names]) => names.map((n) => [n, key])))

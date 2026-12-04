@@ -54,7 +54,7 @@ async function execute(command: Command, rest: string[], flags: Flags, version: 
 }
 
 /** `suggest --hook`: Claude Code calls it on every message and it can never block, not even on a wrong option. */
-const isHookCall = (argv: readonly string[]) => COMMANDS[String(argv[0] ?? '').toLowerCase()] === 'suggest' && argv.some((a) => a === '--hook' || a === '--gancho')
+const isHookCall = (argv: readonly string[]) => COMMANDS[String(argv[0] ?? '').toLowerCase()] === 'suggest' && argv.some((a) => a === '--hook')
 
 export async function run(argv: readonly string[]): Promise<number> {
   if (isHookCall(argv)) return suggestHook()

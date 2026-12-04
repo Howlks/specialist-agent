@@ -11,16 +11,23 @@ import { claudePaths } from './claude.ts'
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** A suggest hook command of the given CLI, in English or with the Portuguese names. */
-const callsSuggest = (h: unknown, cli: string): boolean => {
+/**
+ * A suggest hook command of the given CLI. With `portuguese`, also `sugerir --gancho`: the names the builds before the
+ * English migration wrote, under the old command name.
+ */
+const callsSuggest = (h: unknown, cli: string, portuguese = false): boolean => {
   const c = isObj(h) ? h.command : null
-  return typeof c === 'string' && new RegExp(`(^|[^\\w-])${cli}\\s+(suggest|sugerir)\\b`).test(c) && /--(hook|gancho)\b/.test(c)
+  const [command, flag] = portuguese ? ['suggest|sugerir', 'hook|gancho'] : ['suggest', 'hook']
+  return typeof c === 'string' && new RegExp(`(^|[^\\w-])${cli}\\s+(${command})\\b`).test(c) && new RegExp(`--(${flag})\\b`).test(c)
 }
 
 /** Our current hook (the settings.json one or the plugin one). */
 const isCurrent = (h: unknown) => callsSuggest(h, SERVER_NAME)
-/** The hook an older build of this controller wrote, under the old command name: replaced by `on`, removed by `off`. */
-const isLegacy = (h: unknown) => callsSuggest(h, LEGACY_SERVER_NAME)
+/**
+ * The hook an older build of this controller wrote, under the old command name, and one with the Portuguese names
+ * under the current one (the command no longer takes them): replaced by `on`, removed by `off`.
+ */
+const isLegacy = (h: unknown) => callsSuggest(h, LEGACY_SERVER_NAME, true) || (callsSuggest(h, SERVER_NAME, true) && !isCurrent(h))
 const isOurs = (h: unknown) => isCurrent(h) || isLegacy(h)
 
 const entriesOf = (settings: Obj): unknown[] => {

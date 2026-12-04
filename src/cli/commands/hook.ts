@@ -7,10 +7,10 @@ import { UsageError, type Flags } from '../args.ts'
 import { openController } from '../controller.ts'
 import { CLI, ask, c, isInteractive, isYes, say, tilde } from '../ui.ts'
 
-/** on/off/status, with the Portuguese names and other common words as aliases. */
+/** on/off/status, with enable and disable as aliases. */
 export const SWITCH_ACTIONS: Record<string, 'on' | 'off' | 'status'> = {
-  on: 'on', enable: 'on', ligar: 'on',
-  off: 'off', disable: 'off', desligar: 'off',
+  on: 'on', enable: 'on',
+  off: 'off', disable: 'off',
   status: 'status',
 }
 

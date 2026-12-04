@@ -32,7 +32,7 @@ Requires Node.js 20 or newer. The plugin registers the MCP connector and a per-m
 
 ## Commands
 
-The terminal messages and the MCP tool descriptions come in English or Portuguese. Portuguese is used when the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set starts with `pt` (or, with none set, when the system locale does); otherwise English. `SPECIALIST_LANG=pt` or `SPECIALIST_LANG=en` overrides everything. Commands and options are in English; the Portuguese names work as aliases (`contexto`, `biblioteca guardar`, `perfil --restaurar`...).
+The terminal messages and the MCP tool descriptions come in English or Portuguese. Portuguese is used when the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set starts with `pt` (or, with none set, when the system locale does); otherwise English. `SPECIALIST_LANG=pt` or `SPECIALIST_LANG=en` overrides everything. Commands and options have English names only.
 
 | Command | What it does |
 |---|---|

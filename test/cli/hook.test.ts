@@ -56,9 +56,6 @@ describe('suggest --hook: format and silence', { timeout: 60000 }, () => {
     expect(r.code).toBe(0)
     expect(JSON.parse(r.out).hookSpecificOutput.additionalContext).toContain('claude:skill:remotion-video')
     expect(r.err).toBe('')
-    // The Portuguese names of the command and the option still work (older settings.json entries use them).
-    const old = run(home, ['sugerir', '--gancho'], { input: prompt('edit a video with captions using remotion') })
-    expect(JSON.parse(old.out).hookSpecificOutput.additionalContext).toContain('claude:skill:remotion-video')
   })
 
   it('the text never goes over 600 characters, not even with huge ids', () => {
@@ -89,7 +86,7 @@ describe('suggest --hook: format and silence', { timeout: 60000 }, () => {
       }),
     ).toBe('')
     expect(hookPrompt('{"prompt":" hi "}')).toBe('hi')
-    for (const args of [['suggest', '--hook'], ['suggest', '--hook', '--option-that-does-not-exist'], ['sugerir', '--gancho', '--ia']]) {
+    for (const args of [['suggest', '--hook'], ['suggest', '--hook', '--option-that-does-not-exist'], ['suggest', '--hook', '--ai']]) {
       const r = run(home, args, { input: 'garbage' })
       expect(r.code, args.join(' ')).toBe(0)
       expect(r.out, args.join(' ')).toBe('')
@@ -155,9 +152,9 @@ describe('suggest in the terminal', { timeout: 60000 }, () => {
 
   it('arguments: commands, aliases and options', () => {
     expect(COMMANDS.suggest).toBe('suggest')
-    expect(COMMANDS.sugerir).toBe('suggest')
+    expect(COMMANDS.sugerir).toBeUndefined()
     expect(COMMANDS.hook).toBe('hook')
-    expect(COMMANDS.gancho).toBe('hook')
+    expect(COMMANDS.gancho).toBeUndefined()
     expect(parseArgs(['suggest', 'x', '--hook']).flags).toEqual({ hook: true })
     expect(parseArgs(['hook', 'on', '--yes']).flags).toEqual({ yes: true })
     expect(() => checkFlags('suggest', { hook: true })).not.toThrow()
@@ -195,7 +192,7 @@ describe('hook on, off and status', { timeout: 60000 }, () => {
     expect(run(home, ['hook', 'status']).out).toContain('Hook turned on')
     // turning it on again changes nothing
     const same = readFileSync(settingsOf(home), 'utf8')
-    expect(run(home, ['gancho', 'ligar', '--sim']).out).toContain('already on')
+    expect(run(home, ['hook', 'enable', '-y']).out).toContain('already on')
     expect(readFileSync(settingsOf(home), 'utf8')).toBe(same)
 
     const off = run(home, ['hook', 'off', '--yes'])
@@ -204,13 +201,19 @@ describe('hook on, off and status', { timeout: 60000 }, () => {
     expect(run(home, ['hook', 'status']).out).toContain('is not on')
   })
 
-  it('a hook entry with the Portuguese option names counts as ours and goes with off', () => {
+  it('a hook entry with the Portuguese names, which the command no longer takes, is the old entry: on replaces it, off removes it', () => {
     const home = makeHome()
     const s = readSettings(home)
     const pt = `node -e "require('child_process').spawnSync('specialist-context sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})"`
     s.hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: pt }] }] }
     write(settingsOf(home), s)
-    expect(run(home, ['hook', 'status']).out).toContain('Hook turned on')
+    const status = run(home, ['hook', 'status']).out
+    expect(status).toContain('is not on')
+    expect(status).toContain('old command')
+    expect(run(home, ['hook', 'on', '--yes']).code).toBe(0)
+    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([{ hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }])
+    s.hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: pt }] }] }
+    write(settingsOf(home), s)
     expect(run(home, ['hook', 'off', '--yes']).code).toBe(0)
     expect(readSettings(home).hooks).toBeUndefined()
   })

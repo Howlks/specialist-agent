@@ -35,7 +35,7 @@ function askedAis(ctl: Controller, flags: Flags): Ai[] {
   return [present.includes('claude') ? 'claude' : present[0] || 'claude']
 }
 
-const PIN_ACTIONS: Record<string, 'pin' | 'unpin'> = { pin: 'pin', fixar: 'pin', unpin: 'unpin', soltar: 'unpin' }
+const PIN_ACTIONS: Record<string, 'pin' | 'unpin'> = { pin: 'pin', unpin: 'unpin' }
 
 export async function profile(ctl: Controller, rest: string[], flags: Flags): Promise<number> {
   const [name, ...others] = rest

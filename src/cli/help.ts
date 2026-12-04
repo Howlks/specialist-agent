@@ -16,22 +16,21 @@ function general(version: string) {
   say(`    ${CLI} ${h.usageArgs}`)
   say()
   say('  ' + c.bold(h.commands))
-  row('context', h.cmdContext, 'contexto')
-  row('library ' + h.argAction, h.cmdLibrary, 'biblioteca')
-  row('profile ' + h.argName, h.cmdProfile, 'perfil')
-  row('suggest ' + h.argTask, h.cmdSuggest, 'sugerir')
-  row('hook on|off|status', h.cmdHook, 'gancho')
-  row('auto on|off|status', h.cmdAuto, 'automatico')
+  row('context', h.cmdContext)
+  row('library ' + h.argAction, h.cmdLibrary)
+  row('profile ' + h.argName, h.cmdProfile)
+  row('suggest ' + h.argTask, h.cmdSuggest)
+  row('hook on|off|status', h.cmdHook)
+  row('auto on|off|status', h.cmdAuto)
   row('mcp [--compact]', h.cmdMcp)
-  row('help ' + h.argCommand, h.cmdHelp, 'ajuda')
-  row('version', h.cmdVersion, 'versao, --version')
+  row('help ' + h.argCommand, h.cmdHelp)
+  row('version', h.cmdVersion, '--version')
   say()
   say('  ' + c.bold(h.examples))
   say(`    ${CLI} context`)
   say(`    ${CLI} profile video --simulate`)
   say(`    ${CLI} library store playwright --ai claude`)
   say()
-  say(`  ${c.dim(h.aliases)}`)
   say(`  ${h.moreDetails(CLI)}`)
   say()
 }
@@ -46,34 +45,34 @@ const TOPICS: Partial<Record<Command, () => void>> = {
     say(`    claude mcp add --scope user specialist-context -- npx -y ${CLI} mcp`)
     say()
     say('  ' + c.bold(h.options))
-    row('--compact', h.mcpCompact, '--compacto')
+    row('--compact', h.mcpCompact)
   },
   context() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} context [--ai <ai>] [--measure] [--all]`)}  ${c.dim('contexto')}`)
+    say(`  ${c.bold(`${CLI} context [--ai <ai>] [--measure] [--all]`)}`)
     for (const l of h.context) say('  ' + l)
     say()
     say('  ' + c.bold(h.options))
-    row('--ai <ai>', h.contextAi, '--ia')
-    row('--measure', h.contextMeasure, '--medir')
-    row('--all', h.contextAll, '--todos')
+    row('--ai <ai>', h.contextAi)
+    row('--measure', h.contextMeasure)
+    row('--all', h.contextAll)
   },
   library() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} library [store|return|router] ${h.argItems} ${h.argOptions}`)}  ${c.dim('biblioteca')}`)
+    say(`  ${c.bold(`${CLI} library [store|return|router] ${h.argItems} ${h.argOptions}`)}`)
     for (const l of h.library) say('  ' + l)
     say()
     say('  ' + c.bold(h.actions))
     row(h.libNone, h.libList)
-    row('store ' + h.argItemsRequired, h.libStore, 'guardar')
-    row('return ' + h.argItemsRequired, h.libReturn, 'devolver')
-    row('router', h.libRouter, 'roteador')
+    row('store ' + h.argItemsRequired, h.libStore, 'add')
+    row('return ' + h.argItemsRequired, h.libReturn, 'unstore')
+    row('router', h.libRouter)
     say()
     say('  ' + c.bold(h.options))
-    row('--ai <ai>', h.libAi, '--ia')
-    row('--all', h.libAll, '--todos')
-    row('--simulate', h.libSimulate, '--simular, --dry-run')
-    row('--project', h.libProject, '--projeto')
+    row('--ai <ai>', h.libAi)
+    row('--all', h.libAll)
+    row('--simulate', h.libSimulate, '--dry-run')
+    row('--project', h.libProject)
     say()
     say('  ' + c.bold(h.examples))
     say(`    ${CLI} library store playwright --ai claude`)
@@ -81,7 +80,7 @@ const TOPICS: Partial<Record<Command, () => void>> = {
   },
   profile() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} profile ${h.argName} [--ai <ai>] [--simulate] [--restore]`)}  ${c.dim('perfil')}`)
+    say(`  ${c.bold(`${CLI} profile ${h.argName} [--ai <ai>] [--simulate] [--restore]`)}`)
     for (const l of h.profile) say('  ' + l)
     say()
     say('  ' + c.bold(h.examples))
@@ -93,28 +92,28 @@ const TOPICS: Partial<Record<Command, () => void>> = {
   },
   suggest() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} suggest ${h.argTask} [--ai <ai>] [--hook]`)}  ${c.dim('sugerir')}`)
+    say(`  ${c.bold(`${CLI} suggest ${h.argTask} [--ai <ai>] [--hook]`)}`)
     for (const l of h.suggest) say('  ' + l)
     say()
     say('  ' + c.bold(h.options))
-    row('--ai <ai>', h.contextAi, '--ia')
-    row('--hook', h.suggestHook, '--gancho')
+    row('--ai <ai>', h.contextAi)
+    row('--hook', h.suggestHook)
   },
   hook() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} hook on|off|status [--yes]`)}  ${c.dim('gancho')}`)
+    say(`  ${c.bold(`${CLI} hook on|off|status [--yes]`)}`)
     for (const l of h.hook) say('  ' + l)
     say()
     say('  ' + c.bold(h.options))
-    row('--yes', h.hookYes, '--sim')
+    row('--yes', h.hookYes, '-y')
   },
   auto() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} auto on|off|status [--yes]`)}  ${c.dim('automatico')}`)
+    say(`  ${c.bold(`${CLI} auto on|off|status [--yes]`)}  ${c.dim('automatic')}`)
     for (const l of h.auto) say('  ' + l)
     say()
     say('  ' + c.bold(h.options))
-    row('--yes', h.autoYes, '--sim')
+    row('--yes', h.autoYes, '-y')
   },
   version() {
     say(`  ${c.bold(`${CLI} version`)}  ${c.dim('--version')}`)
