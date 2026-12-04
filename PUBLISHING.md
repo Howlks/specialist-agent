@@ -37,9 +37,22 @@ Then, in the same settings, set Publishing access to "Require two-factor authent
 
 ## 3. Every release after that
 
-1. Merge the changes to `main` (the `Validate` workflow must be green).
-2. On GitHub, Actions, `Publish`, "Run workflow", and type the new version (for example `1.0.1`).
-3. The workflow checks the version is new, runs the typecheck and the tests, sets the version (not committed), builds, publishes and pushes the tag `v<version>`.
+Releases are automatic. Merge a pull request to `main` (the `Validate` workflow must be green) and the `Publish` workflow decides, from the conventional commits since the last tag (`scripts/release.ts`), whether there is a release and which version:
+
+| Commits since the last tag | Release |
+| --- | --- |
+| a `!` after the type (`feat!:`, `refactor(core)!:`) or `BREAKING CHANGE:` in the body | major (`2.0.0` to `3.0.0`) |
+| at least one `feat` | minor (`2.0.0` to `2.1.0`) |
+| at least one `fix`, `perf`, `refactor` or `revert` | patch (`2.0.0` to `2.0.1`) |
+| only `docs`, `ci`, `chore`, `test`, `style` or `build` | none |
+
+When there is a release, the workflow checks the version is new, runs the typecheck and the tests, sets the version (not committed: the version lives only in the tags), builds, publishes, and creates the tag `v<version>` and the GitHub Release with notes made from the commit titles. Runs never overlap, so two merges close together release one after the other.
+
+The job uses the `npm` environment, which accepts runs from `main` only: a run started from another branch cannot publish. To require your approval before each release, add yourself as a required reviewer of that environment (Settings, Environments, `npm`).
+
+To release by hand (for example a release that only has `chore` commits, such as a dependency update), open Actions, `Publish`, "Run workflow" on `main`, and choose `patch`, `minor` or `major`.
+
+If a run published to npm but failed before creating the tag, the next run stops with "already on npm without its tag": create the tag `v<version>` on the commit it was built from (and the GitHub Release, if you want one); the next run starts from that tag.
 
 Provenance needs the repository to be public: npm refuses `--provenance` for a private source repository. The workflow reads the repository's visibility on each run and passes `--provenance` only when it is public, so releases go through the workflow either way; while the repository is private they are published by trusted publishing without a provenance statement.
 
