@@ -1,42 +1,83 @@
 name: Publish
 
-# Manual only. Sets the version (not committed), checks, builds and publishes specialist-context to npm by trusted
-# publishing (OIDC): no token is stored. Provenance is added only while the repository is public (npm refuses it for a
-# private one). The very first publish of the name is done once by hand (see PUBLISHING.md); after it, the trusted
-# publisher is configured on npmjs.com and every release goes through here.
+# Publishes specialist-context to npm on its own. Every push to main (a merged pull request) runs scripts/release.ts,
+# which reads the conventional commits since the last release tag and decides the next version: feat -> minor; fix,
+# perf, refactor, revert -> patch; "!" or "BREAKING CHANGE:" -> major; only docs, ci, chore, test, style or build ->
+# no release. When there is one, the publish job checks, builds and publishes by npm trusted publishing (OIDC: no token
+# is stored), with a provenance statement while the repository is public, then creates the tag v<version> and the
+# GitHub Release. The version is never committed: it lives in the tags. "Run workflow" can force a bump by hand.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      version:
-        description: Version to publish (x.y.z), for example 1.0.0
+      bump:
+        description: Which part of the version to raise (auto reads the commits)
         required: true
-        type: string
+        default: auto
+        type: choice
+        options: [auto, patch, minor, major]
+
+# One release at a time: two runs started together would pick the same version and the second would fail on npm.
+concurrency:
+  group: publish
+  cancel-in-progress: false
 
 permissions:
-  id-token: write
-  contents: write
+  contents: read
 
 jobs:
-  publish:
+  version:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags and the commits since the last one
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Pick the next version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump || 'auto' }}
+        run: node scripts/release.ts --bump "$BUMP" | tee -a "$GITHUB_OUTPUT"
+
+  publish:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The npm environment only accepts runs from main (deployment branch policy), so a run started from another branch
+    # cannot publish.
+    environment: npm
+    permissions:
+      contents: write # the tag and the release
+      id-token: write # trusted publishing
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the release notes read the commits since the last tag
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
       - name: Check the version and the npm CLI
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "Invalid version: $VERSION" >&2
             exit 1
           fi
           if npm view "specialist-context@$VERSION" version >/dev/null 2>&1; then
-            echo "This version is already on npm." >&2
+            echo "Version $VERSION is already on npm without its tag. Create the tag v$VERSION on the commit it was built from; the next run starts from it." >&2
             exit 1
           fi
           # Trusted publishing needs npm 11.5.1 or newer (Node 24 ships it).
@@ -45,8 +86,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Set the version
-        env:
-          VERSION: ${{ inputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
       - run: npm run build
       - name: Publish to npm
@@ -59,11 +98,9 @@ jobs:
           else
             npm publish --provenance --access public
           fi
-      - name: Tag the release
+      - name: Tag and release
         env:
-          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
+          node scripts/release.ts --notes > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "specialist-context $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
