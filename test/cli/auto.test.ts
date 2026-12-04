@@ -44,11 +44,11 @@ const minutes = (d: Date, n: number) => new Date(d.getTime() + n * 60_000)
 const active = (home: Home) => createController({ home: home.home, project: home.project, env: {}, os: 'linux', catalog }).library.read().profiles.claude?.active
 
 describe('auto command arguments', () => {
-  it('command, aliases and the --yes option', () => {
+  it('command, the automatic alias and the --yes option', () => {
     expect(COMMANDS.auto).toBe('auto')
     expect(COMMANDS.automatic).toBe('auto')
-    expect(COMMANDS.automatico).toBe('auto')
-    expect(COMMANDS['automático']).toBe('auto')
+    expect(COMMANDS.automatico).toBeUndefined()
+    expect(COMMANDS['automático']).toBeUndefined()
     expect(() => checkFlags('auto', { yes: true })).not.toThrow()
     expect(() => checkFlags('auto', { simulate: true })).toThrow()
   })
@@ -73,7 +73,7 @@ describe('auto on, off and status', { timeout: 60000 }, () => {
     expect(e.automatico).toBe(true)
     expect(new Date(e.desde).toISOString()).toBe(e.desde)
     expect(run(home, ['auto', 'status']).out).toContain('Automatic mode on')
-    expect(run(home, ['automatico', 'ligar', '--sim']).out).toContain('already on')
+    expect(run(home, ['automatic', 'enable', '-y']).out).toContain('already on')
     expect(readState(home).desde).toBe(e.desde)
     const off = run(home, ['auto', 'off'])
     expect(off.code, off.err).toBe(0)

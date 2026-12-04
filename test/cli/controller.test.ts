@@ -24,15 +24,12 @@ function run(home: ReturnType<typeof makeHome>, ...args: string[]) {
 }
 
 describe('arguments', () => {
-  it('English commands and options, with the Portuguese names as aliases', () => {
+  it('English commands and options only: the Portuguese names are unknown', () => {
     expect(COMMANDS.context).toBe('context')
-    expect(COMMANDS.contexto).toBe('context')
-    expect(COMMANDS.biblioteca).toBe('library')
-    expect(COMMANDS.perfil).toBe('profile')
-    expect(COMMANDS.versao).toBe('version')
+    for (const old of ['conector', 'contexto', 'biblioteca', 'perfil', 'perfis', 'sugerir', 'gancho', 'automatico', 'automático', 'ajuda', 'versao', 'versão']) expect(COMMANDS[old], old).toBeUndefined()
     expect(parseArgs(['profile', 'video', '--ai', 'cursor', '--simulate']).flags).toEqual({ ai: 'cursor', simulate: true })
-    expect(parseArgs(['perfil', 'video', '--ia', 'cursor', '--simular']).flags).toEqual({ ai: 'cursor', simulate: true })
-    expect(parseArgs(['x', '--todos', '--medir', '--restaurar', '--compacto', '--projeto', '--gancho', '--sim']).flags).toEqual({ all: true, measure: true, restore: true, compact: true, project: true, hook: true, yes: true })
+    expect(parseArgs(['x', '--all', '--measure', '--restore', '--compact', '--project', '--hook', '--yes', '--dry-run']).flags).toEqual({ all: true, measure: true, restore: true, compact: true, project: true, hook: true, yes: true, simulate: true })
+    for (const old of ['--todos', '--simular', '--ajuda', '--versao', '--versão', '--ia', '--medir', '--restaurar', '--compacto', '--projeto', '--gancho', '--sim']) expect(() => parseArgs(['x', old, 'claude']), old).toThrow(UsageError)
     expect(parseArgs(['mcp', '--compact']).flags).toEqual({ compact: true })
     expect(() => checkFlags('mcp', { compact: true })).not.toThrow()
     expect(() => checkFlags('context', { restore: true })).toThrow(UsageError)
@@ -43,7 +40,7 @@ describe('arguments', () => {
     expect(parseAi(undefined)).toBeUndefined()
     expect(parseAi('Claude-Code')).toBe('claude')
     expect(parseAi('all')).toBe('all')
-    expect(parseAi('todas')).toBe('all')
+    expect(() => parseAi('todas')).toThrow(/Unknown AI/)
     expect(() => parseAi('chatgpt')).toThrow(/Unknown AI/)
     expect(aiOfClient('claude-code')).toBe('claude')
     expect(aiOfClient('cursor-vscode')).toBe('cursor')
@@ -184,7 +181,7 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     const r = run(home, 'context')
     expect(r.code).toBe(0)
     for (const x of ['Claude Code', 'Cursor', 'Codex', 'Always loaded', 'remotion-video', 'To spend less', 'library store cursor:mcp:figma']) expect(r.out).toContain(x)
-    const only = run(home, 'contexto', '--ia', 'codex')
+    const only = run(home, 'context', '--ai', 'codex')
     expect(only.out).toContain('Codex')
     expect(only.out).not.toContain('Cursor  ')
     expect(run(home, 'context', 'x').code).toBe(1)
@@ -240,7 +237,7 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(ambiguous.out + ambiguous.err).toContain('claude:comando:frontend-ui, claude:skill:frontend-ui')
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video', 'SKILL.md'))).toBe(true)
     // A target that exists in one AI only counts there.
-    expect(run(home, 'biblioteca', 'guardar', 'cursor-web', 'blender').code).toBe(0)
+    expect(run(home, 'library', 'add', 'cursor-web', 'blender').code).toBe(0)
     expect(existsSync(join(home.home, '.cursor', 'skills', 'cursor-web'))).toBe(false)
   })
 
@@ -248,7 +245,7 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     const home = makeHome()
     const file = join(home.home, '.specialist-agent', 'perfis.json')
     write(file, '{ bad')
-    for (const args of [['profile', 'pin', 'caveman'], ['perfil', 'soltar', 'caveman']]) {
+    for (const args of [['profile', 'pin', 'caveman'], ['profile', 'unpin', 'caveman']]) {
       const r = run(home, ...args)
       expect(r.code).toBe(1)
       expect(r.out + r.err).toContain(file)
@@ -266,7 +263,7 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(r.out).toMatch(/dry run/)
     // Not even the controller's own folder is touched.
     expect(snapshot(home.root)).toEqual(before)
-    expect(run(home, 'biblioteca', 'roteador', '--simular', '--ia', 'cursor').out).toContain('specialist-context-router')
+    expect(run(home, 'library', 'router', '--dry-run', '--ai', 'cursor').out).toContain('specialist-context-router')
     expect(existsSync(join(home.home, '.cursor', 'skills', 'specialist-context-router'))).toBe(false)
   })
 
@@ -288,7 +285,7 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.claude', 'skills', 'caveman', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(home.home, '.claude', 'skills', 'sql-helper', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video'))).toBe(false)
-    expect(run(home, 'perfil', 'soltar', 'caveman').out).toContain('Pinned: none')
+    expect(run(home, 'profile', 'unpin', 'caveman').out).toContain('Pinned: none')
     // A pin that matches nothing warns, stays on the list and is not an error.
     const unknown = run(home, 'profile', 'pin', 'nothing-like-it')
     expect(unknown.code).toBe(0)

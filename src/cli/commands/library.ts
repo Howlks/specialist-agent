@@ -50,10 +50,10 @@ function list(ctl: Controller, ais: readonly Ai[]): number {
 }
 
 const ACTIONS: Record<string, 'store' | 'return' | 'router' | 'list'> = {
-  store: 'store', add: 'store', guardar: 'store', adicionar: 'store',
-  return: 'return', unstore: 'return', devolver: 'return',
-  router: 'router', roteador: 'router',
-  list: 'list', listar: 'list',
+  store: 'store', add: 'store',
+  return: 'return', unstore: 'return',
+  router: 'router',
+  list: 'list',
 }
 
 export async function library(ctl: Controller, rest: string[], flags: Flags): Promise<number> {

@@ -17,11 +17,11 @@ export function openController(): Controller {
   return createController({ home: homedir(), project: process.cwd(), catalog: CATALOG, cli: CLI })
 }
 
-/** --ai claude | cursor | codex | all (todas is an alias). */
+/** --ai claude | cursor | codex | all. */
 export function parseAi(value: string | undefined): Ai | 'all' | undefined {
   if (value === undefined) return undefined
   const v = value.toLowerCase().replace(/^claude-?code$/, 'claude')
-  if (v === 'all' || v === 'todas') return 'all'
+  if (v === 'all') return 'all'
   if ((AIS as readonly string[]).includes(v)) return v as Ai
   throw new UsageError(t().unknownAi(value))
 }
