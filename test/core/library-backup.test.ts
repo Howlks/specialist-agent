@@ -1,14 +1,31 @@
 // Export and import of the library and the profiles (the manager's backup): what goes, with portable paths; an
 // unreadable manifest is never taken as an empty library; a received backup is checked item by item and never writes
 // outside the AI's own places. Every home is a temporary folder, removed at the end.
-import { afterAll, describe, expect, it } from 'vitest'
-import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { LibraryExport } from '../../src/core/node/controller/backup.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { copyTree } from '../../src/core/node/controller/copy.ts'
 import { remove } from '../../src/core/node/controller/remove.ts'
 import { makeHome, skill, snapshot, write } from './fake-home.ts'
+
+// The real node:fs, with a spy on lstatSync: a test makes one path fail with an error other than "not there".
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>()
+  return { ...real, lstatSync: vi.fn(real.lstatSync) }
+})
+const fsReal = await vi.importActual<typeof import('node:fs')>('node:fs')
+afterEach(() => void vi.mocked(lstatSync).mockImplementation(fsReal.lstatSync))
+
+/** lstat of `path` fails with `code` (as a folder above it without permission does); every other path is real. */
+function lstatFails(path: string, code = 'EACCES') {
+  const fake = (p: unknown, o?: unknown) => {
+    if (p === path) throw Object.assign(new Error(`${code}: permission denied, lstat '${path}'`), { code })
+    return fsReal.lstatSync(p as string, o as undefined)
+  }
+  vi.mocked(lstatSync).mockImplementation(fake as unknown as typeof lstatSync)
+}
 
 const NOW = () => new Date('2026-12-05T12:00:00Z')
 const roots: string[] = []
@@ -105,6 +122,21 @@ describe('exportLibrary: what a backup sends', { timeout: 30000 }, () => {
     writeFileSync(manifest, JSON.stringify({ versao: 1, guardados: [], criados: [], perfis: {} }))
     expect(ctl.library.inspect().state).toBe('ok')
   })
+  it('a manifest or a copy that lstat cannot reach (not ENOENT) is unreadable, never missing', () => {
+    const { a } = exported()
+    const manifest = a.ctl.library.file
+    lstatFails(manifest)
+    expect(a.ctl.library.inspect()).toMatchObject({ state: 'unreadable', manifest: null })
+    expect((a.ctl.library.inspect() as { error: string }).error).toContain(manifest)
+    expect(() => a.ctl.exportLibrary()).toThrow(manifest)
+    expect(() => a.ctl.library.check()).toThrow(manifest)
+    lstatFails(manifest, 'ENOTDIR')
+    expect(a.ctl.library.inspect().state).toBe('missing')
+    // A library copy that cannot be read stops the export: left out, the backup would lose it.
+    const copy = join(a.library, 'claude', 'skill', 'remotion-video')
+    lstatFails(copy, 'EPERM')
+    expect(() => a.ctl.exportLibrary()).toThrow(copy)
+  })
 })
 
 describe('importLibrary: receiving a backup on another computer', { timeout: 30000 }, () => {
@@ -167,6 +199,10 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     write(join(folder, 'claude', 'skill', 'linked', 'SKILL.md'), skill('linked', 'Linked.'))
     symlinkSync(target, join(folder, 'claude', 'skill', 'linked', 'out'), 'junction')
     write(join(folder, 'claude', 'mcp', 'bad.json'), '[1]')
+    // A folder above the copy that is a link to somewhere else on the computer.
+    const outside = join(a.h.root, 'outside')
+    write(join(outside, 'evil', 'SKILL.md'), skill('evil', 'Evil.'))
+    symlinkSync(outside, join(folder, 'claude', 'outside'), 'junction')
     const manifest = {
       versao: 1,
       guardados: [
@@ -187,6 +223,9 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
         { ...mcpEntry, id: 'claude:mcp:bad', nome: 'bad', para: 'claude/mcp/bad.json', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'bad'] } },
         { ...noInstructions, id: 'cursor:skill:x', ia: 'cursor', para: 'claude/skill/remotion-video', alavanca: { modo: 'arquivo', caminho: '~/.cursor/skills/x' } },
         { ...mcpEntry, id: 'claude:mcp:postgres', nome: 'postgres', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'postgres'] } },
+        { ...noInstructions, id: 'claude:skill:evil', para: 'claude/outside/evil', alavanca: { modo: 'arquivo', caminho: '~/.claude/skills/evil' } },
+        { ...mcpEntry, id: 'claude:mcp:proto', nome: 'proto', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', '__proto__'] } },
+        { ...mcpEntry, id: 'claude:mcp:ctor', nome: 'ctor', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'constructor'] } },
       ],
     }
     const before = snapshot(b.h.root)
@@ -210,8 +249,15 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
       'claude:mcp:bad': 'refused',
       'cursor:skill:x': 'aiMissing',
       'claude:mcp:postgres': 'exists',
+      'claude:skill:evil': 'refused',
+      'claude:mcp:proto': 'refused',
+      'claude:mcp:ctor': 'refused',
     })
     const error = (id: string) => done.items.find((i) => i.id === id)!.error
+    expect(error('claude:skill:evil')).toContain('link')
+    expect(error('claude:skill:evil')).toContain('claude/outside')
+    expect(error('claude:mcp:proto')).toContain('chave')
+    expect(error('claude:mcp:ctor')).toContain('constructor')
     expect(error('claude:skill:a')).toContain('para')
     expect(error('claude:skill:d')).toContain('alavanca')
     expect(error('claude:skill:f')).toContain('.bashrc')
@@ -232,6 +278,32 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     expect(() => b.ctl.importLibrary({ manifest: 'text', folder })).toThrow('version 1')
     expect(b.ctl.importLibrary({ manifest: { versao: 1, guardados: [] }, folder, profiles: '[1]' }).profiles).toBe('invalid')
     expect(snapshot(b.h.root)).toEqual(before)
+  })
+
+  it('a simulation over an unreadable local manifest stops as the real run does, and changes nothing', () => {
+    const { a, out } = exported()
+    const folder = backupFolder(a, out)
+    const b = otherComputer()
+    write(b.manifest, '{ broken')
+    const before = snapshot(b.h.root)
+    expect(() => b.ctl.importLibrary({ manifest: out.manifest, folder }, { simulate: true })).toThrow(b.manifest)
+    expect(() => b.ctl.importLibrary({ manifest: out.manifest, folder })).toThrow(b.manifest)
+    expect(snapshot(b.h.root)).toEqual(before)
+  })
+
+  it('a local perfis.json that cannot be read is reported in the result; the items are received anyway', () => {
+    const { a, out } = exported()
+    const folder = backupFolder(a, out)
+    const b = otherComputer()
+    // A folder where the file should be: reading it fails with EISDIR.
+    mkdirSync(b.perfis, { recursive: true })
+    const plan = b.ctl.importLibrary({ manifest: out.manifest, folder, profiles: out.profiles }, { simulate: true })
+    expect(plan).toMatchObject({ profiles: 'failed', simulated: true })
+    expect(plan.profilesError).toContain(b.perfis)
+    const done = b.ctl.importLibrary({ manifest: out.manifest, folder, profiles: out.profiles }, { noRouter: true })
+    expect(done.items.map((i) => i.status)).toEqual(['imported', 'imported'])
+    expect(done.profiles).toBe('failed')
+    expect(done.profilesError).toContain(b.perfis)
   })
 
   it('noRouter receives the items without creating the router; the server copy is owner-only', () => {

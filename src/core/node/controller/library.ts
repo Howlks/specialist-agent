@@ -9,7 +9,7 @@ import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { type TomlInput, appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
-import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
+import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, existsStrict, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
 import { remove } from './remove.ts'
 import { MANIFEST_VERSION, manifestFromDisk, manifestToDisk } from './store-format.ts'
 
@@ -18,7 +18,8 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.i
 
 function getAt(o: unknown, key: readonly string[]): unknown {
   let x = o
-  for (const k of key) x = isObj(x) ? x[k] : undefined
+  // Own keys only: a key named `constructor` or `__proto__` is not found on every object.
+  for (const k of key) x = isObj(x) && Object.hasOwn(x, k) ? x[k] : undefined
   return x
 }
 
@@ -153,7 +154,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
 
   /** For changing: an unreadable manifest, or one of another version, stops with the path in the error instead of being rewritten empty. */
   function readStrict(): Manifest {
-    if (!exists(file)) return empty()
+    if (!existsStrict(file)) return empty()
     const raw = readConfigJson(file)
     if (raw.versao !== MANIFEST_VERSION) throw new FileError(t().err.manifestOtherVersion(file))
     return clean(manifestFromDisk(raw))
@@ -161,9 +162,10 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
 
   /** What reading the manifest finds, without taking an unreadable one as empty (a backup must not send an empty library). */
   function inspect(): ManifestState {
-    if (!exists(file)) return { state: 'missing', manifest: empty() }
     let raw: Obj
     try {
+      // Only a manifest that is not there (ENOENT, ENOTDIR) is an empty library; a folder above it that cannot be read is not.
+      if (!existsStrict(file)) return { state: 'missing', manifest: empty() }
       raw = readConfigJson(file)
     } catch (e) {
       return { state: 'unreadable', manifest: null, error: (e as Error).message }

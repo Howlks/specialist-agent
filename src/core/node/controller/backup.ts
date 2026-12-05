@@ -5,7 +5,7 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { AIS, KIND_SEGMENT, type Ai, type ItemKind, type Lever, type StoredItem } from '../../controller/types.ts'
 import { t } from '../../texts.ts'
-import { FileError, exists, readConfigJson, readJson, readTextStrict, writeText } from './files.ts'
+import { FileError, exists, existsStrict, readConfigJson, readJson, readTextStrict, writeText } from './files.ts'
 import type { Library } from './library.ts'
 import { backupManifestFromDisk, backupManifestToDisk } from './store-format.ts'
 
@@ -62,8 +62,13 @@ export interface ImportedItem {
 
 export interface ImportResult {
   items: ImportedItem[]
-  /** `written`: there was no local perfis.json; `kept`: the local one stays; `invalid`: not a JSON object; `none`: none came. */
-  profiles: 'written' | 'kept' | 'invalid' | 'none'
+  /**
+   * `written`: there was no local perfis.json; `kept`: the local one stays; `invalid`: not a JSON object; `none`: none
+   * came; `failed`: the local perfis.json could not be read, or changed while it was written (see `profilesError`).
+   */
+  profiles: 'written' | 'kept' | 'invalid' | 'none' | 'failed'
+  /** Why `profiles` is `failed`, with the path. The items were received anyway. */
+  profilesError?: string
   /** What ensuring the router created in the AIs that got items. */
   router: string[]
   /** The router could not be ensured (the items are in the library anyway). */
@@ -103,6 +108,14 @@ const samePath = (a: string, b: string) => relative(a, b) === ''
 /** Path segments a received backup may use: no empty, `.`, `..`, separator, drive colon or control character. */
 const safeParts = (list: readonly string[]) => list.length > 0 && list.every((x) => x !== '' && x !== '.' && x !== '..' && !/[\\:\u0000-\u001f]/.test(x))
 
+/** A received server name: 1 to 200 characters, none of them a control character. */
+const SERVER_NAME = /^[^\u0000-\u001f\u007f]{1,200}$/
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** The keys that tell an item is already here: its AI and id, and the place it goes back to. */
+const idKey = (ai: string, id: string) => `id:${ai}:${id}`
+const destinationOf = (l: Lever) => (l.mode === 'file' ? `file:${l.path}` : l.mode === 'json' ? `json:${l.file}#${l.key.join('.')}` : '')
+
 function getAt(o: unknown, key: readonly string[]): unknown {
   let x = o
   for (const k of key) x = isObj(x) && Object.hasOwn(x, k) ? x[k] : undefined
@@ -133,16 +146,28 @@ export function createBackup(ctx: BackupContext) {
   const libraryPortable = toPortable(lib.folder)
 
   function listFilesOf(abs: string, rel: string, out: ExportedFile[]): void {
-    const st = lstatSync(abs)
+    let st: ReturnType<typeof lstatSync>
+    try {
+      st = lstatSync(abs)
+    } catch (e) {
+      throw new FileError(t().err.cannotRead(abs, (e as NodeJS.ErrnoException).code || (e as Error).message))
+    }
     if (st.isSymbolicLink()) out.push({ path: rel, size: 0, link: true })
     else if (st.isDirectory()) {
-      for (const n of readdirSync(abs).sort()) if (!SKIPPED.has(n)) listFilesOf(join(abs, n), `${rel}/${n}`, out)
+      let names: string[]
+      try {
+        names = readdirSync(abs)
+      } catch (e) {
+        throw new FileError(t().err.cannotRead(abs, (e as NodeJS.ErrnoException).code || (e as Error).message))
+      }
+      for (const n of names.sort()) if (!SKIPPED.has(n)) listFilesOf(join(abs, n), `${rel}/${n}`, out)
     } else out.push({ path: rel, size: st.size, link: false })
   }
 
   /**
    * What a backup sends, reading only. An unreadable manifest, or one of another version, stops with the path in the
-   * error: a backup of it would carry an empty library. Only `arquivo` and `json` items go, with portable paths.
+   * error: a backup of it would carry an empty library. So does a library copy that cannot be read (only one that is
+   * not there is left out as `missing`). Only `arquivo` and `json` items go, with portable paths.
    */
   function exportLibrary(): LibraryExport {
     const found = lib.inspect()
@@ -163,7 +188,7 @@ export function createBackup(ctx: BackupContext) {
         leftOut.push({ id: g.id, ai: g.ai, reason: 'outsideHome' })
         continue
       }
-      if (!g.storedPath || !inside(lib.folder, g.storedPath) || !exists(g.storedPath)) {
+      if (!g.storedPath || !inside(lib.folder, g.storedPath) || !existsStrict(g.storedPath)) {
         leftOut.push({ id: g.id, ai: g.ai, reason: 'missing' })
         continue
       }
@@ -195,7 +220,7 @@ export function createBackup(ctx: BackupContext) {
   }
 
   /** Checks one received item: every path, the place it goes back to, the AI and whether it is already here. */
-  function check(g: StoredItem, folder: string, planned: Set<string>): Checked {
+  function check(g: StoredItem, folder: string, known: Set<string>): Checked {
     const refused = (error: string): Checked => ({ status: 'refused', error })
     if (!(AIS as readonly string[]).includes(g.ai)) return refused(t().err.importAi(String(g.ai)))
     if (!Object.hasOwn(KIND_SEGMENT, g.kind)) return refused(t().err.importKind(String(g.kind)))
@@ -222,11 +247,21 @@ export function createBackup(ctx: BackupContext) {
       if (!ctx.itemFolders(g.ai, g.kind).some((f) => inside(f, target))) return refused(t().err.importPlace(leverRaw))
       lever = { mode: 'file', path: target }
     } else {
-      const own = l.key.length === 2 && l.key[0] === 'mcpServers' && g.kind === 'mcp' ? ctx.serverLever(g.ai, l.key[1]!) : null
+      // A server name the object model treats as special (`__proto__`, `constructor`) could never come back cleanly.
+      const name = l.key[1]
+      if (typeof name !== 'string' || !SERVER_NAME.test(name) || UNSAFE_KEYS.has(name)) return refused(t().err.importPath('chave', String(name)))
+      const own = l.key.length === 2 && l.key[0] === 'mcpServers' && g.kind === 'mcp' ? ctx.serverLever(g.ai, name) : null
       if (!own || own.mode !== 'json' || !samePath(own.file, target)) return refused(t().err.importPlace(leverRaw))
       lever = { mode: 'json', file: own.file, key: [...l.key] }
     }
     if (!ctx.present().includes(g.ai)) return { status: 'aiMissing' }
+    // Every folder between the backup folder and the copy, too: a linked `claude` or `claude/skill` would bring files
+    // from elsewhere on this computer into the library.
+    for (let i = 1; i < para.length; i++) {
+      const p = join(folder, ...para.slice(0, i))
+      if (!exists(p)) return refused(t().err.importMissing(para.join('/')))
+      if (lstatSync(p).isSymbolicLink()) return refused(t().err.importLink(para.slice(0, i).join('/')))
+    }
     const source = join(folder, ...para)
     if (!exists(source)) return refused(t().err.importMissing(para.join('/')))
     if (hasLink(source)) return refused(t().err.importLink(para.join('/')))
@@ -235,12 +270,9 @@ export function createBackup(ctx: BackupContext) {
       value = readJson<unknown>(source, undefined)
       if (!isObj(value)) return refused(t().err.importNotJson(para.join('/')))
     }
-    // Already here: the same item in the local library, or its way back is taken.
-    const local = ctx.lib.read()
-    const destination = lever.mode === 'file' ? `file:${lever.path}` : `json:${lever.file}#${lever.key.join('.')}`
-    const localDestination = (x: StoredItem) => (x.lever.mode === 'file' ? `file:${x.lever.path}` : x.lever.mode === 'json' ? `json:${x.lever.file}#${x.lever.key.join('.')}` : '')
-    if (planned.has(`id:${g.ai}:${g.id}`) || planned.has(destination)) return { status: 'exists' }
-    if (local.stored.some((x) => (x.ai === g.ai && x.id === g.id) || localDestination(x) === destination)) return { status: 'exists' }
+    // Already here: the same item in the local library (or earlier in this backup), or its way back is taken.
+    const destination = destinationOf(lever)
+    if (known.has(idKey(g.ai, g.id)) || known.has(destination)) return { status: 'exists' }
     if (lever.mode === 'file') {
       if (exists(lever.path)) return { status: 'exists' }
     } else {
@@ -264,27 +296,36 @@ export function createBackup(ctx: BackupContext) {
   function importLibrary(input: LibraryImport, { simulate = false, noRouter = false }: ImportOptions = {}): ImportResult {
     const parsed = backupManifestFromDisk(input?.manifest)
     if (!parsed || typeof input.folder !== 'string' || !input.folder) throw new FileError(t().err.backupManifest)
-    if (!simulate) lib.check()
+    // A simulation too: an unreadable local manifest would make the plan say `imported` where the real run stops.
+    lib.check()
     const items: ImportedItem[] = []
     for (const o of parsed.opaque) items.push({ id: isObj(o) && typeof o.id === 'string' ? o.id : '', ai: isObj(o) && typeof o.ia === 'string' ? o.ia : '', status: 'refused', error: t().err.importUnknown })
-    const planned = new Set<string>()
+    // What is already here, read once: the local library's items and places, then each item this backup brings.
+    const known = new Set<string>()
+    for (const x of lib.read().stored) {
+      known.add(idKey(x.ai, x.id))
+      const d = destinationOf(x.lever)
+      if (d) known.add(d)
+    }
     const got = new Set<Ai>()
     const jsonFiles = new Set<string>()
     const byId = (a: StoredItem, b: StoredItem) => a.id.localeCompare(b.id) || String(a.ai).localeCompare(String(b.ai))
     for (const g of [...parsed.stored].sort(byId)) {
-      const c = check(g, input.folder, planned)
+      const c = check(g, input.folder, known)
       if (c.status !== 'imported') {
         items.push({ id: g.id, ai: g.ai, status: c.status, ...(c.error ? { error: c.error } : {}) })
         continue
       }
       if (simulate) {
-        planned.add(`id:${g.ai}:${g.id}`)
-        planned.add(c.destination)
+        known.add(idKey(g.ai, g.id))
+        known.add(c.destination)
         items.push({ id: g.id, ai: g.ai, status: 'imported' })
         continue
       }
       try {
         const done = lib.importItem(c.record, c.source, { value: c.value, ...(c.instructionsInCopy !== undefined ? { instructionsInCopy: c.instructionsInCopy } : {}) })
+        known.add(idKey(g.ai, g.id))
+        known.add(c.destination)
         items.push({ id: g.id, ai: g.ai, status: 'imported', path: done.storedPath! })
         got.add(g.ai)
         if (done.lever.mode === 'json') jsonFiles.add(done.lever.file)
@@ -314,7 +355,16 @@ export function createBackup(ctx: BackupContext) {
         }
       }
     }
-    return { items, profiles: receiveProfiles(input.profiles, simulate), router, ...(routerError ? { routerError } : {}), simulated: simulate }
+    // The items are already in the library: a perfis.json that cannot be read or written is reported, not thrown.
+    let profiles: ImportResult['profiles']
+    let profilesError: string | undefined
+    try {
+      profiles = receiveProfiles(input.profiles, simulate)
+    } catch (e) {
+      profiles = 'failed'
+      profilesError = (e as Error).message
+    }
+    return { items, profiles, ...(profilesError ? { profilesError } : {}), router, ...(routerError ? { routerError } : {}), simulated: simulate }
   }
 
   /** The backup's perfis.json goes in only where there is none, as it is, and only if it reads as a JSON object. */

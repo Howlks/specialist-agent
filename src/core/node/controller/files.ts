@@ -356,6 +356,22 @@ export function exists(p: string): boolean {
   }
 }
 
+/**
+ * Whether the path exists, for a decision that must not take an unreadable path as absent (a backup of it would carry
+ * nothing). Only ENOENT and ENOTDIR count as absent; any other error (EACCES, EPERM on a folder above) stops with the
+ * path in the error.
+ */
+export function existsStrict(p: string): boolean {
+  try {
+    lstatSync(p)
+    return true
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false
+    throw new FileError(t().err.cannotRead(p, code || (e as Error).message))
+  }
+}
+
 /** Folders (and links to folders) inside dir, without the hidden ones. */
 export function listFolders(dir: string): string[] {
   try {

@@ -1,14 +1,37 @@
 // Writes of perfis.json: the limit per AI and the tools per connector are read and kept, a profile is deleted or goes
 // back to the default, a default saved over keeps only what differs, and an unreadable file is never rewritten.
 // Every home is a temporary folder, removed at the end.
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cleanTools, defaultProfiles, mergeProfiles } from '../../src/core/controller/profiles.ts'
 import type { Profile } from '../../src/core/controller/types.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
+import { ChangedMeanwhileError } from '../../src/core/node/controller/files.ts'
 import { remove } from '../../src/core/node/controller/remove.ts'
 import { makeHome, snapshot, write } from './fake-home.ts'
+
+// The real node:fs, with a spy on readFileSync: a test lets "another program" write perfis.json right after the
+// controller reads it.
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>()
+  return { ...real, readFileSync: vi.fn(real.readFileSync) }
+})
+const fsReal = await vi.importActual<typeof import('node:fs')>('node:fs')
+afterEach(() => void vi.mocked(readFileSync).mockImplementation(fsReal.readFileSync))
+
+/** Right after the next read of `file`, another program writes `other` to it (once). */
+function writtenInBetween(file: string, other: string) {
+  const fake = (p: unknown, o?: unknown) => {
+    const text = fsReal.readFileSync(p as string, o as undefined)
+    if (p === file) {
+      vi.mocked(readFileSync).mockImplementation(fsReal.readFileSync)
+      fsReal.writeFileSync(file, other)
+    }
+    return text
+  }
+  vi.mocked(readFileSync).mockImplementation(fake as unknown as typeof readFileSync)
+}
 
 const NOW = () => new Date('2026-12-05T12:00:00Z')
 const roots: string[] = []
@@ -150,6 +173,25 @@ describe('an unreadable perfis.json is never rewritten', { timeout: 30000 }, () 
     expect(() => ctl.setBudget('claude', 100)).toThrow(perfis)
     expect(() => ctl.deleteProfile('mine')).toThrow(perfis)
     expect(readFileSync(perfis, 'utf8')).toBe(text)
+  })
+})
+
+describe('a perfis.json another program wrote in between is not overwritten', { timeout: 30000 }, () => {
+  it('pin, saveProfile, deleteProfile and setBudget stop with ChangedMeanwhileError and keep the other program\'s bytes', () => {
+    const { ctl, perfis } = controllerHome()
+    const other = JSON.stringify({ versao: 1, fixos: ['from-the-window'], perfis: { mine: { nome: 'Theirs' } } })
+    const writes: [string, () => unknown][] = [
+      ['pin', () => ctl.pin(['caveman'])],
+      ['saveProfile', () => ctl.saveProfile(profile({ id: 'new-one' }))],
+      ['deleteProfile', () => ctl.deleteProfile('mine')],
+      ['setBudget', () => ctl.setBudget('claude', 100)],
+    ]
+    for (const [name, run] of writes) {
+      write(perfis, { versao: 1, perfis: { mine: { nome: 'Mine' } } })
+      writtenInBetween(perfis, other)
+      expect(run, name).toThrow(ChangedMeanwhileError)
+      expect(fsReal.readFileSync(perfis, 'utf8'), name).toBe(other)
+    }
   })
 })
 
