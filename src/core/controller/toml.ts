@@ -175,10 +175,22 @@ export function setKey(text: string, path: readonly string[], key: string, tomlV
 /** A TOML key: without quotes when possible. */
 export const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k))
 
-/** Appends a simple table at the end (values as text, number, boolean or list of texts). */
-export function appendTable(text: string, path: readonly string[], values: Record<string, string | number | boolean | string[]>): string {
+/** A value TOML can hold on one line: text, number, boolean, a list or an inline table of those. */
+export type TomlInput = string | number | boolean | readonly TomlInput[] | { readonly [k: string]: TomlInput | null | undefined }
+
+/** The value in TOML, on one line: an object becomes an inline table (`{ KEY = "v" }`); null and undefined keys are left out. */
+export function tomlValue(v: TomlInput): string {
+  if (typeof v === 'string') return JSON.stringify(v)
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  if (Array.isArray(v)) return `[${v.map(tomlValue).join(', ')}]`
+  const pairs = Object.entries(v as Record<string, TomlInput | null | undefined>).filter((e): e is [string, TomlInput] => e[1] !== null && e[1] !== undefined)
+  return pairs.length ? `{ ${pairs.map(([k, x]) => `${tomlKey(k)} = ${tomlValue(x)}`).join(', ')} }` : '{}'
+}
+
+/** Appends a table at the end; objects go as inline tables, and null or undefined values are left out. */
+export function appendTable(text: string, path: readonly string[], values: Record<string, TomlInput | null | undefined>): string {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const lines = [`[${path.map(tomlKey).join('.')}]`, ...Object.entries(values).map(([k, v]) => `${tomlKey(k)} = ${JSON.stringify(v).replace(/","/g, '", "')}`)]
+  const lines = [`[${path.map(tomlKey).join('.')}]`, ...Object.entries(values).flatMap(([k, v]) => (v === null || v === undefined ? [] : [`${tomlKey(k)} = ${tomlValue(v)}`]))]
   const base = text.replace(/\s*$/, '')
   return (base ? base + eol + eol : '') + lines.join(eol) + eol
 }

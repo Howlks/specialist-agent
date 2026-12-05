@@ -6,7 +6,7 @@ import { ROUTER_NAME, SERVER_NAME, routerRule, routerSkill } from '../../control
 import { estimateTokens, listingCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
 import type { ContextItem } from '../../controller/types.ts'
-import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, markdownsIn, mcpItemsFromJson, routerIn, serverCommand, skillsIn } from './adapter.ts'
+import { type Adapter, type Environment, type McpConfig, type Measurements, type ServerEntry, instructionsIn, markdownsIn, mcpItemsFromJson, offInConfig, routerIn, serverCommand, skillsIn } from './adapter.ts'
 import { exists, readJson } from './files.ts'
 
 export function cursorPaths(env: Environment) {
@@ -59,7 +59,13 @@ export function createCursorAdapter(env: Environment): Adapter {
     folder: p.dir,
     present: () => exists(p.dir),
     inventory,
-    servers: () => Object.entries(readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers || {}).map(([name, config]) => ({ name, config })),
+    servers: (): ServerEntry[] => {
+      const list = (file: string, scope: 'user' | 'project') =>
+        Object.entries(readJson<{ mcpServers?: Record<string, McpConfig> }>(file, {}).mcpServers || {})
+          .filter(([, c]) => c && typeof c === 'object')
+          .map(([name, config]) => ({ name, config, scope, enabled: !offInConfig(config) }))
+      return [...list(p.mcp, 'user'), ...(proj ? list(join(proj, '.cursor', 'mcp.json'), 'project') : [])]
+    },
     router({ project = false } = {}) {
       const hasServer = !!readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers?.[SERVER_NAME]
       const registration = { lever: { mode: 'json' as const, file: p.mcp, key: ['mcpServers', SERVER_NAME] }, value: serverCommand(env.os) as McpConfig }

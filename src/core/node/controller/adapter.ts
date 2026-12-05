@@ -56,6 +56,19 @@ export interface RouterPlan {
 /** The controller's connector command: on Windows the clients need `cmd /c` to run npx. */
 export const serverCommand = (os: OS): { command: string; args: string[] } => (os === 'win' ? { command: 'cmd', args: ['/c', 'npx', ...SERVER_ARGS] } : { command: 'npx', args: [...SERVER_ARGS] })
 
+/** An MCP server the AI sees, for measuring. */
+export interface ServerEntry {
+  name: string
+  /** The configuration as written (the measurement is kept by its fingerprint). */
+  config: McpConfig
+  /** Where it is registered: the user's files (default) or the open project's. */
+  scope?: Scope
+  /** The Claude Code plugin that declares it, and its folder (`${CLAUDE_PLUGIN_ROOT}`). */
+  plugin?: { id: string; root: string }
+  /** false: the person turned it off (or did not approve it yet, or its plugin is off). Absent counts as on. */
+  enabled?: boolean
+}
+
 export interface Adapter {
   ai: Ai
   name: string
@@ -64,10 +77,13 @@ export interface Adapter {
   present(): boolean
   /** Everything this AI loads, on or not. */
   inventory(measurements: Measurements): ContextItem[]
-  /** The user's MCP servers, for measuring. */
-  servers(): { name: string; config: McpConfig }[]
+  /** The MCP servers the AI sees (the user's first, then the project's and the plugins'), on or not, for measuring. */
+  servers(): ServerEntry[]
   router(options?: { project?: boolean }): RouterPlan
 }
+
+/** A server is off by its own configuration: `enabled = false` (Codex) or `disabled: true`. */
+export const offInConfig = (c: McpConfig) => c.enabled === false || c.disabled === true
 
 /**
  * The controller's own router and connector never go to the library, and neither do the ones under the old names
@@ -221,9 +237,11 @@ export interface McpOptions {
 export function mcpItem(name: string, c: McpConfig, op: McpOptions, measurements: Measurements): ContextItem {
   const measured = measurements[fingerprint(c)]
   const tools = measured?.tools
-  const full = tools ? fullMcpCost(tools) : UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool
-  const names = tools ? mcpNamesCost(name, tools) : UNMEASURED_MCP.tools * UNMEASURED_MCP.perName
-  const disabled = !!op.disabled?.(name, c) || c.enabled === false || c.disabled === true
+  // The server's instructions text enters the context with or without tool search.
+  const instructions = estimateTokens(measured?.instructions)
+  const full = tools ? fullMcpCost(tools) + instructions : UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool
+  const names = tools ? mcpNamesCost(name, tools) + instructions : UNMEASURED_MCP.tools * UNMEASURED_MCP.perName
+  const disabled = !!op.disabled?.(name, c) || offInConfig(c)
   const prot = isProtected('mcp', name)
   return {
     id: itemId(op.ai, 'mcp', name, op.scope),

@@ -9,6 +9,7 @@ export {
   LibraryError,
   HOME_FOLDER,
   PROFILES_FILE,
+  REMOVED_FOLDER,
   type Controller,
   type ControllerOptions,
   type Summary,
@@ -53,6 +54,8 @@ export {
   mcpItem,
   mcpItemsFromJson,
   routerIn,
+  offInConfig,
+  type ServerEntry,
   type Adapter,
   type Environment,
   type Env,
@@ -127,7 +130,17 @@ export {
 export { readAutoState, writeAutoState, inCooldown, withLock, AUTO_FILE, LOCK_FILE } from './core/node/controller/auto.ts'
 
 // --- measuring MCP servers and token cost
-export { measureServer, measureAll, readMeasurements, MEASUREMENTS_FILE } from './core/node/controller/measure.ts'
+export {
+  measureServer,
+  inspectServer,
+  measureAll,
+  readMeasurements,
+  MEASUREMENTS_FILE,
+  type MeasureOptions,
+  type MeasureTarget,
+  type MeasureResult,
+  type ServerInspection,
+} from './core/node/controller/measure.ts'
 export {
   estimateTokens,
   listingCost,
@@ -164,7 +177,7 @@ export { hookState, setHook, type HookState } from './core/node/controller/hook.
 // --- ranking, front matter, TOML, server descriptions and the catalog link
 export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'
 export { parseFrontmatter, asText, firstLine, type Frontmatter, type FrontmatterValue } from './core/controller/frontmatter.ts'
-export { parseToml, setKey, appendTable, removeTable, tableByPath, keyDefined, keyParts, tomlKey, type TomlTable } from './core/controller/toml.ts'
+export { parseToml, setKey, appendTable, removeTable, tableByPath, keyDefined, keyParts, tomlKey, tomlValue, type TomlTable, type TomlInput } from './core/controller/toml.ts'
 export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf, splitCommand } from './core/controller/mcp-description.ts'
 export { createCatalogLinker, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
 

@@ -62,7 +62,7 @@ const en = {
       'agents, commands, plugins, rules, instructions and MCP tools) and what it costs in tokens. Tells where to save.',
     ],
     contextAi: 'claude, cursor, codex or all (default: the ones on this computer)',
-    contextMeasure: 'starts each user MCP server and measures its tools for real',
+    contextMeasure: 'starts each MCP server that is on (user, project and plugin; not the remote ones) and measures its tools for real',
     contextAll: 'shows every item, including the ones with no cost',
     library: [
       'Stores items in ~/.specialist-agent/biblioteca so they do not load in every conversation. Nothing is deleted: the',
@@ -163,6 +163,8 @@ const en = {
     noAi: (folders: string) => `Could not find Claude Code, Cursor or Codex on this computer (${folders}).`,
     measuring: 'Measuring the MCP servers (starts each one, asks for the tool list and stops it)...',
     tools: (n: number) => `${n} tools`,
+    skippedOff: (names: string) => `Turned off, not started: ${names}`,
+    skippedRemote: (names: string) => `Remote, they stay on the estimate: ${names}`,
     title: 'Context that loads in every conversation',
     estimate: '(estimate: ~4 characters per token; ~ = server not measured yet)',
     spendLess: 'To spend less',
@@ -254,6 +256,12 @@ const en = {
     noAnswer: 'the server did not answer in time',
     closed: 'the server closed before answering',
     serverError: 'server error',
+    invalidServerName: (name: string) => `Invalid server name: "${name}".`,
+    invalidServer: (name: string) => `The configuration of ${name} needs a command or a url.`,
+    serverNotFound: (name: string, file: string) => `Could not find the ${name} server in ${file}. I changed nothing.`,
+    serverInLibrary: (id: string, cli: string) => `${id} is in the library: return it first (${cli} library return ${id}). I changed nothing.`,
+    cannotRemove: (id: string, reason?: string) => `${id} cannot be removed${reason ? ` (${reason})` : ''}. I changed nothing.`,
+    notAServer: (where: string) => `${where} is not a server registration.`,
   },
 
   // --- why an item cannot go to the library
@@ -391,7 +399,7 @@ const pt: Texts = {
       'agentes, comandos, plugins, regras, instruções e ferramentas MCP) e quanto custa em tokens. Diz onde economizar.',
     ],
     contextAi: 'claude, cursor, codex ou all (padrão: as que estão no computador)',
-    contextMeasure: 'liga cada conector MCP do usuário e mede as ferramentas de verdade',
+    contextMeasure: 'liga cada conector MCP em uso (do usuário, do projeto e de plugins; os remotos não) e mede as ferramentas de verdade',
     contextAll: 'mostra todos os itens, também os sem custo',
     library: [
       'Guarda itens em ~/.specialist-agent/biblioteca para não carregarem em toda conversa. Nada é apagado: o',
@@ -489,6 +497,8 @@ const pt: Texts = {
     noAi: (folders) => `Não achei Claude Code, Cursor nem Codex neste computador (${folders}).`,
     measuring: 'Medindo os conectores MCP (liga cada um, pede a lista de ferramentas e desliga)...',
     tools: (n) => `${n} ferramentas`,
+    skippedOff: (names) => `Desligados, não liguei: ${names}`,
+    skippedRemote: (names) => `Remotos, ficam na estimativa: ${names}`,
     title: 'Contexto que carrega em toda conversa',
     estimate: '(estimativa: ~4 caracteres por token; ~ = conector ainda não medido)',
     spendLess: 'Para gastar menos',
@@ -576,6 +586,12 @@ const pt: Texts = {
     noAnswer: 'o conector não respondeu a tempo',
     closed: 'o conector fechou antes de responder',
     serverError: 'erro do conector',
+    invalidServerName: (name) => `Nome de conector inválido: "${name}".`,
+    invalidServer: (name) => `A configuração de ${name} precisa de command ou url.`,
+    serverNotFound: (name, file) => `Não achei o conector ${name} em ${file}. Não mudei nada.`,
+    serverInLibrary: (id, cli) => `${id} está na biblioteca: devolva antes (${cli} library return ${id}). Não mudei nada.`,
+    cannotRemove: (id, reason) => `${id} não pode ser removido${reason ? ` (${reason})` : ''}. Não mudei nada.`,
+    notAServer: (where) => `${where} não é o registro de um conector.`,
   },
 
   reason: {
