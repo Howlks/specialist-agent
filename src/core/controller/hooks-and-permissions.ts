@@ -2,7 +2,7 @@
 // comes from, what a hook runs (secrets masked) and which permission rules are broad. Pure: the disk reading is in
 // ../node/controller/hooks-and-permissions.ts.
 import { commandDescription, originOf } from './mcp-description.ts'
-import { maskSecrets } from './secrets.ts'
+import { isPlainSecretEntry, maskSecrets } from './secrets.ts'
 
 /** Where a settings file comes from: the managed policy, the user, a project (shared) or a project (local). */
 export type SettingsSource = 'managed' | 'user' | 'project' | 'local'
@@ -48,6 +48,8 @@ export interface HookEntry {
   stashable: boolean
   /** Its output enters the conversation (SessionStart, UserPromptSubmit): its size is only known by running it. */
   addsToContext: boolean
+  /** Its command, address or headers carry a secret in plain text (the value itself is never kept). */
+  plainSecret: boolean
   /** Where the handler sits in its file (JSON keys and indexes; in a front matter, the path under `hooks`). */
   path: (string | number)[]
 }
@@ -108,6 +110,17 @@ export function hookRun(handler: unknown): HookRun {
   return { type }
 }
 
+/**
+ * The handler carries a secret in plain text: its command line or address shows one (`maskSecrets` would change it),
+ * or a header has one (`isPlainSecretEntry`). A variable reference is not a secret.
+ */
+export function hookHasPlainSecret(handler: unknown): boolean {
+  const h = isObj(handler) ? handler : {}
+  const shown = [text(h.command), ...(Array.isArray(h.args) ? h.args.map(String) : []), text(h.url)].filter((s): s is string => !!s)
+  if (shown.some((s) => maskSecrets(s) !== s)) return true
+  return isObj(h.headers) && Object.entries(h.headers).some(([k, v]) => isPlainSecretEntry(k, v))
+}
+
 /** Where a hook or rule comes from, as the reader gives it. */
 export interface EntrySource {
   source: HookSource
@@ -146,6 +159,7 @@ export function hooksFrom(hooks: unknown, from: EntrySource, base: readonly (str
           enabled: from.enabled !== false,
           stashable: stashableSource(from.source),
           addsToContext: CONTEXT_EVENTS.includes(event),
+          plainSecret: hookHasPlainSecret(handler),
           path: [...base, event, gi, 'hooks', hi],
         })
       })
