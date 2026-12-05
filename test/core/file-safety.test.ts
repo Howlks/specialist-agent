@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createController } from '../../src/core/node/controller/controller.ts'
-import { FileBusyError, withOwnerLock, writeText } from '../../src/core/node/controller/files.ts'
+import { FileBusyError, restrictToOwner, withOwnerLock, writeText } from '../../src/core/node/controller/files.ts'
 import { remove } from '../../src/core/node/controller/remove.ts'
 import type { Ai } from '../../src/core/controller/types.ts'
 import { makeHome, snapshot } from './fake-home.ts'
@@ -46,7 +46,7 @@ function expectOwnerOnly(file: string): void {
   }
   const user = (process.env.USERNAME || '').toLowerCase()
   const entries = accessEntries(file)
-  expect(entries).toHaveLength(1)
+  expect(entries, entries.join('\n')).toHaveLength(1)
   expect(entries[0]!.toLowerCase()).toContain(user)
   const folder = accessEntries(dirname(file))
   expect(folder).toHaveLength(1)
@@ -56,7 +56,12 @@ function expectOwnerOnly(file: string): void {
 
 describe('owner-only files', { timeout: 30000 }, () => {
   it('writeText with ownerOnly: only the account that runs it can read the file', () => {
-    const file = join(tmp(), 'server.json')
+    const dir = tmp()
+    const file = join(dir, 'server.json')
+    if (process.platform === 'win32') {
+      writeText(join(dir, 'plain.txt'), 'x')
+      expect(restrictToOwner(join(dir, 'plain.txt'))).toBe(true)
+    }
     writeText(file, '{"env":{"TOKEN":"x"}}', { ownerOnly: true })
     expect(readFileSync(file, 'utf8')).toBe('{"env":{"TOKEN":"x"}}')
     expectOwnerOnly(file)

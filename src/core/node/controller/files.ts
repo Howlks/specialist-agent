@@ -87,15 +87,32 @@ export interface WriteOptions {
   ownerOnly?: boolean
 }
 
-/** The account that runs this process, as `icacls` takes it (`DOMAIN\user` when Windows gives the domain). */
+const system32 = (exe: string) => join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', exe)
+
+/** The account that runs this process, read once. */
+let account: string | null | undefined
+
+/**
+ * The account that runs this process, as `icacls` takes it: its SID (`*S-1-5-...`, from `whoami /user`), which does
+ * not depend on how the name or the domain is written; without it, `DOMAIN\user`.
+ */
 function currentAccount(): string | null {
+  if (account !== undefined) return account
+  try {
+    const out = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, timeout: 15_000 }).stdout || ''
+    const sid = /S-1-[0-9-]+/.exec(out)?.[0]
+    if (sid) return (account = `*${sid}`)
+  } catch {
+    // no whoami: the name below
+  }
   try {
     const user = userInfo().username
     const domain = process.env.USERDOMAIN
-    return user ? (domain ? `${domain}\\${user}` : user) : null
+    account = user ? (domain ? `${domain}\\${user}` : user) : null
   } catch {
-    return null
+    account = null
   }
+  return account
 }
 
 /**
@@ -105,11 +122,10 @@ function currentAccount(): string | null {
  */
 export function restrictToOwner(path: string, { folder = false }: { folder?: boolean } = {}): boolean {
   if (process.platform !== 'win32') return false
-  const account = currentAccount()
-  if (!account) return false
-  const icacls = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'icacls.exe')
+  const who = currentAccount()
+  if (!who) return false
   try {
-    const r = spawnSync(icacls, [path, '/inheritance:r', '/grant:r', `${account}:${folder ? '(OI)(CI)F' : 'F'}`], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
+    const r = spawnSync(system32('icacls.exe'), [path, '/inheritance:r', '/grant:r', `${who}:${folder ? '(OI)(CI)F' : 'F'}`], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
     return r.status === 0
   } catch {
     return false
