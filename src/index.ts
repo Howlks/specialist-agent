@@ -159,6 +159,33 @@ export {
 export { profilePreview, type ProfilePreview, type PreviewItem } from './core/controller/showcase.ts'
 export { filesThatChange, enabledSecurity, type EnabledSecurity } from './core/controller/explain.ts'
 
+// --- the project manifest (specialist.json): reading, checking, comparing and building it (pure; also in specialist-context/browser)
+export {
+  PROJECT_MANIFEST_FILE,
+  PROJECT_MANIFEST_VERSION,
+  PROJECT_KINDS,
+  PROJECT_PROFILE_ID,
+  needsCommit,
+  parseProjectManifest,
+  checkProjectManifest,
+  analyzedCommit,
+  diffProjectManifest,
+  projectEntriesFromItems,
+  projectManifestToDisk,
+  projectManifestText,
+  projectProfile,
+  type ProjectEntry,
+  type ProjectProfile,
+  type ProjectManifest,
+  type ProjectProblem,
+  type ProjectProblemCode,
+  type AnalyzedCommit,
+  type InstalledFolder,
+  type InstalledState,
+  type ProjectDiff,
+} from './core/controller/project-manifest.ts'
+export { BASE_FOLDER, gitHead, projectFolder, installedFolder, withFolderCommits, readProjectManifest, type ProjectFolders } from './core/node/controller/project.ts'
+
 // --- automatic mode
 export { readAutoState, writeAutoState, inCooldown, withLock, AUTO_FILE, LOCK_FILE } from './core/node/controller/auto.ts'
 

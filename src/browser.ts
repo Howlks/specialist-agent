@@ -44,6 +44,31 @@ export {
 export { profilePreview, type ProfilePreview, type PreviewItem } from './core/controller/showcase.ts'
 export { filesThatChange, enabledSecurity, type EnabledSecurity } from './core/controller/explain.ts'
 
+// --- the project manifest (specialist.json): reading, checking, comparing and building it (pure; also in specialist-context/browser)
+export {
+  PROJECT_MANIFEST_FILE,
+  PROJECT_MANIFEST_VERSION,
+  PROJECT_KINDS,
+  PROJECT_PROFILE_ID,
+  needsCommit,
+  parseProjectManifest,
+  checkProjectManifest,
+  analyzedCommit,
+  diffProjectManifest,
+  projectEntriesFromItems,
+  projectManifestToDisk,
+  projectManifestText,
+  projectProfile,
+  type ProjectEntry,
+  type ProjectProfile,
+  type ProjectManifest,
+  type ProjectProblem,
+  type ProjectProblemCode,
+  type AnalyzedCommit,
+  type InstalledFolder,
+  type InstalledState,
+  type ProjectDiff,
+} from './core/controller/project-manifest.ts'
 // --- the catalog link, ranking and token estimates
 export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
 export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'

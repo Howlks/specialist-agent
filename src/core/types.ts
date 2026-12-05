@@ -17,6 +17,8 @@ export interface InstallSpec {
 /** The security check of a catalog item: the level found, and the curation's review, which wins. */
 export interface SecurityCheck {
   nivel?: string
+  /** The commit of the repository that was analyzed (hex; 40 characters from the security phase 2 on). */
+  commit?: string
   revisado?: { nivel?: string; [field: string]: unknown }
   [field: string]: unknown
 }
@@ -25,6 +27,8 @@ export interface CatalogItem {
   id: string
   /** The item's display name. */
   name?: string
+  /** skill, plugin, mod, mcp, app, cli, lib... */
+  kind?: string
   cats?: string[]
   i: InstallSpec
   detect?: { skills?: string[] }
