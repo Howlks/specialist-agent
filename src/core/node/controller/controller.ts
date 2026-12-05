@@ -6,19 +6,20 @@ import { currentOS } from '../../hardware.ts'
 import type { Catalog, OS } from '../../types.ts'
 import { createCatalogLinker } from '../../controller/catalog-link.ts'
 import { parseFrontmatter } from '../../controller/frontmatter.ts'
-import { confidentProfile, defaultProfiles, findProfile, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
+import { DEFAULT_PROFILE_IDS, RESERVED_PROFILE_IDS, confidentProfile, defaultProfiles, findProfile, isProfileId, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
+import { type EnabledSecurity, enabledSecurity, filesThatChange } from '../../controller/explain.ts'
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
 import { exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
-import { LibraryError, createLibrary } from './library.ts'
+import { LIBRARY_FOLDER, LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
 import { codexPaths, createCodexAdapter } from './codex.ts'
 import { createCursorAdapter, cursorPaths } from './cursor.ts'
 import { MEASUREMENTS_FILE, type MeasureResult, type MeasureTarget, measureAll, readMeasurements } from './measure.ts'
-import { profilesConfigFromDisk, withPinned } from './store-format.ts'
+import { profilesConfigFromDisk, withPinned, withProfile } from './store-format.ts'
 import { t } from '../../texts.ts'
 
 export { LibraryError }
@@ -121,6 +122,40 @@ const USER_ERROR = (msg: string) => Object.assign(new Error(msg), { userInput: t
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const baseId = (id: string) => id.replace(/#\d+$/, '')
 
+/** A profile object from a caller: a valid id, and every list as strings. */
+function profileObject(p: Profile): Profile {
+  if (!p || typeof p !== 'object' || !isProfileId(p.id)) throw USER_ERROR(t().err.invalidProfileId(String((p as Partial<Profile> | null)?.id ?? '')))
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
+  return {
+    id: p.id,
+    name: typeof p.name === 'string' && p.name ? p.name : p.id,
+    description: typeof p.description === 'string' ? p.description : '',
+    keywords: list(p.keywords),
+    categories: list(p.categories),
+    catalogItems: list(p.catalogItems),
+    include: list(p.include),
+    exclude: list(p.exclude),
+  }
+}
+
+export interface SaveProfileOptions {
+  /** Write over a default profile or one of the person's with the same id. Without it, that id is refused. */
+  replace?: boolean
+}
+
+/** What `explainProfile` returns: it reads only. */
+export interface ProfileExplanation {
+  profile: Profile
+  /** The simulated change: what it enables and stores, the pinned ones and the savings. */
+  change: ChangeResult
+  /** The files and folders the change touches, then the library folder. */
+  files: string[]
+  /** The seals of what it enables (what is already on is not counted). */
+  security: EnabledSecurity
+  /** A catalog was given: without one, every item counts as `none`. */
+  catalogLoaded: boolean
+}
+
 export function createController(op: ControllerOptions = {}) {
   const home = op.home || homedir()
   const environment: Environment = { home, project: op.project === undefined ? process.cwd() : op.project, env: op.env || process.env, os: op.os || currentOS(process.platform) }
@@ -137,7 +172,9 @@ export function createController(op: ControllerOptions = {}) {
   const present = (): Ai[] => AIS.filter((ai) => adapters[ai].present())
   const profilesConfig = (): ProfilesConfig => profilesConfigFromDisk(readJson<unknown>(profilesFile, {}))
   const profiles = (): Profile[] => mergeProfiles(defaultProfiles(op.catalog), profilesConfig())
-  const profile = (name: string): Profile => {
+  /** A profile by name, or a profile object given as is (one received in a code, not saved yet). */
+  const profile = (name: string | Profile): Profile => {
+    if (typeof name !== 'string') return profileObject(name)
     const all = profiles()
     const p = findProfile(all, name)
     if (!p) throw USER_ERROR(t().err.unknownProfile(name, all.map((x) => x.id).join(', ')))
@@ -242,7 +279,7 @@ export function createController(op: ControllerOptions = {}) {
   const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => (i.kind === 'plugin' && !!i.hasHooks) || [...pinned].some((p) => pinMatches(i, p))
   const partsAsItems = (i: ContextItem) => (i.parts || []).map((p) => ({ id: p.id, name: p.name, description: p.description, tags: i.tags }))
 
-  function profilePlan(name: string, ai: Ai): Change & { profile: Profile } {
+  function profilePlan(name: string | Profile, ai: Ai): Change & { profile: Profile } {
     const p = profile(name)
     const pinned = new Set(profilesConfig().pinned)
     const m: Change & { profile: Profile } = { ai, profile: p, enable: [], store: [], pinned: [] }
@@ -395,11 +432,11 @@ export function createController(op: ControllerOptions = {}) {
     }
   }
 
-  function applyProfile(name: string, ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
+  function applyProfile(name: string | Profile, ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
     return lib.operation(() => applyProfileNow(name, ai, simulate))
   }
 
-  function applyProfileNow(name: string, ai: Ai, simulate: boolean): ChangeResult {
+  function applyProfileNow(name: string | Profile, ai: Ai, simulate: boolean): ChangeResult {
     if (!simulate) lib.check()
     const plan = profilePlan(name, ai)
     if (!simulate) {
@@ -694,6 +731,34 @@ export function createController(op: ControllerOptions = {}) {
     return [...set]
   }
 
+  /**
+   * Writes the profile in perfis.json under its id, keeping every other key and profile. Refuses an invalid id, a
+   * reserved word, and, without `replace`, an id that is already a default profile or one of the person's. The file is
+   * the person's: one that cannot be read stops with the path in the error and stays as it is.
+   */
+  function saveProfile(p: Profile, { replace = false }: SaveProfileOptions = {}): { file: string; profile: Profile } {
+    const clean = profileObject(p)
+    if (RESERVED_PROFILE_IDS.includes(clean.id)) throw USER_ERROR(t().err.reservedProfileId(clean.id))
+    const raw = readConfigJson(profilesFile)
+    const taken = new Set([...DEFAULT_PROFILE_IDS, ...Object.keys(profilesConfigFromDisk(raw).profiles)])
+    if (!replace && taken.has(clean.id)) throw USER_ERROR(t().err.profileExists(clean.id))
+    writeJson(profilesFile, withProfile(raw, clean))
+    return { file: profilesFile, profile: clean }
+  }
+
+  /** What applying the profile would do, the files it touches and the seals of what it enables. Reads only. */
+  function explainProfile(name: string | Profile, ai: Ai): ProfileExplanation {
+    const p = profile(name)
+    const change = applyProfile(p, ai, { simulate: true })
+    return {
+      profile: p,
+      change,
+      files: filesThatChange(change, join(root, LIBRARY_FOLDER)),
+      security: enabledSecurity(change.enable, op.catalog),
+      catalogLoaded: !!op.catalog,
+    }
+  }
+
   /** Where the AI keeps a user server registration: `mcpServers.<name>` in JSON, `[mcp_servers.<name>]` in the Codex config.toml. */
   function serverLever(ai: Ai, name: string): Lever {
     if (ai === 'codex') return { mode: 'toml', file: codexPaths(environment).config, table: ['mcp_servers', name] }
@@ -809,6 +874,8 @@ export function createController(op: ControllerOptions = {}) {
     recommendations,
     profilePlan,
     applyProfile,
+    explainProfile,
+    saveProfile,
     autoState,
     enableAuto,
     disableAuto,

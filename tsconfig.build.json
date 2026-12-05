@@ -8,5 +8,5 @@
     "rootDir": "src",
     "outDir": "dist/lib"
   },
-  "files": ["src/index.ts"]
+  "files": ["src/index.ts", "src/browser.ts"]
 }

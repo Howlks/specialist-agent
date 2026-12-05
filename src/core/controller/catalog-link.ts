@@ -10,8 +10,8 @@ export interface CatalogTag {
 
 export type CatalogLinker = (name: string) => CatalogTag | null
 
-/** The server name in "claude mcp add [options] NAME ...". */
-function mcpName(cmd: string): string | null {
+/** The server name in "claude mcp add [options] NAME ...". Null without one, also when `--` comes before any name. */
+export function mcpName(cmd: string): string | null {
   const t = cmd.split(/\s+/)
   const i = t.findIndex((x, n) => x === 'add' && t[n - 1] === 'mcp')
   if (i < 0) return null

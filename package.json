@@ -8,6 +8,10 @@
       "types": "./dist/lib/index.d.ts",
       "import": "./dist/lib/index.js"
     },
+    "./browser": {
+      "types": "./dist/lib/browser.d.ts",
+      "import": "./dist/lib/browser.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/lib/index.d.ts",

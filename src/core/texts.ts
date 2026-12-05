@@ -235,6 +235,9 @@ const en = {
   // --- errors of the controller, the library and the files
   err: {
     unknownProfile: (name: string, list: string) => `Unknown profile: ${name}. Profiles: ${list}`,
+    invalidProfileId: (id: string) => `Invalid profile id: "${id}". Use lowercase letters, digits and hyphens (up to 32, starting with a letter or digit). I changed nothing.`,
+    reservedProfileId: (id: string) => `"${id}" is a reserved word and cannot be a profile id. I changed nothing.`,
+    profileExists: (id: string) => `There is already a profile with the id "${id}". I changed nothing.`,
     notFound: (target: string, cli: string) => `Could not find "${target}". See the ids with: ${cli} context`,
     ambiguous: (target: string, ids: string) => `"${target}" is ambiguous: ${ids}`,
     notInLibrary: 'not in the library',
@@ -570,6 +573,9 @@ const pt: Texts = {
 
   err: {
     unknownProfile: (name, list) => `Perfil desconhecido: ${name}. Perfis: ${list}`,
+    invalidProfileId: (id) => `Id de perfil inválido: "${id}". Use letras minúsculas, números e hífens (até 32, começando com letra ou número). Não mudei nada.`,
+    reservedProfileId: (id) => `"${id}" é uma palavra reservada e não pode ser id de perfil. Não mudei nada.`,
+    profileExists: (id) => `Já existe um perfil com o id "${id}". Não mudei nada.`,
     notFound: (target, cli) => `Não achei "${target}". Veja os ids com: ${cli} context`,
     ambiguous: (target, ids) => `"${target}" é ambíguo: ${ids}`,
     notInLibrary: 'não está na biblioteca',

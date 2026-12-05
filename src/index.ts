@@ -20,6 +20,8 @@ export {
   type Match,
   type StoreOptions,
   type MeasureRunOptions,
+  type SaveProfileOptions,
+  type ProfileExplanation,
 } from './core/node/controller/controller.ts'
 
 // --- types shared by every part
@@ -42,7 +44,7 @@ export {
   type Profile,
   type ProfilesConfig,
 } from './core/controller/types.ts'
-export type { Catalog, CatalogItem, Pack, InstallSpec, OS } from './core/types.ts'
+export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck } from './core/types.ts'
 
 // --- the AI adapters
 export {
@@ -81,6 +83,8 @@ export {
   manifestToDisk,
   profilesConfigFromDisk,
   withPinned,
+  withProfile,
+  profileToDisk,
   autoStateFromDisk,
   autoStateToDisk,
   measurementsFromDisk,
@@ -123,12 +127,37 @@ export {
   suggestProfile,
   confidentProfile,
   profileScore,
+  isProfileId,
   PROFILE_ALIASES,
+  DEFAULT_PROFILE_IDS,
+  RESERVED_PROFILE_IDS,
   AUTO_MIN_SCORE,
   AUTO_MARGIN,
   AUTO_MIN_TERMS,
   type ProfileCandidate,
 } from './core/controller/profiles.ts'
+
+// --- sharing, previewing and explaining a profile (pure; also in specialist-context/browser)
+export {
+  sharedFromProfile,
+  sharedSides,
+  profileFromShared,
+  withDependencies,
+  freeProfileId,
+  catalogLookup,
+  itemSeal,
+  isAdvancedItem,
+  itemTokens,
+  catalogWeight,
+  sealCounts,
+  SEALS,
+  PROFILE_ID_MAX,
+  type SharedProfile,
+  type Seal,
+  type Weight,
+} from './core/controller/share.ts'
+export { profilePreview, type ProfilePreview, type PreviewItem } from './core/controller/showcase.ts'
+export { filesThatChange, enabledSecurity, type EnabledSecurity } from './core/controller/explain.ts'
 
 // --- automatic mode
 export { readAutoState, writeAutoState, inCooldown, withLock, AUTO_FILE, LOCK_FILE } from './core/node/controller/auto.ts'
@@ -184,7 +213,7 @@ export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type R
 export { parseFrontmatter, asText, firstLine, type Frontmatter, type FrontmatterValue } from './core/controller/frontmatter.ts'
 export { parseToml, setKey, appendTable, removeTable, tableByPath, keyDefined, keyParts, tomlKey, tomlValue, type TomlTable, type TomlInput } from './core/controller/toml.ts'
 export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf, splitCommand } from './core/controller/mcp-description.ts'
-export { createCatalogLinker, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
+export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
 
 // --- texts and language
 export { t, type Texts } from './core/texts.ts'
