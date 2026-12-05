@@ -1,7 +1,7 @@
 // The context controller: joins the adapters (Claude Code, Cursor, Codex), the library and the profiles.
 // The terminal (context, library, profile) and the MCP connector (find_skills, load_skill, activate_profile) use this.
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, resolve as resolvePath } from 'node:path'
 import { currentOS } from '../../hardware.ts'
 import type { Catalog, OS } from '../../types.ts'
 import { createCatalogLinker } from '../../controller/catalog-link.ts'
@@ -24,6 +24,9 @@ import { createBackup } from './backup.ts'
 import { installedFolder, withFolderCommits } from './project.ts'
 import { type InstalledState, type ProjectManifest, diffProjectManifest, projectEntriesFromItems } from '../../controller/project-manifest.ts'
 import { t } from '../../texts.ts'
+import type { HooksAndPermissions } from '../../controller/hooks-and-permissions.ts'
+import { type SecurityReport, buildSecurityReport } from '../../controller/security-report.ts'
+import { SETTINGS_STASH_FILE, readHooksAndPermissions, restoreSetting, stashSetting, stashedSettings } from './hooks-and-permissions.ts'
 
 export { LibraryError }
 
@@ -48,6 +51,20 @@ export interface ControllerOptions {
   cli?: string
   /** Where the manager's terminal clones `repo` items (the project manifest looks there); defaults to ~/SpecialistAgent. */
   baseFolder?: string
+  /** Replaces the Claude Code managed policy files (`managedSettingsPaths`): tests, or another place. */
+  managedSettings?: readonly string[]
+}
+
+/** Options of `securityReport`. */
+export interface SecurityReportOptions {
+  /** The AIs read (default: the present ones). */
+  ais?: readonly Ai[]
+  /** Project folders whose Claude Code settings are read (none by default). */
+  projects?: readonly string[]
+  /** The Specialist Agent version shown in the header. */
+  version: string
+  /** The loaded catalog's date, or null. */
+  catalogDate?: string | null
 }
 
 export interface Summary {
@@ -960,6 +977,35 @@ export function createController(op: ControllerOptions = {}) {
     ensureRouter: (ai) => ensureRouter(ai),
   })
 
+  // --- Claude Code hooks and permissions, and the security report
+  const stashFile = join(root, SETTINGS_STASH_FILE)
+  const hooksOptions = (projects: readonly string[] = []) => ({ projects, ...(op.managedSettings ? { managedSettings: op.managedSettings } : {}) })
+
+  /** Claude Code's hooks and permission rules with their source; project settings only of the folders passed. Reads only. */
+  const hooksAndPermissions = ({ projects }: { projects?: readonly string[] } = {}): HooksAndPermissions => readHooksAndPermissions(environment, hooksOptions(projects))
+
+  /** Takes one user, project or local hook or permission rule out of its settings file (`projects`: as in the read). */
+  const stashSettingEntry = (id: string, { projects }: { projects?: readonly string[] } = {}) => stashSetting(environment, stashFile, id, { ...hooksOptions(projects), now })
+
+  /** The security report of the AIs read (see `buildSecurityReport`). Reads only. */
+  function securityReport({ ais, projects = [], version, catalogDate = null }: SecurityReportOptions): SecurityReport {
+    const read = (ais ? AIS.filter((ai) => ais.includes(ai)) : AIS).filter((ai) => adapters[ai].present())
+    // The same absolute folders for the read and for the masking: a relative or untidy folder (`.`, `../x/`) would
+    // otherwise come out of the read resolved and miss the mask.
+    const folders = [...new Set(projects.map((p) => resolvePath(p)))]
+    return buildSecurityReport({
+      date: now().toISOString().slice(0, 10),
+      version,
+      catalogDate,
+      catalog: op.catalog,
+      items: read.flatMap((ai) => items(ai)),
+      servers: read.flatMap((ai) => (adapters[ai].allServers?.() ?? adapters[ai].servers()).map((s) => ({ ai, name: s.name, config: s.config, ...(s.file ? { file: s.file } : {}), ...(s.plugin ? { plugin: s.plugin.id } : {}) }))),
+      hooks: read.includes('claude') ? hooksAndPermissions({ projects: folders }) : null,
+      home,
+      projects: [...new Set([...folders, ...(environment.project ? [resolvePath(environment.project)] : [])])],
+    })
+  }
+
   return {
     environment,
     adapters,
@@ -1006,6 +1052,13 @@ export function createController(op: ControllerOptions = {}) {
     removeConnector,
     projectStatus,
     projectEntries,
+    hooksAndPermissions,
+    stashSetting: stashSettingEntry,
+    /** Puts a stashed hook or permission rule back (byte for byte when the file did not change). */
+    restoreSetting: (id: string) => restoreSetting(stashFile, id),
+    /** The hooks and permission rules stashed now, without their text. */
+    stashedSettings: () => stashedSettings(stashFile),
+    securityReport,
     serverArgs: SERVER_ARGS,
   }
 }

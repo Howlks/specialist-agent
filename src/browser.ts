@@ -74,6 +74,47 @@ export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } fro
 export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'
 export { estimateTokens, formatTokens, CHARS_PER_TOKEN } from './core/controller/tokens.ts'
 
+// --- Claude Code hooks and permissions, secrets in configuration text and the security report (the pure parts)
+export {
+  hooksFrom,
+  permissionsFrom,
+  hookRun,
+  hookTarget,
+  hookHasPlainSecret,
+  ruleParts,
+  isBroadAllow,
+  CONTEXT_EVENTS,
+  PERMISSION_LISTS,
+  type HookEntry,
+  type HookRun,
+  type HookSource,
+  type HooksAndPermissions,
+  type PermissionList,
+  type PermissionMode,
+  type PermissionRule,
+  type SettingsSource,
+} from './core/controller/hooks-and-permissions.ts'
+export { maskSecrets, hasKeyFormat, isPlainSecretEntry, isVariableReference, isSecretName, isPlainSetting, SECRET_NAME, MASK } from './core/controller/secrets.ts'
+export {
+  buildSecurityReport,
+  reportExitCode,
+  securityReportText,
+  securityReportMarkdown,
+  securityReportJson,
+  pathMasker,
+  launchedPackage,
+  isUnpinned,
+  SIGNAL_KINDS,
+  type SecurityReport,
+  type SecurityReportInput,
+  type ReportItem,
+  type ReportSignal,
+  type ReportHook,
+  type ReportPermission,
+  type ReportServer,
+  type SignalKind,
+} from './core/controller/security-report.ts'
+
 // --- texts and language
 export { t, type Texts } from './core/texts.ts'
 export { language, type Language } from './core/language.ts'

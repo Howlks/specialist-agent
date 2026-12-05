@@ -162,7 +162,7 @@ export function createCodexAdapter(env: Environment): Adapter {
     })
   }
 
-  const userServers = (ts: readonly TomlTable[]): ServerEntry[] => servers(ts).map(({ name, config }) => ({ name, config, scope: 'user', enabled: !offInConfig(config) }))
+  const userServers = (ts: readonly TomlTable[]): ServerEntry[] => servers(ts).map(({ name, config }) => ({ name, config, scope: 'user', file: p.config, enabled: !offInConfig(config) }))
 
   /**
    * Codex loads the project's .codex/config.toml only when the user's config.toml trusts the project:
@@ -191,7 +191,7 @@ export function createCodexAdapter(env: Environment): Adapter {
       const ts = tables(p.config)
       if (!projectConfig) return userServers(ts)
       const trusted = projectTrusted(ts)
-      const project = servers(tables(projectConfig)).map(({ name, config }) => ({ name, config, scope: 'project' as const, launch: { cwd: proj! }, enabled: !offInConfig(config), ...(trusted ? {} : { trusted: false }) }))
+      const project = servers(tables(projectConfig)).map(({ name, config }) => ({ name, config, scope: 'project' as const, file: projectConfig, launch: { cwd: proj! }, enabled: !offInConfig(config), ...(trusted ? {} : { trusted: false }) }))
       return [...userServers(ts), ...project]
     },
     router() {

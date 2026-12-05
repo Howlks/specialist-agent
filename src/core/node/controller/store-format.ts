@@ -6,6 +6,7 @@
 // perfis.json     { versao, fixos, orcamento, perfis: { <id>: { nome, descricao, palavras, categorias, itensCatalogo, incluir, excluir, ferramentas } } }
 // controlador.json { automatico, desde, ultimaTroca, ultimaFalha }
 // mcp-medidas.json { <fingerprint>: { ferramentas, em, instrucoes? } }
+// ajustes-guardados.json { versao, guardados: [{ id, tipo, fonte, arquivo, projeto?, caminho, valor, grupo?, grupoInteiro?, inicio, fim, removido, depois, em }] }
 import { AIS, KIND_SEGMENT, type Ai, type CreatedEntry, type ItemKind, type Lever, type Manifest, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { cleanTools } from '../../controller/profiles.ts'
 import type { McpTool } from '../../controller/tokens.ts'
@@ -302,3 +303,111 @@ export function measurementsFromDisk(raw: unknown): Measurements {
 }
 
 export const measurementsToDisk = (m: Measurements): Obj => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ferramentas: v.tools, em: v.at, ...optional('instrucoes', v.instructions || undefined) }]))
+
+// --- ajustes-guardados.json: hooks and permission rules taken out of a Claude Code settings file
+
+/** A hook handler or a permission rule taken out of its settings file, with what gives the file back. */
+export interface StashedSetting {
+  id: string
+  kind: 'hook' | 'permission'
+  source: 'user' | 'project' | 'local'
+  file: string
+  project?: string
+  /** Its place in the file (JSON keys and indexes). */
+  path: (string | number)[]
+  /** Its JSON text, as it was in the file. */
+  value: string
+  /** A hook: the other keys of its group (matcher), and whether the whole group went with it. */
+  group?: Record<string, unknown>
+  wholeGroup?: boolean
+  /** The text that left: the common start and end of the file before and after, and the part of before in between. */
+  change: { start: number; end: number; removed: string }
+  /** SHA-256 (hex) of the file right after the stash: the same text gets back the text before, byte for byte. */
+  afterHash: string
+  at: string
+  /** Keys of the note this version does not know (another version of the manager wrote them): written back unchanged. */
+  extra?: Record<string, unknown>
+}
+
+export interface SettingsStash {
+  version: 1
+  stashed: StashedSetting[]
+  /** Notes this version cannot read (out of shape, or from another version of the manager): written back unchanged. */
+  other?: unknown[]
+  /** Top-level keys this version does not know: written back unchanged. */
+  extra?: Record<string, unknown>
+}
+
+export const SETTINGS_STASH_VERSION = 1
+
+const pathFromDisk = (v: unknown): (string | number)[] => (Array.isArray(v) ? v.filter((x): x is string | number => typeof x === 'string' || typeof x === 'number') : [])
+const NOTE_KEYS = new Set(['id', 'tipo', 'fonte', 'arquivo', 'projeto', 'caminho', 'valor', 'grupo', 'grupoInteiro', 'inicio', 'fim', 'removido', 'depois', 'em'])
+const unknownKeys = (o: Obj, known: Set<string>): Obj | undefined => {
+  const rest = Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k)))
+  return Object.keys(rest).length ? rest : undefined
+}
+
+/**
+ * null: not this format (another `versao`, or not an object). A note out of shape goes to `other` and unknown keys to
+ * `extra`: the stash is the only copy of a removed entry, so nothing of it is dropped on the next write.
+ */
+export function settingsStashFromDisk(raw: unknown): SettingsStash | null {
+  if (!isObj(raw) || raw.versao !== SETTINGS_STASH_VERSION) return null
+  // A `guardados` that is not a list cannot be written back as it was: not this format.
+  if (raw.guardados !== undefined && !Array.isArray(raw.guardados)) return null
+  const stashed: StashedSetting[] = []
+  const other: unknown[] = []
+  for (const g of Array.isArray(raw.guardados) ? raw.guardados : []) {
+    if (!isObj(g) || typeof g.id !== 'string' || typeof g.arquivo !== 'string' || typeof g.valor !== 'string' || (g.tipo !== 'gancho' && g.tipo !== 'permissao')) {
+      other.push(g)
+      continue
+    }
+    const source = g.fonte === 'project' || g.fonte === 'local' ? g.fonte : g.fonte === 'user' ? 'user' : null
+    if (!source || typeof g.inicio !== 'number' || typeof g.fim !== 'number' || typeof g.removido !== 'string') {
+      other.push(g)
+      continue
+    }
+    stashed.push({
+      ...optional('extra', unknownKeys(g, NOTE_KEYS)),
+      id: g.id,
+      kind: g.tipo === 'permissao' ? 'permission' : 'hook',
+      source,
+      file: g.arquivo,
+      ...optional('project', typeof g.projeto === 'string' ? g.projeto : undefined),
+      path: pathFromDisk(g.caminho),
+      value: g.valor,
+      ...optional('group', isObj(g.grupo) ? g.grupo : undefined),
+      ...optional('wholeGroup', g.grupoInteiro === true ? true : undefined),
+      change: { start: g.inicio, end: g.fim, removed: g.removido },
+      afterHash: String(g.depois ?? ''),
+      at: String(g.em ?? ''),
+    })
+  }
+  const extra = unknownKeys(raw, new Set(['versao', 'guardados']))
+  return { version: SETTINGS_STASH_VERSION, stashed, ...optional('other', other.length ? other : undefined), ...optional('extra', extra) }
+}
+
+export const settingsStashToDisk = (s: SettingsStash): Obj => ({
+  ...s.extra,
+  versao: SETTINGS_STASH_VERSION,
+  guardados: [
+    ...s.stashed.map((g) => ({
+    ...g.extra,
+    id: g.id,
+    tipo: g.kind === 'permission' ? 'permissao' : 'gancho',
+    fonte: g.source,
+    arquivo: g.file,
+    ...optional('projeto', g.project),
+    caminho: g.path,
+    valor: g.value,
+    ...optional('grupo', g.group),
+    ...optional('grupoInteiro', g.wholeGroup),
+    inicio: g.change.start,
+    fim: g.change.end,
+    removido: g.change.removed,
+    depois: g.afterHash,
+      em: g.at,
+    })),
+    ...(s.other || []),
+  ],
+})

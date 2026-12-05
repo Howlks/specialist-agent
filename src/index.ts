@@ -22,6 +22,7 @@ export {
   type MeasureRunOptions,
   type SaveProfileOptions,
   type ProfileExplanation,
+  type SecurityReportOptions,
 } from './core/node/controller/controller.ts'
 
 // --- types shared by every part
@@ -265,6 +266,59 @@ export { parseFrontmatter, asText, firstLine, type Frontmatter, type Frontmatter
 export { parseToml, setKey, appendTable, removeTable, tableByPath, keyDefined, keyParts, tomlKey, tomlValue, type TomlTable, type TomlInput } from './core/controller/toml.ts'
 export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf, splitCommand } from './core/controller/mcp-description.ts'
 export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
+
+// --- Claude Code hooks and permissions, secrets in configuration text and the security report
+export {
+  hooksFrom,
+  permissionsFrom,
+  hookRun,
+  hookTarget,
+  hookHasPlainSecret,
+  ruleParts,
+  isBroadAllow,
+  CONTEXT_EVENTS,
+  PERMISSION_LISTS,
+  type HookEntry,
+  type HookRun,
+  type HookSource,
+  type HooksAndPermissions,
+  type PermissionList,
+  type PermissionMode,
+  type PermissionRule,
+  type SettingsSource,
+} from './core/controller/hooks-and-permissions.ts'
+export {
+  SETTINGS_STASH_FILE,
+  managedSettingsPaths,
+  readHooksAndPermissions,
+  stashSetting,
+  restoreSetting,
+  stashedSettings,
+  type HooksReadOptions,
+  type SettingResult,
+  type StashedSettingInfo,
+} from './core/node/controller/hooks-and-permissions.ts'
+export { settingsStashFromDisk, settingsStashToDisk, SETTINGS_STASH_VERSION, type SettingsStash, type StashedSetting } from './core/node/controller/store-format.ts'
+export { maskSecrets, hasKeyFormat, isPlainSecretEntry, isVariableReference, isSecretName, isPlainSetting, SECRET_NAME, MASK } from './core/controller/secrets.ts'
+export {
+  buildSecurityReport,
+  reportExitCode,
+  securityReportText,
+  securityReportMarkdown,
+  securityReportJson,
+  pathMasker,
+  launchedPackage,
+  isUnpinned,
+  SIGNAL_KINDS,
+  type SecurityReport,
+  type SecurityReportInput,
+  type ReportItem,
+  type ReportSignal,
+  type ReportHook,
+  type ReportPermission,
+  type ReportServer,
+  type SignalKind,
+} from './core/controller/security-report.ts'
 
 // --- texts and language
 export { t, type Texts } from './core/texts.ts'

@@ -56,7 +56,7 @@ export function createCursorAdapter(env: Environment): Adapter {
   const serversIn = (file: string, scope: 'user' | 'project'): ServerEntry[] =>
     Object.entries(readJson<{ mcpServers?: Record<string, McpConfig> }>(file, {}).mcpServers || {})
       .filter(([, c]) => c && typeof c === 'object')
-      .map(([name, config]) => ({ name, config, scope, enabled: !offInConfig(config), ...(scope === 'project' ? { launch: { cwd: proj! }, trusted: false } : {}) }))
+      .map(([name, config]) => ({ name, config, scope, file, enabled: !offInConfig(config), ...(scope === 'project' ? { launch: { cwd: proj! }, trusted: false } : {}) }))
 
   return {
     ai: 'cursor',

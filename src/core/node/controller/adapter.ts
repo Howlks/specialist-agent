@@ -100,6 +100,8 @@ export interface ServerEntry {
   config: McpConfig
   /** Where it is registered: the user's files (default) or the open project's. */
   scope?: Scope
+  /** The configuration file it is written in (for a plugin's server, the plugin folder). */
+  file?: string
   /** The Claude Code plugin that declares it, and its folder (`${CLAUDE_PLUGIN_ROOT}`). */
   plugin?: { id: string; root: string }
   /** How it is started (plugin folder, working folder); with the configuration, it keys the measurement (`measurementKey`). */
