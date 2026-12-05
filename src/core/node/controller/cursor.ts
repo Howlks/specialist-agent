@@ -6,7 +6,7 @@ import { ROUTER_NAME, SERVER_NAME, routerRule, routerSkill } from '../../control
 import { estimateTokens, listingCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
 import type { ContextItem } from '../../controller/types.ts'
-import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, markdownsIn, mcpItemsFromJson, routerIn, serverCommand, skillsIn } from './adapter.ts'
+import { type Adapter, type Environment, type McpConfig, type Measurements, type ServerEntry, instructionsIn, markdownsIn, mcpItemsFromJson, offInConfig, routerIn, serverCommand, skillsIn } from './adapter.ts'
 import { exists, readJson } from './files.ts'
 
 export function cursorPaths(env: Environment) {
@@ -46,12 +46,17 @@ export function createCursorAdapter(env: Environment): Adapter {
         ? [
             ...['.cursor', '.agents', '.claude', '.codex'].flatMap((d) => skills(join(proj, d, 'skills'), false, t().reason.projectSkill, 'project')),
             ...markdownsIn(join(proj, '.cursor', 'rules'), { ai: 'cursor', kind: 'rule', scope: 'project', ext: '.mdc', manageable: false, reason: t().reason.projectRule, cost: ruleCost }),
-            ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.cursor', 'mcp.json'), {}).mcpServers, { ai: 'cursor', scope: 'project', file: join(proj, '.cursor', 'mcp.json'), manageable: false, reason: t().reason.projectServer }, measurements),
+            ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.cursor', 'mcp.json'), {}).mcpServers, { ai: 'cursor', scope: 'project', file: join(proj, '.cursor', 'mcp.json'), manageable: false, reason: t().reason.projectServer, launch: { cwd: proj } }, measurements),
             ...instructionsIn('cursor', join(proj, 'AGENTS.md'), 'project'),
           ]
         : []),
     ]
   }
+
+  const serversIn = (file: string, scope: 'user' | 'project'): ServerEntry[] =>
+    Object.entries(readJson<{ mcpServers?: Record<string, McpConfig> }>(file, {}).mcpServers || {})
+      .filter(([, c]) => c && typeof c === 'object')
+      .map(([name, config]) => ({ name, config, scope, enabled: !offInConfig(config), ...(scope === 'project' ? { launch: { cwd: proj! }, trusted: false } : {}) }))
 
   return {
     ai: 'cursor',
@@ -59,7 +64,9 @@ export function createCursorAdapter(env: Environment): Adapter {
     folder: p.dir,
     present: () => exists(p.dir),
     inventory,
-    servers: () => Object.entries(readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers || {}).map(([name, config]) => ({ name, config })),
+    servers: () => serversIn(p.mcp, 'user'),
+    // The project's .cursor/mcp.json comes with the repository: nothing here says the person approved it.
+    allServers: () => [...serversIn(p.mcp, 'user'), ...(proj ? serversIn(join(proj, '.cursor', 'mcp.json'), 'project') : [])],
     router({ project = false } = {}) {
       const hasServer = !!readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers?.[SERVER_NAME]
       const registration = { lever: { mode: 'json' as const, file: p.mcp, key: ['mcpServers', SERVER_NAME] }, value: serverCommand(env.os) as McpConfig }

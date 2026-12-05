@@ -64,7 +64,17 @@ export async function context(ctl: Controller, flags: Flags): Promise<number> {
   }
   if (flags.measure) {
     say(c.dim(`  ${x.measuring}`))
-    for (const m of await ctl.measure(ais)) say(m.error ? c.yellow(`    ${m.name}: ${m.error}`) : `    ${m.name}: ${x.tools(m.tools ?? 0)}`)
+    const results = await ctl.measure(ais, { listSkipped: true })
+    const label = (m: { name: string; plugin?: string }) => (m.plugin ? `${m.plugin} › ${m.name}` : m.name)
+    for (const m of results) if (!m.skipped) say(m.error ? c.yellow(`    ${label(m)}: ${m.error}`) : `    ${label(m)}: ${x.tools(m.tools ?? 0)}`)
+    // The same name in two AIs is listed once per reason.
+    const skipped = (why: 'off' | 'remote' | 'untrusted') => [...new Set(results.filter((m) => m.skipped === why).map(label))].join(', ')
+    const lines = [
+      [skipped('off'), x.skippedOff],
+      [skipped('remote'), x.skippedRemote],
+      [skipped('untrusted'), x.skippedUntrusted],
+    ] as const
+    for (const [names, text] of lines) if (names) say(c.dim(`    ${text(names)}`))
   }
   const summaries = ctl.context(ais)
   say()
@@ -81,8 +91,8 @@ export async function context(ctl: Controller, flags: Flags): Promise<number> {
   }
   say()
   say(c.dim(`  ${x.profilesPerTask(CLI)}`))
-  // Only the AI's own servers are measured: a plugin's connector keeps its estimate, so it does not call for --measure.
-  if (!flags.measure && summaries.some((r) => r.items.some((i) => i.kind === 'mcp' && i.estimated && i.enabled))) say(c.dim(`  ${x.realCost(CLI)}`))
+  // A server (or a plugin's connector) still on the estimate: --measure gives the real cost.
+  if (!flags.measure && summaries.some((r) => r.items.some((i) => (i.kind === 'mcp' || i.kind === 'plugin') && i.estimated && i.enabled))) say(c.dim(`  ${x.realCost(CLI)}`))
   say()
   return 0
 }

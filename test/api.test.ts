@@ -37,6 +37,11 @@ describe('library API', { timeout: 120000 }, () => {
       'confidentProfile',
       'measureServer',
       'measureAll',
+      'inspectServer',
+      'offInConfig',
+      'measurementKey',
+      'withPluginRoot',
+      'tomlValue',
       'routerSkill',
       'routerRule',
       'manifestFromDisk',
@@ -52,6 +57,9 @@ describe('library API', { timeout: 120000 }, () => {
     expect(api.SERVER_NAME).toBe('specialist-context')
     expect(api.ROUTER_NAME).toBe('specialist-context-router')
     expect(api.HOME_FOLDER).toBe('.specialist-agent')
+    expect(api.REMOVED_FOLDER).toBe('removidos')
+    const ctl = api.createController({ home: makeHome().home, project: null, env: {}, os: 'linux' })
+    for (const name of ['register', 'removeConnector', 'measure']) expect(typeof (ctl as Record<string, unknown>)[name], name).toBe('function')
   })
 
   it('a controller made through the API uses the CLI name it is given in its messages', () => {

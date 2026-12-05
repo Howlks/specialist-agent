@@ -7,7 +7,7 @@ import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
 import { ownLegacyEntries } from '../../controller/legacy.ts'
 import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
-import { appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
+import { type TomlInput, appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
 import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
 import { remove } from './remove.ts'
@@ -384,6 +384,77 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return true
   }
 
+  /**
+   * Writes a server registration of the person's: only that key (JSON) or table (TOML), creating the file and folder
+   * when missing. It is not recorded in `created`, so emptying the library never removes it. Returns false, touching
+   * nothing, when the key already exists (in TOML, in any form).
+   */
+  function register(l: Lever, value: Record<string, unknown>): boolean {
+    if (l.mode === 'json') {
+      const data = readConfig(l.file)
+      if (getAt(data, l.key) !== undefined) return false
+      setAt(data, l.key, value)
+      writeCfgJson(l.file, data)
+      return true
+    }
+    if (l.mode === 'toml') {
+      const text = readTextOf(l.file)
+      if (keyDefined(parseToml(text || ''), l.table)) return false
+      writeCfg(l.file, appendTable(text || '', l.table, value as Record<string, TomlInput>))
+      return true
+    }
+    throw new LibraryError(t().err.notAServer(whereOf(l)))
+  }
+
+  /**
+   * Removes a server registration of the person's, writing its configuration to `backup` (mode 600) first. JSON: only
+   * the key goes. TOML: the table and the subtables under it ([mcp_servers.x.env]) go; the rest of the file stays. A
+   * key that is not there throws before anything is written; if the configuration file cannot be written, the copy
+   * goes too.
+   */
+  function removeServer(l: Lever, backup: string): void {
+    if (l.mode === 'json') {
+      const data = readConfig(l.file)
+      const value = getAt(data, l.key)
+      if (value === undefined) throw new LibraryError(t().err.keyNotFound(l.key.join('.'), l.file))
+      writeJson(backup, value, { mode: 0o600 })
+      removeAt(data, l.key)
+      orUndo(() => writeCfgJson(l.file, data), () => remove(backup))
+      return
+    }
+    if (l.mode === 'toml') {
+      const text = readTextOf(l.file)
+      const tables = parseToml(text || '')
+      const table = tableByPath(tables, l.table)
+      if (!table || text === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
+      const below = (x: { path: string[] }) => x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p)
+      // [[mcp_servers.x.list]] under it: removing the rest would leave a list that brings the server back half made.
+      if (tables.some((x) => x.isList && below(x))) throw new LibraryError(t().err.arraySubtables(l.table.join('.'), l.file))
+      const under = tables.filter((x) => !x.isList && below(x))
+      // Dotted keys (env.TOKEN = "abc") come flat from the reader: the copy nests them, as the configuration means.
+      const nested = (values: Obj): Obj => {
+        const o: Obj = {}
+        for (const [k, v] of Object.entries(values)) setAt(o, k.split('.'), v)
+        return o
+      }
+      const value: Obj = nested(table.values)
+      for (const x of [...under].sort((a, b) => a.path.length - b.path.length)) {
+        const at = x.path.slice(l.table.length)
+        const prev = getAt(value, at)
+        setAt(value, at, { ...(isObj(prev) ? prev : {}), ...nested(x.values) })
+      }
+      let next: string = text
+      // Deepest first: each removal takes a header and its keys up to the next header.
+      for (const x of [...under].sort((a, b) => b.path.length - a.path.length)) next = removeTable(next, x.path) ?? next
+      const without = removeTable(next, l.table)
+      if (without === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
+      writeJson(backup, value, { mode: 0o600 })
+      orUndo(() => writeCfg(l.file, without), () => remove(backup))
+      return
+    }
+    throw new LibraryError(t().err.notAServer(whereOf(l)))
+  }
+
   /** Checks that every file in these created entries can be read. One that cannot throws, with nothing changed. */
   function checkReadable(entries: readonly CreatedEntry[]): void {
     for (const c of entries) {
@@ -499,6 +570,10 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     store: (item: ContextItem) => operation(() => store(item)),
     unstore: (g: StoredItem) => operation(() => unstore(g)),
     create: (c: CreatedEntry) => operation(() => create(c)),
+    /** Writes a server registration of the person's (not recorded in `created`). False when the key already exists. */
+    register: (lever: Lever, value: Record<string, unknown>) => operation(() => register(lever, value)),
+    /** Removes a server registration of the person's after writing its configuration to `backup`. */
+    removeServer: (lever: Lever, backup: string) => operation(() => removeServer(lever, backup)),
     checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
     removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
     removeLegacy: () => operation(() => removeLegacy()),

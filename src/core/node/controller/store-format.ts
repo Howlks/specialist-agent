@@ -5,7 +5,7 @@
 // manifesto.json  { versao, guardados, criados, perfis, ordens }
 // perfis.json     { versao, fixos, perfis: { <id>: { nome, descricao, palavras, categorias, itensCatalogo, incluir, excluir } } }
 // controlador.json { automatico, desde, ultimaTroca, ultimaFalha }
-// mcp-medidas.json { <fingerprint>: { ferramentas, em } }
+// mcp-medidas.json { <fingerprint>: { ferramentas, em, instrucoes? } }
 import { KIND_SEGMENT, type Ai, type CreatedEntry, type ItemKind, type Lever, type Manifest, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import type { McpTool } from '../../controller/tokens.ts'
 
@@ -215,13 +215,15 @@ export function autoStateToDisk(s: AutoState): Obj {
 
 // --- mcp-medidas.json
 
-/** Measured tools of each server ("context --measure"), by the configuration fingerprint. */
-export type Measurements = Record<string, { tools: McpTool[]; at: string }>
+/** Measured tools of each server ("context --measure"), by the configuration fingerprint, with its instructions text when it sends one. */
+export type Measurements = Record<string, { tools: McpTool[]; at: string; instructions?: string }>
 
 export function measurementsFromDisk(raw: unknown): Measurements {
   const out: Measurements = {}
-  if (isObj(raw)) for (const [k, v] of Object.entries(raw)) if (isObj(v) && Array.isArray(v.ferramentas)) out[k] = { tools: v.ferramentas as McpTool[], at: String(v.em ?? '') }
+  if (isObj(raw))
+    for (const [k, v] of Object.entries(raw))
+      if (isObj(v) && Array.isArray(v.ferramentas)) out[k] = { tools: v.ferramentas as McpTool[], at: String(v.em ?? ''), ...optional('instructions', typeof v.instrucoes === 'string' && v.instrucoes ? v.instrucoes : undefined) }
   return out
 }
 
-export const measurementsToDisk = (m: Measurements): Obj => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ferramentas: v.tools, em: v.at }]))
+export const measurementsToDisk = (m: Measurements): Obj => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ferramentas: v.tools, em: v.at, ...optional('instrucoes', v.instructions || undefined) }]))

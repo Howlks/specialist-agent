@@ -175,21 +175,44 @@ export function setKey(text: string, path: readonly string[], key: string, tomlV
 /** A TOML key: without quotes when possible. */
 export const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k))
 
-/** Appends a simple table at the end (values as text, number, boolean or list of texts). */
-export function appendTable(text: string, path: readonly string[], values: Record<string, string | number | boolean | string[]>): string {
+/** A value TOML can hold on one line: text, number, boolean, a list or an inline table of those. */
+export type TomlInput = string | number | boolean | readonly TomlInput[] | { readonly [k: string]: TomlInput | null | undefined }
+
+/** The value in TOML, on one line: an object becomes an inline table (`{ KEY = "v" }`); null and undefined keys are left out. */
+export function tomlValue(v: TomlInput): string {
+  if (typeof v === 'string') return JSON.stringify(v)
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  if (Array.isArray(v)) return `[${v.map(tomlValue).join(', ')}]`
+  const pairs = Object.entries(v as Record<string, TomlInput | null | undefined>).filter((e): e is [string, TomlInput] => e[1] !== null && e[1] !== undefined)
+  return pairs.length ? `{ ${pairs.map(([k, x]) => `${tomlKey(k)} = ${tomlValue(x)}`).join(', ')} }` : '{}'
+}
+
+/** Appends a table at the end; objects go as inline tables, and null or undefined values are left out. */
+export function appendTable(text: string, path: readonly string[], values: Record<string, TomlInput | null | undefined>): string {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const lines = [`[${path.map(tomlKey).join('.')}]`, ...Object.entries(values).map(([k, v]) => `${tomlKey(k)} = ${JSON.stringify(v).replace(/","/g, '", "')}`)]
+  const lines = [`[${path.map(tomlKey).join('.')}]`, ...Object.entries(values).flatMap(([k, v]) => (v === null || v === undefined ? [] : [`${tomlKey(k)} = ${tomlValue(v)}`]))]
   const base = text.replace(/\s*$/, '')
   return (base ? base + eol + eol : '') + lines.join(eol) + eol
 }
 
-/** Removes the whole table (header and keys, up to the next header). Returns null if it does not exist. */
+/**
+ * Removes the whole table (header and keys, up to the next header). Comment lines right above the next header belong
+ * to it (`# blender for 3D` over `[mcp_servers.blender]`) and stay. Returns null if the table does not exist.
+ */
 export function removeTable(text: string, path: readonly string[]): string | null {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const lines = text.split(/\r?\n/)
   const r = range(lines, path)
   if (!r) return null
-  lines.splice(r[0], r[1] - r[0])
+  let end = r[1]
+  if (end < lines.length) {
+    // Back over the comments and blank lines above the next header; the first comment of that run starts what stays.
+    let top = end
+    while (top > r[0] + 1 && (!lines[top - 1]!.trim() || lines[top - 1]!.trim().startsWith('#'))) top--
+    const comment = lines.slice(top, end).findIndex((l) => l.trim().startsWith('#'))
+    if (comment >= 0) end = top + comment
+  }
+  lines.splice(r[0], end - r[0])
   return lines.join(eol).replace(/(\r?\n){3,}$/, eol)
 }
 

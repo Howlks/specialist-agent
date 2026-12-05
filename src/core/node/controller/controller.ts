@@ -9,15 +9,15 @@ import { parseFrontmatter } from '../../controller/frontmatter.ts'
 import { confidentProfile, defaultProfiles, findProfile, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
-import { AIS, AI_NAME, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
-import { type Adapter, type Env, type Environment, isProtected } from './adapter.ts'
-import { exists, listFiles, readConfigJson, readJson, readText, writeJson } from './files.ts'
+import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
+import { exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
-import { createCodexAdapter } from './codex.ts'
-import { createCursorAdapter } from './cursor.ts'
-import { MEASUREMENTS_FILE, measureAll, readMeasurements } from './measure.ts'
+import { codexPaths, createCodexAdapter } from './codex.ts'
+import { createCursorAdapter, cursorPaths } from './cursor.ts'
+import { MEASUREMENTS_FILE, type MeasureResult, type MeasureTarget, measureAll, readMeasurements } from './measure.ts'
 import { profilesConfigFromDisk, withPinned } from './store-format.ts'
 import { t } from '../../texts.ts'
 
@@ -27,6 +27,8 @@ export { LibraryError }
 export const HOME_FOLDER = '.specialist-agent'
 /** The person's profiles file, inside the home folder. Shared with the manager. */
 export const PROFILES_FILE = 'perfis.json'
+/** Where `removeConnector` keeps the copy of a removed server, inside the home folder. Shared with the manager. */
+export const REMOVED_FOLDER = 'removidos'
 
 export interface ControllerOptions {
   home?: string
@@ -95,6 +97,22 @@ export interface StoreOptions {
   ai?: Ai | 'all'
   all?: boolean
   simulate?: boolean
+  /** Moves only the items: the router and the connector are neither created nor removed (a window that turns single items on and off). */
+  noRouter?: boolean
+}
+
+/** Options of `measure`. */
+export interface MeasureRunOptions {
+  /** Also return the servers not started (`skipped`: off, remote, untrusted). */
+  listSkipped?: boolean
+  /**
+   * Also start the servers of the project's own files that the person never approved (Cursor's `.cursor/mcp.json`, the
+   * `.codex/config.toml` of a project Codex does not trust). Pass it only after showing their commands and getting a yes.
+   */
+  trustProject?: boolean
+  /** Replaces the real measurement (tests). */
+  measure?: NonNullable<Parameters<typeof measureAll>[2]>['measure']
+  now?: () => Date
 }
 
 /** What an item costs when on, in every conversation. */
@@ -324,7 +342,7 @@ export function createController(op: ControllerOptions = {}) {
       .flatMap((x) => createCurrent(x, { project: false }))
   }
 
-  function execute(m: Change, { simulate = false, profile: profileName }: { simulate?: boolean; profile?: string } = {}): ChangeResult {
+  function execute(m: Change, { simulate = false, profile: profileName, noRouter = false }: { simulate?: boolean; profile?: string; noRouter?: boolean } = {}): ChangeResult {
     const errors: ChangeResult['errors'] = []
     // A manifest that cannot be read: stop before touching any item.
     if (!simulate) lib.check()
@@ -354,7 +372,7 @@ export function createController(op: ControllerOptions = {}) {
     const enabled = simulate ? m.enable : doneEnable
     const stored = simulate ? m.store : doneStore
     let router: string[] = []
-    if (!simulate) {
+    if (!simulate && !noRouter) {
       const left = lib.read().stored.some((g) => g.ai === m.ai)
       if (left) router = ensureRouter(m.ai)
       else if (!lib.read().profiles[m.ai]) {
@@ -530,7 +548,7 @@ export function createController(op: ControllerOptions = {}) {
     return lib.operation(() => storeNow(targets, options))
   }
 
-  function storeNow(targets: readonly string[], { ai, all = false, simulate = false }: StoreOptions): ChangeResult[] {
+  function storeNow(targets: readonly string[], { ai, all = false, simulate = false, noRouter = false }: StoreOptions): ChangeResult[] {
     const pinned = new Set(profilesConfig().pinned)
     const can = new Map(aisOf(ai).map((x) => [x, items(x).filter((i) => i.manageable && i.enabled && !i.inLibrary)] as const))
     // Every target is checked before anything changes.
@@ -538,7 +556,7 @@ export function createController(op: ControllerOptions = {}) {
     return [...can].flatMap(([x, list]) => {
       const picked = all ? list.filter((i) => !isPinned(i, pinned) && i.tokens > 0) : chosen?.get(x) || []
       if (!picked.length) return []
-      const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate })
+      const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate, noRouter })
       if (!simulate) for (const i of r.store) lib.updateBefore(x, i.id, true)
       return [r]
     })
@@ -576,13 +594,13 @@ export function createController(op: ControllerOptions = {}) {
     return lib.operation(() => unstoreNow(targets, options))
   }
 
-  function unstoreNow(targets: readonly string[], { ai, all = false, simulate = false }: StoreOptions): ChangeResult[] {
+  function unstoreNow(targets: readonly string[], { ai, all = false, simulate = false, noRouter = false }: StoreOptions): ChangeResult[] {
     const storedByAi = new Map(aisOf(ai).map((x) => [x, items(x).filter((i) => i.inLibrary)] as const))
     const chosen = all || !targets.length ? null : resolveAcross(targets, storedByAi, ai)
     return [...storedByAi].flatMap(([x, stored]) => {
       const picked = all ? stored : chosen?.get(x) || []
       if (!picked.length) return []
-      const r = execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate })
+      const r = execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate, noRouter })
       if (!simulate) for (const i of r.enable) for (const id of new Set([i.id, baseId(i.id)])) lib.updateBefore(x, id, false)
       return [r]
     })
@@ -676,11 +694,107 @@ export function createController(op: ControllerOptions = {}) {
     return [...set]
   }
 
-  async function measure(ais: readonly Ai[] = present(), options?: Parameters<typeof measureAll>[2]) {
-    const servers = ais.flatMap((ai) => adapters[ai].servers().filter((c) => c.name !== SERVER_NAME))
-    return measureAll(servers, measurementsFile, { now, ...options })
+  /** Where the AI keeps a user server registration: `mcpServers.<name>` in JSON, `[mcp_servers.<name>]` in the Codex config.toml. */
+  function serverLever(ai: Ai, name: string): Lever {
+    if (ai === 'codex') return { mode: 'toml', file: codexPaths(environment).config, table: ['mcp_servers', name] }
+    return { mode: 'json', file: ai === 'cursor' ? cursorPaths(environment).mcp : claudePaths(environment).json, key: ['mcpServers', name] }
   }
 
+  const leverFile = (l: Lever) => (l.mode === 'file' ? l.path : l.file)
+
+  /**
+   * Registers a server of the person's in the AI's user configuration (the manager's install step). Writes only that
+   * key, creating the file when missing, and does not record it in `created`. A key that already exists is not touched
+   * (`exists`), nor a server of that AI with the same name in the library (`stored`). Refuses an AI that is not on
+   * this computer, the controller's own connector name and a configuration without a `command` or `url`.
+   */
+  function register(ai: Ai, name: string, config: McpConfig): { status: 'created' | 'exists' | 'stored'; file: string } {
+    const n = String(name ?? '').trim()
+    if (!n || /[\u0000-\u001f]/.test(n)) throw USER_ERROR(t().err.invalidServerName(String(name)))
+    // The controller's own connector is created by the router, recorded in the manifest and removed with it.
+    if (n === SERVER_NAME) throw USER_ERROR(t().err.reservedServerName(n))
+    const filled = (v: unknown) => typeof v === 'string' && v.trim() !== ''
+    if (!config || typeof config !== 'object' || (!filled(config.command) && !filled(config.url))) throw USER_ERROR(t().err.invalidServer(n))
+    // An AI that is not on this computer: creating its folder would make it count as present.
+    if (!adapters[ai].present()) throw USER_ERROR(t().err.aiNotFound(AI_NAME[ai], adapters[ai].folder))
+    const lever = serverLever(ai, n)
+    const file = leverFile(lever)
+    return lib.operation(() => {
+      if (lib.read().stored.some((g) => g.ai === ai && g.kind === 'mcp' && g.name === n)) return { status: 'stored' as const, file }
+      return { status: lib.register(lever, config) ? ('created' as const) : ('exists' as const), file }
+    })
+  }
+
+  /** `<name>-<yyyymmdd-hhmmss>.json` in local time. */
+  const stamp = (d: Date) => {
+    const p = (x: number) => String(x).padStart(2, '0')
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+  }
+
+  /**
+   * Removes a user server of the AI, writing its configuration to `~/.specialist-agent/removidos/<ai>/mcp/` first.
+   * Refuses (nothing changes) a server that is not there, one in the library, a project one, the controller's own
+   * connector and a Codex server written as an inline table or with dotted keys. The copy is never restored here.
+   */
+  function removeConnector(ai: Ai, name: string): { file: string; backup: string } {
+    return lib.operation(() => {
+      const n = String(name ?? '').trim()
+      const lever = serverLever(ai, n)
+      // An unreadable configuration file stops here with its path (the inventory would read it as empty).
+      if (lever.mode === 'json') readConfigJson(lever.file)
+      else readTextStrict(leverFile(lever))
+      const item = items(ai).find((i) => i.kind === 'mcp' && i.scope === 'user' && i.name === n)
+      if (!item) throw USER_ERROR(t().err.serverNotFound(n, leverFile(lever)))
+      if (item.inLibrary) throw USER_ERROR(t().err.serverInLibrary(baseId(item.id), cli))
+      if (!item.manageable || !item.lever || item.lever.mode === 'file' || item.lever.mode === 'flag') throw USER_ERROR(t().err.cannotRemove(item.id, item.reason))
+      const backup = freePath(join(root, REMOVED_FOLDER, ai, KIND_SEGMENT.mcp, `${safeName(n)}-${stamp(now())}.json`))
+      lib.removeServer(item.lever, backup)
+      return { file: leverFile(item.lever), backup }
+    })
+  }
+
+  /**
+   * Measures every local server the AIs load: the user's, the open project's and the plugins'. Never starts the
+   * controller's own connector (nor the manager's), a server the person turned off, a remote one, or one that comes
+   * from the project's own files without the person's approval (Cursor's `.cursor/mcp.json`, the `.codex/config.toml`
+   * of a project Codex does not trust) unless `trustProject`. Those come back as `skipped` only with `listSkipped`. A
+   * server started the same way in two places is started once; the others come back with `sameAs` and its answer.
+   */
+  async function measure(ais: readonly Ai[] = present(), options: MeasureRunOptions = {}): Promise<MeasureResult[]> {
+    const { listSkipped = false, trustProject = false, ...run } = options
+    const targets: MeasureTarget[] = []
+    const keys: string[] = []
+    const skipped: MeasureResult[] = []
+    const invalid: MeasureResult[] = []
+    const copies: { who: { name: string; plugin?: string }; key: string }[] = []
+    for (const ai of ais) {
+      const adapter = adapters[ai]
+      for (const s of adapter.allServers ? adapter.allServers() : adapter.servers()) {
+        if (isProtected('mcp', s.name)) continue
+        const who = s.plugin ? { name: s.name, plugin: s.plugin.id } : { name: s.name }
+        const filled = (v: unknown) => typeof v === 'string' && v.trim() !== ''
+        if (s.enabled === false) skipped.push({ ...who, skipped: 'off' })
+        else if (!filled(s.config.command)) {
+          if (filled(s.config.url)) skipped.push({ ...who, skipped: 'remote' })
+          else invalid.push({ ...who, error: t().err.invalidServer(s.name) })
+        } else if (s.trusted === false && !trustProject) skipped.push({ ...who, skipped: 'untrusted' })
+        else {
+          const key = measurementKey(s.config, s.launch)
+          if (keys.includes(key)) copies.push({ who, key })
+          else {
+            keys.push(key)
+            targets.push({ ...who, config: s.config, ...(s.launch?.pluginRoot ? { pluginRoot: s.launch.pluginRoot } : {}), ...(s.launch?.cwd ? { cwd: s.launch.cwd } : {}) })
+          }
+        }
+      }
+    }
+    const measured = await measureAll(targets, measurementsFile, { now, ...run })
+    const same = copies.map(({ who, key }): MeasureResult => {
+      const first = measured[keys.indexOf(key)]!
+      return { ...who, ...(first.error !== undefined ? { error: first.error } : { tools: first.tools }), sameAs: first.plugin ? `${first.plugin} › ${first.name}` : first.name }
+    })
+    return [...measured, ...same, ...invalid, ...(listSkipped ? skipped : [])]
+  }
   return {
     environment,
     adapters,
@@ -715,6 +829,8 @@ export function createController(op: ControllerOptions = {}) {
       return ids.filter((p) => !all.some((i) => pinMatches(i, p)))
     },
     measure,
+    register,
+    removeConnector,
     serverArgs: SERVER_ARGS,
   }
 }

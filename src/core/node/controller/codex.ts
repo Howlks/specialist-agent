@@ -6,7 +6,7 @@ import { listingCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
 import { parseToml, type TomlTable } from '../../controller/toml.ts'
 import type { ContextItem } from '../../controller/types.ts'
-import { type Adapter, type Environment, type McpConfig, type Measurements, instructionsIn, mcpItem, routerIn, serverCommand, skillsIn } from './adapter.ts'
+import { type Adapter, type Environment, type McpConfig, type Measurements, type ServerEntry, instructionsIn, mcpItem, offInConfig, routerIn, serverCommand, skillsIn } from './adapter.ts'
 import { exists, readText } from './files.ts'
 
 /** Codex stops joining the project's AGENTS.md files at 32 KiB in all (project_doc_max_bytes); the user one has its own 32 KiB. */
@@ -83,15 +83,33 @@ function agentsFolders(project: string): string[] {
   }
 }
 
+/** A folder as the `[projects."<path>"]` keys compare: absolute, no trailing separator or `\\?\` prefix; any case on Windows. */
+function samePath(s: string): string {
+  const x = resolve(s.replace(/^\\\\\?\\/, '')).replace(/[\\/]+$/, '')
+  return process.platform === 'win32' ? x.toLowerCase() : x
+}
+
 export function createCodexAdapter(env: Environment): Adapter {
   const p = codexPaths(env)
   const proj = env.project
 
+  const projectConfig = proj ? join(proj, '.codex', 'config.toml') : null
+
   function inventory(measurements: Measurements): ContextItem[] {
     const ts = tables(p.config)
-    // [[skills.config]] with enabled = false turns a skill off by the SKILL.md path or by name.
-    const offEntries = ts.filter((x) => x.isList && x.path.join('.') === 'skills.config' && x.values.enabled === false)
-    const disabled = (name: string, file: string) => offEntries.some((x) => x.values.name === name || (typeof x.values.path === 'string' && resolve(x.values.path) === resolve(file)))
+    const trusted = projectTrusted(ts)
+    const projectTables = projectConfig ? tables(projectConfig) : []
+    // [[skills.config]] of the user and then of the project names a skill by name or by the SKILL.md path; the last
+    // entry that names it decides (enabled = false turns it off, true back on). Codex reads the project's config.toml
+    // only in a project it trusts.
+    const skillEntries = (list: TomlTable[], base?: string) =>
+      list.filter((x) => x.isList && x.path.join('.') === 'skills.config' && typeof x.values.enabled === 'boolean').map((x) => ({ name: x.values.name, path: typeof x.values.path === 'string' ? (base ? resolve(base, x.values.path) : resolve(x.values.path)) : null, enabled: x.values.enabled as boolean }))
+    const entries = [...skillEntries(ts), ...(proj && trusted ? skillEntries(projectTables, proj) : [])]
+    const disabled = (name: string, file: string) => {
+      let off = false
+      for (const x of entries) if (x.name === name || (x.path !== null && x.path === resolve(file))) off = !x.enabled
+      return off
+    }
     const cost = (name: string, description: string, file: string) => listingCost(name, description, { extra: file })
     const skills = (dir: string, scope: 'user' | 'project') => skillsIn(dir, { ai: 'codex', scope, manageable: scope === 'user', reason: scope === 'project' ? t().reason.projectSkill : undefined, cost, disabled })
     const mcps = (file: string, list: TomlTable[], scope: 'user' | 'project') =>
@@ -104,8 +122,10 @@ export function createCodexAdapter(env: Environment): Adapter {
             scope,
             file,
             manageable: scope === 'user' && !inline,
-            reason: scope === 'project' ? t().reason.projectServer : inline ? t().reason.inlineServer : undefined,
+            reason: scope === 'project' ? (trusted ? t().reason.projectServer : t().reason.untrustedProject) : inline ? t().reason.inlineServer : undefined,
             lever: (n) => ({ mode: 'toml', file, table: ['mcp_servers', n] }),
+            // A project Codex does not trust: its config.toml does not load, so its servers cost nothing.
+            ...(scope === 'project' ? { launch: { cwd: proj! }, disabled: () => !trusted } : {}),
           },
           measurements,
         ),
@@ -118,7 +138,7 @@ export function createCodexAdapter(env: Environment): Adapter {
       ...(proj
         ? [
             ...skills(join(proj, '.agents', 'skills'), 'project'),
-            ...mcps(join(proj, '.codex', 'config.toml'), tables(join(proj, '.codex', 'config.toml')), 'project'),
+            ...mcps(projectConfig!, projectTables, 'project'),
             ...projectInstructions(proj),
           ]
         : []),
@@ -142,13 +162,38 @@ export function createCodexAdapter(env: Environment): Adapter {
     })
   }
 
+  const userServers = (ts: readonly TomlTable[]): ServerEntry[] => servers(ts).map(({ name, config }) => ({ name, config, scope: 'user', enabled: !offInConfig(config) }))
+
+  /**
+   * Codex loads the project's .codex/config.toml only when the user's config.toml trusts the project:
+   * `[projects."<path>"]` with `trust_level = "trusted"`, for the open folder or, failing that, its repository root.
+   * The nearest entry decides; no entry: not trusted.
+   */
+  function projectTrusted(ts: readonly TomlTable[]): boolean {
+    if (!proj) return false
+    const levels = new Map<string, unknown>()
+    for (const x of ts) if (!x.isList && x.path.length === 2 && x.path[0] === 'projects') levels.set(samePath(x.path[1]!), x.values.trust_level)
+    for (const dir of [proj, agentsFolders(proj)[0]!]) {
+      const level = levels.get(samePath(dir))
+      if (level !== undefined) return level === 'trusted'
+    }
+    return false
+  }
+
   return {
     ai: 'codex',
     name: 'Codex',
     folder: p.dir,
     present: () => exists(p.dir),
     inventory,
-    servers: () => servers(tables(p.config)),
+    servers: () => userServers(tables(p.config)),
+    allServers: (): ServerEntry[] => {
+      const ts = tables(p.config)
+      if (!projectConfig) return userServers(ts)
+      const trusted = projectTrusted(ts)
+      const project = servers(tables(projectConfig)).map(({ name, config }) => ({ name, config, scope: 'project' as const, launch: { cwd: proj! }, enabled: !offInConfig(config), ...(trusted ? {} : { trusted: false }) }))
+      return [...userServers(ts), ...project]
+    },
     router() {
       const hasServer = servers(tables(p.config)).some((s) => s.name === SERVER_NAME)
       const registration = { lever: { mode: 'toml' as const, file: p.config, table: ['mcp_servers', SERVER_NAME] }, value: serverCommand(env.os) as McpConfig }

@@ -111,11 +111,11 @@ ctl.store(['playwright'], { ai: 'claude' }) // take an item out of the context (
 
 | Export | What it is |
 |---|---|
-| `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`. `cli` is the command name its messages show. |
-| `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers`, `router`). |
+| `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `register`, `removeConnector`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`. `store` and `unstore` take `noRouter`. `measure` takes `listSkipped` and `trustProject`. `cli` is the command name its messages show. |
+| `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers` (the user's), `allServers` (every server, for measuring), `router`). |
 | `createLibrary` | The library and its manifest in `~/.specialist-agent/biblioteca`. |
 | `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile` | Profiles. |
-| `measureServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers and estimating token cost. |
+| `measureServer`, `inspectServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers (tools and instructions text) and estimating token cost. |
 | `routerSkill`, `routerRule`, `ROUTER_NAME`, `SERVER_NAME`, `SERVER_ARGS` | The router and the connector registration. |
 | `manifestFromDisk`, `manifestToDisk`, `profilesConfigFromDisk`, `autoStateFromDisk` | The format of the files in `~/.specialist-agent`, shared with the manager. |
 | Types | `Controller`, `ControllerOptions`, `ContextItem`, `StoredItem`, `Manifest`, `Profile`, `ChangeResult`, `Summary`, `Adapter`, `Ai`, `ItemKind`, `Lever` and the rest. |
