@@ -881,7 +881,7 @@ export function createController(op: ControllerOptions = {}) {
 
   /** Claude Code's inventory (library included) with the folder commits, and where catalog items live. Reads only. */
   function projectState(): InstalledState {
-    const folders = { home, baseFolder: op.baseFolder }
+    const folders = { home, baseFolder: op.baseFolder, claudeSkills: claudePaths(environment).skills }
     return { items: withFolderCommits(items('claude')), folder: (m) => installedFolder(m, folders) }
   }
 

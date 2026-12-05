@@ -66,17 +66,19 @@ export interface ProjectFolders {
   home: string
   /** Where `repo` items are cloned; defaults to `<home>/SpecialistAgent`. */
   baseFolder?: string
+  /** Claude Code's skills folder, where `skilldir` items are cloned; defaults to `<home>/.claude/skills`. */
+  claudeSkills?: string
 }
 
 /**
- * The folder a catalog item is installed into: `repo` in the base folder, `skilldir` in `~/.claude/skills` (where the
- * manager's install plan clones them). Null for any other item, or one without a plain folder name.
+ * The folder a catalog item is installed into: `repo` in the base folder, `skilldir` in Claude Code's skills folder
+ * (where the manager's install plan clones them). Null for any other item, or one without a plain folder name.
  */
 export function projectFolder(item: CatalogItem, folders: ProjectFolders): string | null {
   const dir = item.i?.dir
   if (typeof dir !== 'string' || !dir || dir.includes('..') || /[\\/]/.test(dir)) return null
   if (item.i.t === 'repo') return join(folders.baseFolder || join(folders.home, BASE_FOLDER), dir)
-  if (item.i.t === 'skilldir') return join(folders.home, '.claude', 'skills', dir)
+  if (item.i.t === 'skilldir') return join(folders.claudeSkills || join(folders.home, '.claude', 'skills'), dir)
   return null
 }
 

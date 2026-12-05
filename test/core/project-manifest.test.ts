@@ -1,7 +1,7 @@
 // The project manifest (specialist.json): reading and checking the file, the comparison with Claude Code (missing,
 // extra, other commit), building it from what is installed, and the commit read from a git folder. Fake homes only.
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -114,6 +114,13 @@ describe('parseProjectManifest: R18, every problem', () => {
     expect(parseProjectManifest(json({ versao: 1, itens: ['blender'] }), null).problems.map((p) => p.code)).toEqual(['notInCatalog'])
     expect(one(['studio'])).toEqual(['otherKind'])
   })
+  it('the English messages: the first character of an id, the kind without an article, a known AI', () => {
+    process.env.SPECIALIST_LANG = 'en'
+    const message = (itens: unknown, more: Record<string, unknown> = {}) => parseProjectManifest(json({ versao: 1, itens, ...more }), catalog).problems[0]!.message
+    expect(message(['-x'])).toContain('starting with a lowercase letter or digit')
+    expect(message(['studio'])).toBe('"studio" has kind app: "itens" takes only skills, plugins, mods and MCP servers.')
+    expect(message([], { orcamento: { chatgpt: 100 } })).toBe('"orcamento" has "chatgpt", which is not a known AI: use claude, cursor, codex.')
+  })
   it('a skilldir without a commit, a commit with 39 hex or an uppercase letter, an @ on an info item', () => {
     expect(one(['emil'])).toEqual(['commitMissing'])
     expect(one([`emil@${A.slice(1)}`])).toEqual(['badCommit'])
@@ -163,6 +170,7 @@ describe('checkProjectManifest: R9, R10 and R21 without reading the machine', ()
       ['otherCommit', 'frontend-design'],
     ])
     expect(r.problems[1]!.message).toBe(`frontend-design: manifest asks for ccccccc, analyzed bbbbbbb`)
+    expect(r.problems[0]!.message).toContain('has the risk seal')
     expect(r.warnings.map((p) => [p.code, p.item])).toEqual([['unanalyzed', 'comfy']])
   })
   it('the problems of the file come first, and the valid items are still checked', () => {
@@ -235,6 +243,7 @@ describe('projectFolder: where a catalog item is installed', () => {
     expect(projectFolder(find('comfy'), { home })).toBe(join(home, 'SpecialistAgent', 'ComfyUI'))
     expect(projectFolder(find('comfy'), { home, baseFolder: join(home, 'base') })).toBe(join(home, 'base', 'ComfyUI'))
     expect(projectFolder(find('emil'), { home })).toBe(join(home, '.claude', 'skills', 'emil-design-eng'))
+    expect(projectFolder(find('emil'), { home, claudeSkills: join(home, 'cfg', 'skills') })).toBe(join(home, 'cfg', 'skills', 'emil-design-eng'))
     expect(projectFolder(find('blender'), { home })).toBeNull()
     expect(projectFolder({ id: 'x', kind: 'mod', i: { t: 'repo', dir: '../x' } }, { home })).toBeNull()
     expect(projectFolder({ id: 'x', kind: 'mod', i: { t: 'repo', dir: 'a/b' } }, { home })).toBeNull()
@@ -314,6 +323,15 @@ describe('projectStatus: R8, the manifest against Claude Code', () => {
     expect(ctl.projectStatus({ items: [{ id: 'comfy', commit: D }] })).toMatchObject({ missing: [], otherCommit: [], unknownCommit: [] })
   })
 
+  it('with CLAUDE_CONFIG_DIR, a skilldir item is looked for in that skills folder, where the inventory reads', () => {
+    const h = projectHome()
+    const config = join(h.root, 'claude-config')
+    write(join(config, 'skills', 'nogit-skill', '.git', 'HEAD'), `${D}\n`)
+    const ctl = createController({ home: h.home, project: null, env: { CLAUDE_CONFIG_DIR: config }, os: 'linux', catalog })
+    expect(ctl.projectStatus({ items: [{ id: 'nogit', commit: D }] })).toMatchObject({ missing: [], otherCommit: [], unknownCommit: [] })
+    expect(ctl.projectStatus({ items: [{ id: 'emil', commit: A }] }).missing).toEqual([{ id: 'emil', commit: A }])
+  })
+
   it('pure: an empty inventory makes every item missing and nothing extra', () => {
     const diff = diffProjectManifest({ items: [{ id: 'blender' }, { id: 'emil', commit: A }] }, { items: [] }, catalog)
     expect(diff).toEqual({ missing: [{ id: 'blender' }, { id: 'emil', commit: A }], extra: [], otherCommit: [], unknownCommit: [], unlinked: 0 })
@@ -370,12 +388,15 @@ describe('projectProfile: R23, the manifest profile', () => {
   })
 
   it('the controller plans it as a profile object, without writing perfis.json', () => {
-    const { ctl, home } = projectHome()
+    const { ctl } = projectHome()
+    const profiles = join(ctl.root, 'perfis.json')
+    const before = existsSync(profiles) ? readFileSync(profiles, 'utf8') : null
     const m = parseProjectManifest(json({ versao: 1, itens: ['caveman'], perfil: { categorias: [] } }), catalog).manifest!
     const plan = ctl.profilePlan(projectProfile(m)!, 'claude')
     expect(plan.store.some((i) => i.name === 'caveman')).toBe(false)
     expect(plan.store.length).toBeGreaterThan(0)
-    expect(readProjectManifest(home, catalog).problems.map((p) => p.code)).toEqual(['missingFile'])
+    expect(existsSync(profiles) ? readFileSync(profiles, 'utf8') : null).toBe(before)
+    expect(before).toBeNull()
   })
 })
 
