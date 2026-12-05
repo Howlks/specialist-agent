@@ -10,7 +10,8 @@ src/
 ├── index.ts               the library API (everything another program may import)
 ├── browser.ts             the pure part of the API, for a browser (specialist-context/browser)
 ├── core/
-│   ├── controller/        pure rules (run anywhere): ranking, profiles, sharing and preview, tokens, TOML, front matter, router, hook
+│   ├── controller/        pure rules (run anywhere): ranking, profiles, sharing and preview, the project manifest,
+│   │                      tokens, TOML, front matter, router, hook
 │   ├── node/controller/   everything that touches the disk: the AI adapters, the library, measuring, the controller,
 │   │                      and store-format.ts, the format of the files shared with the manager
 │   ├── types.ts           minimal catalog (optional) and system types
@@ -35,6 +36,7 @@ scripts/build.mjs          builds dist
 - The terminal (`cli/commands`) and the MCP server (`cli/mcp`) only call the controller. Neither has rules of its own.
 - Automatic mode keeps its state in `~/.specialist-agent/controlador.json` (`node/controller/auto.ts`); the controller decides and applies (`applyAuto`), and the hook and `activate_profile` only call it.
 - The files in `~/.specialist-agent` are shared with the manager's controller. Their keys stay as first written (Portuguese); `store-format.ts` is the only place that maps them to the English types.
+- The project manifest (`specialist.json`) is read, checked and compared in `controller/project-manifest.ts` (pure); `node/controller/project.ts` finds the item folders and reads their git commit from the files; the manager's `project` command calls them.
 - The MCP server speaks JSON-RPC over stdin and stdout, with no SDK. The client's AI comes from the `clientInfo.name` of `initialize`.
 - The catalog is optional. Today the package bundles none: `createController` gets `catalog: null`, installed items are not recognized by name and profiles use only words and categories.
 
