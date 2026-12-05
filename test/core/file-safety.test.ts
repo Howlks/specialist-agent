@@ -35,23 +35,17 @@ const accessEntries = (p: string) =>
     .stdout.split(/\r?\n/)
     .filter((l) => /:\(/.test(l))
 
-/**
- * The file can be read only by its owner: mode 600, or on Windows a single access entry, the person's, inherited from
- * a folder that has only that entry and inherits nothing from above.
- */
+/** The file can be read only by its owner: mode 600, or on Windows a single access entry, the person's, not inherited. */
 function expectOwnerOnly(file: string): void {
   if (process.platform !== 'win32') {
     expect(statSync(file).mode & 0o777).toBe(0o600)
     return
   }
-  const user = (process.env.USERNAME || '').toLowerCase()
   const entries = accessEntries(file)
-  expect(entries, entries.join('\n')).toHaveLength(1)
-  expect(entries[0]!.toLowerCase()).toContain(user)
-  const folder = accessEntries(dirname(file))
-  expect(folder).toHaveLength(1)
-  expect(folder[0]!.toLowerCase()).toContain(user)
-  expect(folder[0]).not.toMatch(/\(I\)\(F\)|\(I\)\(OI\)/)
+  const seen = `${entries.join('\n')}\nfolder:\n${accessEntries(dirname(file)).join('\n')}`
+  expect(entries, seen).toHaveLength(1)
+  expect(entries[0]!.toLowerCase(), seen).toContain((process.env.USERNAME || '').toLowerCase())
+  expect(entries[0], seen).not.toContain('(I)')
 }
 
 describe('owner-only files', { timeout: 30000 }, () => {
@@ -61,6 +55,7 @@ describe('owner-only files', { timeout: 30000 }, () => {
     if (process.platform === 'win32') {
       writeText(join(dir, 'plain.txt'), 'x')
       expect(restrictToOwner(join(dir, 'plain.txt'))).toBe(true)
+      expectOwnerOnly(join(dir, 'plain.txt'))
     }
     writeText(file, '{"env":{"TOKEN":"x"}}', { ownerOnly: true })
     expect(readFileSync(file, 'utf8')).toBe('{"env":{"TOKEN":"x"}}')

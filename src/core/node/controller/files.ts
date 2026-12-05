@@ -136,8 +136,9 @@ export function restrictToOwner(path: string, { folder = false }: { folder?: boo
 const ownerOnlyFolders = new Set<string>()
 
 /**
- * Windows: makes the folder owner-only once per process (one `icacls`, not one per file). Every file created in it then
- * inherits only the person's access, the files already there included. Returns whether the folder is owner-only.
+ * Windows: makes the folder owner-only once per process: the files in it that inherit their access from it (the ones
+ * written before this rule) then keep only the person's. Access entries written on the folder itself (not inherited)
+ * stay. Returns whether `icacls` worked.
  */
 function ownerOnlyFolder(dir: string): boolean {
   let key: string
@@ -191,9 +192,10 @@ export function writeText(file: string, text: string, { mode, expected, ownerOnl
   const m = ownerOnly ? 0o600 : (mode ?? modeOf(file))
   try {
     let fd: number
-    // Windows: the folder is owner-only, so the temporary is born with only the person's access. If the folder could
-    // not be changed, the access list goes on the empty file, before the secret; the rename keeps it.
-    if (ownerOnly && !withMode && !ownerOnlyFolder(dirname(file))) {
+    // Windows: the access list goes on the empty temporary, before the secret; the rename keeps it. The folder is made
+    // owner-only too, once, so the copies written before (which inherit from it) are covered as well.
+    if (ownerOnly && !withMode) {
+      ownerOnlyFolder(dirname(file))
       closeSync(openSync(tmp, 'w'))
       restrictToOwner(tmp)
       fd = openSync(tmp, 'r+')
