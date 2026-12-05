@@ -301,6 +301,34 @@ const en = {
     toolSearch: (value: string) => `ENABLE_TOOL_SEARCH=${value}: MCP tools load in full. Without this variable, Claude Code loads only the names.`,
   },
 
+  // --- project manifest (specialist.json): problems of the file and the commit notes of the plan
+  project: {
+    profileName: 'Project',
+    missingFile: (file: string) => `There is no ${file} in this folder.`,
+    notJson: (file: string, cause: string) => `${file} is not valid JSON (${cause}).`,
+    notObject: (file: string) => `${file} is not a JSON object.`,
+    version: (found: string) => `"versao" must be 1 (found ${found}).`,
+    itemsNotList: '"itens" must be a list of catalog ids.',
+    itemNotText: (n: number) => `Item ${n} of "itens" is not text.`,
+    badId: (id: string) => `"${id}" is not a valid catalog id: starting with a lowercase letter or digit, then lowercase letters, digits, dot, hyphen and underscore, up to 64 characters.`,
+    repeated: (id: string) => `"${id}" appears more than once in "itens".`,
+    notInCatalog: (id: string) => `"${id}" is not in the catalog. If it is new, update the catalog with --update.`,
+    otherKind: (id: string, kind: string) => `"${id}" ${kind ? `has kind ${kind}` : 'has no kind'}: "itens" takes only skills, plugins, mods and MCP servers.`,
+    commitMissing: (id: string) => `"${id}" is installed from a repository: write it as ${id}@<commit>, with the full commit (40 hex characters).`,
+    badCommit: (id: string, commit: string) => `The commit of "${id}" must have 40 lowercase hex characters (found "${commit}").`,
+    commitNotAllowed: (id: string) => `"${id}" takes no commit: write only ${id}, without @.`,
+    profileNotObject: '"perfil" must be an object with "incluir", "excluir" and "categorias".',
+    profileKey: (key: string) => `"perfil" has "${key}": the keys are "incluir", "excluir" and "categorias".`,
+    profileList: (key: string) => `"perfil.${key}" must be a list of texts.`,
+    budgetNotObject: '"orcamento" must be an object from an AI to tokens.',
+    budgetKey: (key: string, ais: string) => `"orcamento" has "${key}", which is not a known AI: use ${ais}.`,
+    budgetValue: (ai: string) => `"orcamento.${ai}" must be a whole number greater than 0 (tokens).`,
+    risk: (id: string) => `"${id}" has the risk seal: it is never installed.`,
+    otherCommit: (asked: string, analyzed: string) => `manifest asks for ${asked}, analyzed ${analyzed}`,
+    unanalyzed: 'no analyzed commit',
+    notRewritten: (file: string) => `${file} is not a JSON object. I did not rewrite it; fix the file and try again.`,
+  },
+
   // --- MCP connector: tools, descriptions and replies
   mcp: {
     find: {
@@ -636,6 +664,33 @@ const pt: Texts = {
       `O conector ${name} custa ~${tokens} tokens por conversa${estimated ? ' (estimativa)' : ''}${profile ? ` e não está no perfil ${profile}` : ''}.`,
     notCompact: 'O conector do Specialist Context roda sem --compact: as respostas dele saem mais longas.',
     toolSearch: (value) => `ENABLE_TOOL_SEARCH=${value}: as ferramentas MCP carregam inteiras. Sem essa variável, o Claude Code carrega só os nomes.`,
+  },
+
+  project: {
+    profileName: 'Projeto',
+    missingFile: (file) => `Não há ${file} nesta pasta.`,
+    notJson: (file, cause) => `${file} não é um JSON válido (${cause}).`,
+    notObject: (file) => `${file} não é um objeto JSON.`,
+    version: (found) => `"versao" precisa ser 1 (está ${found}).`,
+    itemsNotList: '"itens" precisa ser uma lista de ids do catálogo.',
+    itemNotText: (n) => `O item ${n} de "itens" não é texto.`,
+    badId: (id) => `"${id}" não é um id válido do catálogo: começando por letra minúscula ou número, depois letras minúsculas, números, ponto, hífen e sublinhado, até 64 caracteres.`,
+    repeated: (id) => `"${id}" aparece mais de uma vez em "itens".`,
+    notInCatalog: (id) => `"${id}" não está no catálogo. Se for novo, atualize o catálogo com --update.`,
+    otherKind: (id, kind) => `"${id}" é ${kind ? `do tipo ${kind}` : 'um item sem tipo'}: "itens" aceita só skills, plugins, mods e conectores MCP.`,
+    commitMissing: (id) => `"${id}" é instalado de um repositório: escreva ${id}@<commit>, com o commit inteiro (40 caracteres hexadecimais).`,
+    badCommit: (id, commit) => `O commit de "${id}" precisa ter 40 caracteres hexadecimais minúsculos (está "${commit}").`,
+    commitNotAllowed: (id) => `"${id}" não leva commit: escreva só ${id}, sem @.`,
+    profileNotObject: '"perfil" precisa ser um objeto com "incluir", "excluir" e "categorias".',
+    profileKey: (key) => `"perfil" tem "${key}": as chaves são "incluir", "excluir" e "categorias".`,
+    profileList: (key) => `"perfil.${key}" precisa ser uma lista de textos.`,
+    budgetNotObject: '"orcamento" precisa ser um objeto de IA para tokens.',
+    budgetKey: (key, ais) => `"orcamento" tem "${key}", que não é uma IA conhecida: use ${ais}.`,
+    budgetValue: (ai) => `"orcamento.${ai}" precisa ser um número inteiro maior que 0 (tokens).`,
+    risk: (id) => `"${id}" tem o selo risco: nunca é instalado.`,
+    otherCommit: (asked, analyzed) => `manifesto pede ${asked}, analisado ${analyzed}`,
+    unanalyzed: 'sem commit analisado',
+    notRewritten: (file) => `${file} não é um objeto JSON. Não reescrevi o arquivo; corrija e tente de novo.`,
   },
 
   mcp: {

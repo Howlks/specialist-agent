@@ -48,7 +48,12 @@ interface PluginRecord {
   installPath?: string
   version?: string
   projectPath?: string
+  /** The commit Claude Code installed the plugin from. */
+  gitCommitSha?: string
 }
+
+/** A full commit, lowercased; anything else is undefined. */
+const fullCommit = (v: unknown): string | undefined => (typeof v === 'string' && /^[0-9a-f]{40}$/i.test(v.trim()) ? v.trim().toLowerCase() : undefined)
 
 export function claudePaths(env: Environment) {
   const custom = env.env.CLAUDE_CONFIG_DIR
@@ -126,18 +131,19 @@ export function createClaudeAdapter(env: Environment): Adapter {
    * project's are left out). A user plugin is on unless `false` in enabledPlugins (user or project settings); a project
    * plugin only with `true`.
    */
-  function pluginRecords(): { id: string; root: string; user: boolean; enabled: boolean }[] {
+  function pluginRecords(): { id: string; root: string; user: boolean; enabled: boolean; commit?: string }[] {
     const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
     const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
     const inProject = Object.assign({}, ...projectSettings().map((s) => s.enabledPlugins || {})) as Record<string, boolean>
-    const out: { id: string; root: string; user: boolean; enabled: boolean }[] = []
+    const out: { id: string; root: string; user: boolean; enabled: boolean; commit?: string }[] = []
     for (const [id, records] of Object.entries(installed)) {
       for (const r of Array.isArray(records) ? records : [records]) {
         if (!r || !r.installPath) continue
         const user = (r.scope || 'user') === 'user'
         if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
         const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
-        out.push({ id, root: r.installPath, user, enabled })
+        const commit = fullCommit(r.gitCommitSha)
+        out.push({ id, root: r.installPath, user, enabled, ...(commit ? { commit } : {}) })
       }
     }
     return out
@@ -152,7 +158,7 @@ export function createClaudeAdapter(env: Environment): Adapter {
 
   function plugins(measurements: Measurements, namesOnly: boolean): ContextItem[] {
     const known = knownMarketplaces()
-    return pluginRecords().map(({ id, root, user, enabled }): ContextItem => {
+    return pluginRecords().map(({ id, root, user, enabled, commit }): ContextItem => {
       const manifest = pluginManifest(root)
       const parts = pluginParts(id, root)
       const mcp = serversOfPlugin(id, root, manifest, known)
@@ -181,6 +187,7 @@ export function createClaudeAdapter(env: Environment): Adapter {
         lever: { mode: 'flag', file: p.settings, key: ['enabledPlugins', id] },
         parts,
         hasHooks,
+        ...(commit ? { commit } : {}),
       }
     })
   }

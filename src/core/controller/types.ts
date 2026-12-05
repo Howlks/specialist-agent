@@ -88,6 +88,8 @@ export interface ContextItem {
   pendingApproval?: boolean
   /** The item's id in a catalog, when recognized. */
   catalogId?: string
+  /** The installed commit (40 lowercase hex), when known: a Claude Code plugin's `gitCommitSha`. */
+  commit?: string
 }
 
 /** An item stored in the library, with the way back. */

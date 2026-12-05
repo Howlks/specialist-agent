@@ -99,6 +99,14 @@ describe('library API', { timeout: 120000 }, () => {
     for (const name of ['saveProfile', 'explainProfile']) expect(typeof (ctl as Record<string, unknown>)[name], name).toBe('function')
   })
 
+  it('exports the project manifest: reading, checking, comparing, building and the controller methods', () => {
+    for (const name of ['parseProjectManifest', 'checkProjectManifest', 'analyzedCommit', 'diffProjectManifest', 'projectEntriesFromItems', 'projectManifestText', 'projectManifestToDisk', 'projectProfile', 'needsCommit', 'gitHead', 'projectFolder', 'installedFolder', 'withFolderCommits', 'readProjectManifest'])
+      expect(typeof (api as Record<string, unknown>)[name], name).toBe('function')
+    expect(api.PROJECT_MANIFEST_FILE).toBe('specialist.json')
+    expect(api.BASE_FOLDER).toBe('SpecialistAgent')
+    expect(api.PROJECT_KINDS).toEqual(['skill', 'plugin', 'mod', 'mcp'])
+  })
+
   it('the browser entry: exported by package.json, no node:* in its imports, and it runs with no process', async () => {
     expect(pkg.exports['./browser']).toEqual({ types: './dist/lib/browser.d.ts', import: './dist/lib/browser.js' })
     // Every module the entry reaches, read as text: none imports node:*.
@@ -123,6 +131,9 @@ describe('library API', { timeout: 120000 }, () => {
     expect(libEn.language()).toBe('en')
     const preview = lib.profilePreview({ ligados: ['a'], guardados: [] }, { itens: [{ id: 'a', name: 'A', i: {}, seg: { nivel: 'ok' } }], pacotes: [] })
     expect(preview.enabled).toEqual([{ id: 'a', name: 'A', seal: 'ok', advanced: false }])
+    const project = lib.parseProjectManifest('{"versao":1,"itens":["nope"]}', { itens: [], pacotes: [] })
+    expect(project.problems[0]!.message).toContain('não está no catálogo')
+    expect(lib.PROJECT_MANIFEST_FILE).toBe('specialist.json')
     expect(lib.defaultProfiles(null).map((p) => p.id)).toEqual([...lib.DEFAULT_PROFILE_IDS])
   })
 

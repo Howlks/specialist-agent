@@ -20,6 +20,8 @@ import { codexPaths, createCodexAdapter } from './codex.ts'
 import { createCursorAdapter, cursorPaths } from './cursor.ts'
 import { MEASUREMENTS_FILE, type MeasureResult, type MeasureTarget, measureAll, readMeasurements } from './measure.ts'
 import { profilesConfigFromDisk, withPinned, withProfile } from './store-format.ts'
+import { installedFolder, withFolderCommits } from './project.ts'
+import { type InstalledState, type ProjectManifest, diffProjectManifest, projectEntriesFromItems } from '../../controller/project-manifest.ts'
 import { t } from '../../texts.ts'
 
 export { LibraryError }
@@ -43,6 +45,8 @@ export interface ControllerOptions {
   adapters?: Partial<Record<Ai, (env: Environment) => Adapter>>
   /** The command name shown in messages (the CLI of whoever uses the library). */
   cli?: string
+  /** Where the manager's terminal clones `repo` items (the project manifest looks there); defaults to ~/SpecialistAgent. */
+  baseFolder?: string
 }
 
 export interface Summary {
@@ -874,6 +878,19 @@ export function createController(op: ControllerOptions = {}) {
     })
     return [...measured, ...same, ...invalid, ...(listSkipped ? skipped : [])]
   }
+
+  /** Claude Code's inventory (library included) with the folder commits, and where catalog items live. Reads only. */
+  function projectState(): InstalledState {
+    const folders = { home, baseFolder: op.baseFolder, claudeSkills: claudePaths(environment).skills }
+    return { items: withFolderCommits(items('claude')), folder: (m) => installedFolder(m, folders) }
+  }
+
+  /** The project manifest against Claude Code: missing, extra and other-commit items (see `diffProjectManifest`). Reads only. */
+  const projectStatus = (manifest: Pick<ProjectManifest, 'items'>) => diffProjectManifest(manifest, projectState(), op.catalog)
+
+  /** `project --write`: the manifest entries of what is installed in Claude Code (see `projectEntriesFromItems`). Reads only. */
+  const projectEntries = () => projectEntriesFromItems(projectState(), op.catalog)
+
   return {
     environment,
     adapters,
@@ -912,6 +929,8 @@ export function createController(op: ControllerOptions = {}) {
     measure,
     register,
     removeConnector,
+    projectStatus,
+    projectEntries,
     serverArgs: SERVER_ARGS,
   }
 }
