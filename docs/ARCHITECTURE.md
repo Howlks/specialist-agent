@@ -3,13 +3,14 @@
 A single package (`specialist-context`), strict TypeScript, with no runtime dependency. It ships two builds, both made by `npm run build` (`scripts/build.mjs`):
 
 - `esbuild` bundles the terminal and the MCP connector into `dist/specialist-context.mjs`, the file the `bin` points to;
-- `tsc -p tsconfig.build.json` emits the library API (`src/index.ts`) as ESM with declarations into `dist/lib`, the target of the package `exports`. The manager depends on it instead of keeping its own copy of the controller.
+- `tsc -p tsconfig.build.json` emits the library API (`src/index.ts`) as ESM with declarations into `dist/lib`, the target of the package `exports`, and its pure part (`src/browser.ts`, exported as `specialist-context/browser`, with no `node:*` import) for pages such as the site's profile showcase. The manager depends on it instead of keeping its own copy of the controller.
 
 ```
 src/
 ├── index.ts               the library API (everything another program may import)
+├── browser.ts             the pure part of the API, for a browser (specialist-context/browser)
 ├── core/
-│   ├── controller/        pure rules (run anywhere): ranking, profiles, tokens, TOML, front matter, router, hook
+│   ├── controller/        pure rules (run anywhere): ranking, profiles, sharing and preview, tokens, TOML, front matter, router, hook
 │   ├── node/controller/   everything that touches the disk: the AI adapters, the library, measuring, the controller,
 │   │                      and store-format.ts, the format of the files shared with the manager
 │   ├── types.ts           minimal catalog (optional) and system types

@@ -90,16 +90,52 @@ describe('library API', { timeout: 120000 }, () => {
     expect(ctl.find('video', { ai: 'cursor' }).items.every((i) => i.ai === 'cursor')).toBe(true)
   })
 
+  it('exports sharing, preview, explaining and the controller methods that save and explain', () => {
+    for (const name of ['sharedFromProfile', 'sharedSides', 'profileFromShared', 'freeProfileId', 'itemSeal', 'isAdvancedItem', 'catalogWeight', 'profilePreview', 'filesThatChange', 'enabledSecurity', 'mcpName', 'isProfileId', 'withProfile'])
+      expect(typeof (api as Record<string, unknown>)[name], name).toBe('function')
+    expect(api.DEFAULT_PROFILE_IDS).toContain('video')
+    expect(api.RESERVED_PROFILE_IDS).toEqual(expect.arrayContaining(['pin', 'unpin', 'export', 'import']))
+    const ctl = api.createController({ home: makeHome().home, project: null, env: {}, os: 'linux' })
+    for (const name of ['saveProfile', 'explainProfile']) expect(typeof (ctl as Record<string, unknown>)[name], name).toBe('function')
+  })
+
+  it('the browser entry: exported by package.json, no node:* in its imports, and it runs with no process', async () => {
+    expect(pkg.exports['./browser']).toEqual({ types: './dist/lib/browser.d.ts', import: './dist/lib/browser.js' })
+    // Every module the entry reaches, read as text: none imports node:*.
+    const seen = new Set<string>()
+    const walk = (file: string) => {
+      if (seen.has(file)) return
+      seen.add(file)
+      const text = readFileSync(file, 'utf8')
+      expect(text, file).not.toMatch(/from 'node:/)
+      for (const m of text.matchAll(/from '(\.[^']+)'/g)) walk(join(dirname(file), m[1]!))
+    }
+    walk(join(ROOT, 'src', 'browser.ts'))
+    expect(seen.size).toBeGreaterThan(5)
+    // Bundled for a browser and run where there is no process: the language falls back to Intl and the preview works.
+    const { build } = await import('esbuild')
+    const out = await build({ entryPoints: [join(ROOT, 'src', 'browser.ts')], bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'lib', logLevel: 'silent' })
+    const { runInNewContext } = await import('node:vm')
+    const lib = runInNewContext(`${out.outputFiles[0]!.text};lib`, {}) as typeof import('../src/browser.ts')
+    expect(['pt', 'en']).toContain(lib.language())
+    const preview = lib.profilePreview({ ligados: ['a'], guardados: [] }, { itens: [{ id: 'a', name: 'A', i: {}, seg: { nivel: 'ok' } }], pacotes: [] })
+    expect(preview.enabled).toEqual([{ id: 'a', name: 'A', seal: 'ok', advanced: false }])
+    expect(lib.defaultProfiles(null).map((p) => p.id)).toEqual([...lib.DEFAULT_PROFILE_IDS])
+  })
+
   it('builds with tsc into ESM with declarations that import as .js, and the built index loads', async () => {
     const out = mkdtempSync(join(tmpdir(), 'sa-lib-'))
     const r = spawnSync(process.execPath, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', out], { encoding: 'utf8' })
     expect(r.status, r.stdout + r.stderr).toBe(0)
     expect(existsSync(join(out, 'index.d.ts'))).toBe(true)
+    expect(existsSync(join(out, 'browser.d.ts'))).toBe(true)
     const js = readFileSync(join(out, 'core', 'node', 'controller', 'controller.js'), 'utf8')
     expect(js).toContain("from './library.js'")
     expect(js).not.toMatch(/from '\.[^']*\.ts'/)
     const built = (await import(pathToFileURL(join(out, 'index.js')).href)) as typeof api
     const home = makeHome()
     expect(built.createController({ home: home.home, project: null, env: {}, os: 'linux' }).present()).toEqual(['claude', 'cursor', 'codex'])
+    const browser = (await import(pathToFileURL(join(out, 'browser.js')).href)) as typeof import('../src/browser.ts')
+    expect(browser.freeProfileId('video', ['video'])).toBe('video-2')
   })
 })
