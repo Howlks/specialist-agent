@@ -76,7 +76,20 @@ export { createCursorAdapter, cursorPaths, ruleCost } from './core/node/controll
 export { createCodexAdapter, codexPaths } from './core/node/controller/codex.ts'
 
 // --- the library and the shared home-folder format
-export { createLibrary, writeJsonLike, LIBRARY_FOLDER, MANIFEST_FILE, type Library } from './core/node/controller/library.ts'
+export { createLibrary, writeJsonLike, LIBRARY_FOLDER, MANIFEST_FILE, type Library, type ManifestState } from './core/node/controller/library.ts'
+export {
+  createBackup,
+  type BackupContext,
+  type ExportedFile,
+  type ExportedItem,
+  type LeftOutReason,
+  type LibraryExport,
+  type LibraryImport,
+  type ImportStatus,
+  type ImportedItem,
+  type ImportResult,
+  type ImportOptions,
+} from './core/node/controller/backup.ts'
 export {
   MANIFEST_VERSION,
   manifestFromDisk,
@@ -84,7 +97,11 @@ export {
   profilesConfigFromDisk,
   withPinned,
   withProfile,
+  withoutProfile,
+  withBudget,
   profileToDisk,
+  backupManifestToDisk,
+  backupManifestFromDisk,
   autoStateFromDisk,
   autoStateToDisk,
   measurementsFromDisk,
@@ -100,8 +117,14 @@ export {
   FileError,
   ChangedMeanwhileError,
   SourceLeftError,
+  FileBusyError,
   checkUnchanged,
+  copyWhole,
   move,
+  restrictToOwner,
+  withOwnerLock,
+  OWNER_LOCK_STALE_MS,
+  OWNER_LOCK_WAIT_MS,
   readConfigJson,
   readJson,
   readText,
@@ -128,6 +151,7 @@ export {
   confidentProfile,
   profileScore,
   isProfileId,
+  cleanTools,
   PROFILE_ALIASES,
   DEFAULT_PROFILE_IDS,
   RESERVED_PROFILE_IDS,

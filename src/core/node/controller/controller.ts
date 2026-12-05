@@ -6,11 +6,11 @@ import { currentOS } from '../../hardware.ts'
 import type { Catalog, OS } from '../../types.ts'
 import { createCatalogLinker } from '../../controller/catalog-link.ts'
 import { parseFrontmatter } from '../../controller/frontmatter.ts'
-import { DEFAULT_PROFILE_IDS, RESERVED_PROFILE_IDS, confidentProfile, defaultProfiles, findProfile, isProfileId, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
+import { DEFAULT_PROFILE_IDS, RESERVED_PROFILE_IDS, cleanTools, confidentProfile, defaultProfiles, findProfile, isProfileId, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
 import { type EnabledSecurity, enabledSecurity, filesThatChange } from '../../controller/explain.ts'
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
-import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type ItemKind, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
 import { FileError, exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
@@ -19,7 +19,8 @@ import { claudePaths, createClaudeAdapter } from './claude.ts'
 import { codexPaths, createCodexAdapter } from './codex.ts'
 import { createCursorAdapter, cursorPaths } from './cursor.ts'
 import { MEASUREMENTS_FILE, type MeasureResult, type MeasureTarget, measureAll, readMeasurements } from './measure.ts'
-import { profilesConfigFromDisk, withPinned, withProfile } from './store-format.ts'
+import { profilesConfigFromDisk, withBudget, withPinned, withProfile, withoutProfile } from './store-format.ts'
+import { createBackup } from './backup.ts'
 import { installedFolder, withFolderCommits } from './project.ts'
 import { type InstalledState, type ProjectManifest, diffProjectManifest, projectEntriesFromItems } from '../../controller/project-manifest.ts'
 import { t } from '../../texts.ts'
@@ -139,6 +140,8 @@ function profileObject(p: Profile): Profile {
     catalogItems: list(p.catalogItems),
     include: list(p.include),
     exclude: list(p.exclude),
+    // undefined keeps what perfis.json has; an empty object removes it on save.
+    ...(p.tools !== undefined ? { tools: cleanTools(p.tools) ?? {} } : {}),
   }
 }
 
@@ -740,11 +743,59 @@ export function createController(op: ControllerOptions = {}) {
    * read (bad JSON, not an object, a read error) stops with the path in the error and stays as it is.
    */
   function changePinned(ids: readonly string[], pin: boolean): string[] {
-    const raw = readConfigJson(profilesFile)
-    const set = new Set(profilesConfigFromDisk(raw).pinned)
-    for (const id of ids) pin ? set.add(id) : set.delete(id)
-    writeJson(profilesFile, withPinned(raw, [...set]))
-    return [...set]
+    return editProfiles((raw) => {
+      const set = new Set(profilesConfigFromDisk(raw).pinned)
+      for (const id of ids) pin ? set.add(id) : set.delete(id)
+      return { data: withPinned(raw, [...set]), result: [...set] }
+    })
+  }
+
+  /**
+   * Every change of perfis.json: reads it strictly (an unreadable file stops with its path and stays as it is), lets
+   * `fn` build the new content from it, and writes only if the file still has the text that was read (another program,
+   * such as the manager's window, may have written to it in between). `data: null` writes nothing.
+   */
+  function editProfiles<T>(fn: (raw: Record<string, unknown>) => { data: Record<string, unknown> | null; result: T }): T {
+    const text = readTextStrict(profilesFile)
+    const { data, result } = fn(readConfigJson(profilesFile, text))
+    if (data) writeJson(profilesFile, data, { expected: text })
+    return result
+  }
+
+  const isObject = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
+
+  /**
+   * Takes the person's entry of the profile out of perfis.json: a profile of their own disappears (`removed`), a changed
+   * default goes back to the default (`reset`). Refuses an invalid id, an unchanged default, an unknown id and a profile
+   * active in some AI. The file stays as it is when it cannot be read.
+   */
+  function deleteProfile(id: string): { file: string; result: 'removed' | 'reset' } {
+    if (!isProfileId(id)) throw USER_ERROR(t().err.invalidProfileId(String(id)))
+    lib.check()
+    const state = lib.read().profiles
+    const active = AIS.filter((ai) => state[ai]?.active === id)
+    if (active.length) throw USER_ERROR(t().err.profileActive(id, active.map((ai) => AI_NAME[ai]).join(', ')))
+    const isDefault = (DEFAULT_PROFILE_IDS as readonly string[]).includes(id)
+    return editProfiles((raw) => {
+      if (raw.perfis !== undefined && !isObject(raw.perfis)) throw new FileError(t().err.profilesNotObject(profilesFile))
+      if (!isObject(raw.perfis) || !Object.hasOwn(raw.perfis as object, id)) throw USER_ERROR(isDefault ? t().err.defaultUnchanged(id) : t().err.profileNotFound(id))
+      return { data: withoutProfile(raw, id), result: { file: profilesFile, result: isDefault ? ('reset' as const) : ('removed' as const) } }
+    })
+  }
+
+  /**
+   * Writes the always-on limit of the AI (`orcamento.<ai>`): a whole number greater than 0, or null to remove it. Any
+   * other value, an unknown AI and an `orcamento` that is not an object are refused, with nothing written.
+   */
+  function setBudget(ai: Ai, tokens: number | null): { file: string; budget: Partial<Record<Ai, number>> } {
+    if (!(AIS as readonly string[]).includes(ai)) throw USER_ERROR(t().err.unknownAi(String(ai), AIS.join(', ')))
+    if (tokens !== null && !(typeof tokens === 'number' && Number.isInteger(tokens) && tokens > 0)) throw USER_ERROR(t().err.invalidBudget(String(tokens)))
+    return editProfiles((raw) => {
+      if (raw.orcamento !== undefined && !isObject(raw.orcamento)) throw new FileError(t().err.budgetNotObject(profilesFile))
+      const unchanged = tokens === null && !(isObject(raw.orcamento) && Object.hasOwn(raw.orcamento as object, ai))
+      const data = unchanged ? null : withBudget(raw, ai, tokens)
+      return { data, result: { file: profilesFile, budget: profilesConfigFromDisk(data ?? raw).budget ?? {} } }
+    })
   }
 
   /**
@@ -755,13 +806,15 @@ export function createController(op: ControllerOptions = {}) {
   function saveProfile(p: Profile, { replace = false }: SaveProfileOptions = {}): { file: string; profile: Profile } {
     const clean = profileObject(p)
     if (RESERVED_PROFILE_IDS.includes(clean.id)) throw USER_ERROR(t().err.reservedProfileId(clean.id))
-    const raw = readConfigJson(profilesFile)
-    // A `perfis` that is not an object would be replaced by one: the person's content would go without a word.
-    if (raw.perfis !== undefined && (!raw.perfis || typeof raw.perfis !== 'object' || Array.isArray(raw.perfis))) throw new FileError(t().err.profilesNotObject(profilesFile))
-    const taken = new Set([...DEFAULT_PROFILE_IDS, ...Object.keys(profilesConfigFromDisk(raw).profiles)])
-    if (!replace && taken.has(clean.id)) throw USER_ERROR(t().err.profileExists(clean.id))
-    writeJson(profilesFile, withProfile(raw, clean))
-    return { file: profilesFile, profile: clean }
+    return editProfiles((raw) => {
+      // A `perfis` that is not an object would be replaced by one: the person's content would go without a word.
+      if (raw.perfis !== undefined && !isObject(raw.perfis)) throw new FileError(t().err.profilesNotObject(profilesFile))
+      const taken = new Set([...DEFAULT_PROFILE_IDS, ...Object.keys(profilesConfigFromDisk(raw).profiles)])
+      if (!replace && taken.has(clean.id)) throw USER_ERROR(t().err.profileExists(clean.id))
+      // Over a default, only what differs is written: the default's name and description keep following the language.
+      const base = defaultProfiles(op.catalog).find((x) => x.id === clean.id) ?? null
+      return { data: withProfile(raw, clean, base), result: { file: profilesFile, profile: clean } }
+    })
   }
 
   /** What applying the profile would do, the files it touches and the seals of what it enables. Reads only. */
@@ -891,6 +944,22 @@ export function createController(op: ControllerOptions = {}) {
   /** `project --write`: the manifest entries of what is installed in Claude Code (see `projectEntriesFromItems`). Reads only. */
   const projectEntries = () => projectEntriesFromItems(projectState(), op.catalog)
 
+  /** The folder name an item of that kind lives in, inside the AI's folder (a file lever of a received backup must be there). */
+  const KIND_FOLDER: Partial<Record<ItemKind, string>> = { skill: 'skills', agent: 'agents', command: 'commands', rule: 'rules' }
+  const backup = createBackup({
+    home,
+    lib,
+    profilesFile,
+    present,
+    itemFolders: (ai, kind) => {
+      const f = KIND_FOLDER[kind]
+      // ~/.agents/skills: the skills folder Codex and Cursor also read.
+      return f ? [join(adapters[ai].folder, f), ...(kind === 'skill' ? [join(home, '.agents', 'skills')] : [])] : []
+    },
+    serverLever,
+    ensureRouter: (ai) => ensureRouter(ai),
+  })
+
   return {
     environment,
     adapters,
@@ -907,6 +976,12 @@ export function createController(op: ControllerOptions = {}) {
     applyProfile,
     explainProfile,
     saveProfile,
+    deleteProfile,
+    setBudget,
+    /** What a backup sends: the library (portable manifest, items and their files) and perfis.json. Reads only. */
+    exportLibrary: backup.exportLibrary,
+    /** Receives a backup into the library, checking every item; perfis.json only where there is none. */
+    importLibrary: backup.importLibrary,
     autoState,
     enableAuto,
     disableAuto,

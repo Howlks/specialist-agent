@@ -3,10 +3,11 @@
 // the English types. Every read and write of those files goes through here.
 //
 // manifesto.json  { versao, guardados, criados, perfis, ordens }
-// perfis.json     { versao, fixos, perfis: { <id>: { nome, descricao, palavras, categorias, itensCatalogo, incluir, excluir } } }
+// perfis.json     { versao, fixos, orcamento, perfis: { <id>: { nome, descricao, palavras, categorias, itensCatalogo, incluir, excluir, ferramentas } } }
 // controlador.json { automatico, desde, ultimaTroca, ultimaFalha }
 // mcp-medidas.json { <fingerprint>: { ferramentas, em, instrucoes? } }
-import { KIND_SEGMENT, type Ai, type CreatedEntry, type ItemKind, type Lever, type Manifest, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { AIS, KIND_SEGMENT, type Ai, type CreatedEntry, type ItemKind, type Lever, type Manifest, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
+import { cleanTools } from '../../controller/profiles.ts'
 import type { McpTool } from '../../controller/tokens.ts'
 
 type Obj = Record<string, unknown>
@@ -157,6 +158,19 @@ export function manifestToDisk(m: Manifest): Obj {
   }
 }
 
+/** A backup's `manifesto.json` (the manager's backup): `versao`, `guardados` and `ordens`; never `criados` nor the profile states. */
+export function backupManifestToDisk(stored: readonly StoredItem[], orders: Record<string, string[]> | undefined): Obj {
+  return { versao: MANIFEST_VERSION, guardados: stored.map(storedToDisk), ...(orders && Object.keys(orders).length ? { ordens: orders } : {}) }
+}
+
+/** A received backup manifest: null when it is not an object of `versao` 1. Entries it cannot decode go to `opaque`. */
+export function backupManifestFromDisk(raw: unknown): { stored: StoredItem[]; opaque: unknown[]; orders: Record<string, string[]> } | null {
+  if (!isObj(raw) || raw.versao !== MANIFEST_VERSION) return null
+  const list: unknown[] = Array.isArray(raw.guardados) ? raw.guardados : []
+  const orders = isObj(raw.ordens) ? Object.fromEntries(Object.entries(raw.ordens).map(([k, v]) => [k, strings(v)])) : {}
+  return { stored: list.filter(decodable).map(storedFromDisk), opaque: list.filter((g) => !decodable(g)), orders }
+}
+
 // --- perfis.json
 
 function profileFromDisk(p: Obj): Partial<Profile> {
@@ -168,7 +182,14 @@ function profileFromDisk(p: Obj): Partial<Profile> {
     ...optional('catalogItems', Array.isArray(p.itensCatalogo) ? p.itensCatalogo.map(String) : undefined),
     ...optional('include', Array.isArray(p.incluir) ? p.incluir.map(String) : undefined),
     ...optional('exclude', Array.isArray(p.excluir) ? p.excluir.map(String) : undefined),
+    ...optional('tools', cleanTools(p.ferramentas)),
   }
+}
+
+/** `orcamento`: only an AI id with a whole number greater than 0. */
+function budgetFromDisk(v: unknown): Partial<Record<Ai, number>> {
+  if (!isObj(v)) return {}
+  return Object.fromEntries(Object.entries(v).filter(([ai, n]) => (AIS as readonly string[]).includes(ai) && typeof n === 'number' && Number.isInteger(n) && n > 0)) as Partial<Record<Ai, number>>
 }
 
 /** perfis.json as the English type. Anything outside the format counts as absent. */
@@ -176,13 +197,13 @@ export function profilesConfigFromDisk(raw: unknown): ProfilesConfig {
   const c = isObj(raw) ? raw : {}
   const profiles: Record<string, Partial<Profile>> = {}
   if (isObj(c.perfis)) for (const [id, p] of Object.entries(c.perfis)) if (isObj(p)) profiles[id] = profileFromDisk(p)
-  return { version: 1, pinned: strings(c.fixos), profiles }
+  return { version: 1, pinned: strings(c.fixos), profiles, budget: budgetFromDisk(c.orcamento) }
 }
 
 /** The disk perfis.json with a new pinned list; everything else the file had stays as it was. */
 export const withPinned = (raw: unknown, pinned: readonly string[]): Obj => ({ ...(isObj(raw) ? raw : {}), versao: 1, fixos: [...pinned] })
 
-/** A profile as written in `perfis.<id>` (the id is the key). */
+/** A profile as written in `perfis.<id>` (the id is the key). `ferramentas` only when it has tools. */
 export const profileToDisk = (p: Profile): Obj => ({
   nome: p.name,
   descricao: p.description,
@@ -191,13 +212,49 @@ export const profileToDisk = (p: Profile): Obj => ({
   itensCatalogo: [...p.catalogItems],
   incluir: [...p.include],
   excluir: [...p.exclude],
+  ...optional('ferramentas', cleanTools(p.tools)),
 })
 
-/** The disk perfis.json with the profile written under its id; every other key and profile stays as it was. */
-export function withProfile(raw: unknown, profile: Profile): Obj {
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * The disk perfis.json with the profile written under its id; every other key and profile, and the entry's own keys
+ * it does not write, stay as they were. With `base` (the default profile of that id), only the fields that differ from
+ * it are written and the equal ones leave the entry; an entry left empty goes. `tools` undefined keeps the entry's
+ * `ferramentas`; an empty `tools` removes it.
+ */
+export function withProfile(raw: unknown, profile: Profile, base?: Profile | null): Obj {
   const c = isObj(raw) ? raw : {}
   const profiles = isObj(c.perfis) ? c.perfis : {}
-  return { ...c, versao: 1, perfis: { ...profiles, [profile.id]: profileToDisk(profile) } }
+  const before = Object.hasOwn(profiles, profile.id) && isObj(profiles[profile.id]) ? (profiles[profile.id] as Obj) : {}
+  const entry: Obj = { ...before }
+  const full = profileToDisk(profile)
+  const defaults = base ? profileToDisk(base) : null
+  for (const [k, v] of Object.entries(full)) {
+    if (defaults && sameValue(v, defaults[k])) delete entry[k]
+    else entry[k] = v
+  }
+  if (profile.tools !== undefined && !full.ferramentas) delete entry.ferramentas
+  if (!Object.keys(entry).length) return { ...c, versao: 1, perfis: withoutKey(profiles, profile.id) }
+  return { ...c, versao: 1, perfis: { ...profiles, [profile.id]: entry } }
+}
+
+const withoutKey = (o: Obj, key: string): Obj => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key))
+
+/** The disk perfis.json without the entry `perfis.<id>`; everything else stays as it was. */
+export function withoutProfile(raw: unknown, id: string): Obj {
+  const c = isObj(raw) ? raw : {}
+  return { ...c, versao: 1, perfis: withoutKey(isObj(c.perfis) ? c.perfis : {}, id) }
+}
+
+/** The disk perfis.json with `orcamento.<ai>` set, or removed with null (and `orcamento` too when it ends up empty). */
+export function withBudget(raw: unknown, ai: Ai, tokens: number | null): Obj {
+  const c = isObj(raw) ? raw : {}
+  const budget: Obj = isObj(c.orcamento) ? { ...c.orcamento } : {}
+  if (tokens === null) delete budget[ai]
+  else budget[ai] = tokens
+  if (!Object.keys(budget).length) return { ...withoutKey(c, 'orcamento'), versao: 1 }
+  return { ...c, versao: 1, orcamento: budget }
 }
 
 // --- controlador.json (automatic mode)

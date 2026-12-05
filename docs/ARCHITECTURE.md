@@ -13,7 +13,8 @@ src/
 │   ├── controller/        pure rules (run anywhere): ranking, profiles, sharing and preview, the project manifest,
 │   │                      tokens, TOML, front matter, router, hook
 │   ├── node/controller/   everything that touches the disk: the AI adapters, the library, measuring, the controller,
-│   │                      and store-format.ts, the format of the files shared with the manager
+│   │                      backup.ts (export and import for the manager's backup), and store-format.ts, the format
+│   │                      of the files shared with the manager
 │   ├── types.ts           minimal catalog (optional) and system types
 │   ├── hardware.ts        only the current system (win, mac, linux)
 │   ├── language.ts        the process language (pt or en)
