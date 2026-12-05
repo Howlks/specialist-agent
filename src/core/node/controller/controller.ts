@@ -11,7 +11,7 @@ import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, type McpConfig, fingerprint, isProtected } from './adapter.ts'
-import { exists, freePath, listFiles, readConfigJson, readJson, readText, safeName, writeJson } from './files.ts'
+import { exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
@@ -720,6 +720,9 @@ export function createController(op: ControllerOptions = {}) {
     return lib.operation(() => {
       const n = String(name ?? '').trim()
       const lever = serverLever(ai, n)
+      // An unreadable configuration file stops here with its path (the inventory would read it as empty).
+      if (lever.mode === 'json') readConfigJson(lever.file)
+      else readTextStrict(leverFile(lever))
       const item = items(ai).find((i) => i.kind === 'mcp' && i.scope === 'user' && i.name === n)
       if (!item) throw USER_ERROR(t().err.serverNotFound(n, leverFile(lever)))
       if (item.inLibrary) throw USER_ERROR(t().err.serverInLibrary(baseId(item.id), cli))
