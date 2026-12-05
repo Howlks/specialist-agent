@@ -51,7 +51,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * The JSON with the indentation, line break and end of file the previous text already had (null: a new file). JSON on
  * a single line stays on a single line; any other layout follows JSON.stringify with the indentation found.
  */
-function jsonLike(before: string | null, data: unknown): string {
+export function jsonLike(before: string | null, data: unknown): string {
   const eol = before?.includes('\r\n') ? '\r\n' : '\n'
   const indent = (before && /\n([ \t]+)\S/.exec(before)?.[1]) || '  '
   const end = before === null || /\n$/.test(before) ? eol : ''

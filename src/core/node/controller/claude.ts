@@ -73,10 +73,50 @@ export function claudePaths(env: Environment) {
 // On Windows the project shows up in ~/.claude.json with forward slashes.
 const projectKey = (p: string) => p.replace(/\\/g, '/')
 
+const projectSettingsOf = (proj: string | null): Settings[] =>
+  proj ? [readJson<Settings>(join(proj, '.claude', 'settings.json'), {}), readJson<Settings>(join(proj, '.claude', 'settings.local.json'), {})] : []
+
+/** An installed Claude Code plugin as Claude Code sees it in the environment's project. */
+export interface ClaudePluginRecord {
+  id: string
+  /** The plugin folder. */
+  root: string
+  /** Of the user (or of the open project). */
+  user: boolean
+  enabled: boolean
+  /** The commit it was installed from, when known. */
+  commit?: string
+}
+
+/**
+ * The installed plugins Claude Code sees here: the user ones and the project ones of the open project (another
+ * project's are left out). A user plugin is on unless `false` in enabledPlugins (user or project settings); a project
+ * plugin only with `true`.
+ */
+export function claudePluginRecords(env: Environment): ClaudePluginRecord[] {
+  const p = claudePaths(env)
+  const proj = env.project
+  const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
+  const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
+  const inProject = Object.assign({}, ...projectSettingsOf(proj).map((s) => s.enabledPlugins || {})) as Record<string, boolean>
+  const out: ClaudePluginRecord[] = []
+  for (const [id, records] of Object.entries(installed)) {
+    for (const r of Array.isArray(records) ? records : [records]) {
+      if (!r || !r.installPath) continue
+      const user = (r.scope || 'user') === 'user'
+      if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
+      const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
+      const commit = fullCommit(r.gitCommitSha)
+      out.push({ id, root: r.installPath, user, enabled, ...(commit ? { commit } : {}) })
+    }
+  }
+  return out
+}
+
 export function createClaudeAdapter(env: Environment): Adapter {
   const p = claudePaths(env)
   const proj = env.project
-  const projectSettings = (): Settings[] => (proj ? [readJson<Settings>(join(proj, '.claude', 'settings.json'), {}), readJson<Settings>(join(proj, '.claude', 'settings.local.json'), {})] : [])
+  const projectSettings = (): Settings[] => projectSettingsOf(proj)
 
   function overrides(): Record<string, string> {
     return Object.assign({}, readJson<Settings>(p.settings, {}).skillOverrides, ...projectSettings().map((s) => s.skillOverrides || {}))
@@ -126,28 +166,7 @@ export function createClaudeAdapter(env: Environment): Adapter {
     return (entry as Record<string, unknown>) || null
   }
 
-  /**
-   * The installed plugins Claude Code sees here: the user ones and the project ones of the open project (another
-   * project's are left out). A user plugin is on unless `false` in enabledPlugins (user or project settings); a project
-   * plugin only with `true`.
-   */
-  function pluginRecords(): { id: string; root: string; user: boolean; enabled: boolean; commit?: string }[] {
-    const installed = readJson<{ plugins?: Record<string, PluginRecord | PluginRecord[]> }>(p.plugins, {}).plugins || {}
-    const enabledPlugins = readJson<Settings>(p.settings, {}).enabledPlugins || {}
-    const inProject = Object.assign({}, ...projectSettings().map((s) => s.enabledPlugins || {})) as Record<string, boolean>
-    const out: { id: string; root: string; user: boolean; enabled: boolean; commit?: string }[] = []
-    for (const [id, records] of Object.entries(installed)) {
-      for (const r of Array.isArray(records) ? records : [records]) {
-        if (!r || !r.installPath) continue
-        const user = (r.scope || 'user') === 'user'
-        if (!user && (!proj || projectKey(r.projectPath || '') !== projectKey(proj))) continue
-        const enabled = user ? enabledPlugins[id] !== false && inProject[id] !== false : inProject[id] === true || enabledPlugins[id] === true
-        const commit = fullCommit(r.gitCommitSha)
-        out.push({ id, root: r.installPath, user, enabled, ...(commit ? { commit } : {}) })
-      }
-    }
-    return out
-  }
+  const pluginRecords = () => claudePluginRecords(env)
 
   const pluginManifest = (root: string) => readJson<{ description?: string; mcpServers?: unknown; hooks?: unknown }>(join(root, '.claude-plugin', 'plugin.json'), {})
   const knownMarketplaces = () => readJson<Record<string, { installLocation?: unknown }>>(p.marketplaces, {})
@@ -210,20 +229,21 @@ export function createClaudeAdapter(env: Environment): Adapter {
   function servers(all: boolean): ServerEntry[] {
     const { json, local, disabledServers } = claudeJson()
     const on = (n: string, c: McpConfig) => !disabledServers.has(n) && !offInConfig(c)
-    const list = (servers: Record<string, McpConfig> | undefined, scope: 'user' | 'project', more: (n: string) => boolean = () => true): ServerEntry[] =>
+    const list = (servers: Record<string, McpConfig> | undefined, scope: 'user' | 'project', file: string, more: (n: string) => boolean = () => true): ServerEntry[] =>
       Object.entries(servers || {})
         .filter(([, c]) => c && typeof c === 'object')
-        .map(([name, config]) => ({ name, config, scope, enabled: on(name, config) && more(name), ...(scope === 'project' ? { launch: { cwd: proj! } } : {}) }))
-    const out = list(json.mcpServers, 'user')
+        .map(([name, config]) => ({ name, config, scope, file, enabled: on(name, config) && more(name), ...(scope === 'project' ? { launch: { cwd: proj! } } : {}) }))
+    const out = list(json.mcpServers, 'user', p.json)
     if (!all) return out
     if (proj) {
       const state = mcpJsonApproval(local)
-      out.push(...list(local?.mcpServers, 'project'), ...list(readJson<{ mcpServers?: Record<string, McpConfig> }>(join(proj, '.mcp.json'), {}).mcpServers, 'project', (n) => state(n) === 'on'))
+      const mcpJson = join(proj, '.mcp.json')
+      out.push(...list(local?.mcpServers, 'project', p.json), ...list(readJson<{ mcpServers?: Record<string, McpConfig> }>(mcpJson, {}).mcpServers, 'project', mcpJson, (n) => state(n) === 'on'))
     }
     const known = knownMarketplaces()
     for (const r of pluginRecords()) {
       for (const [name, config] of Object.entries(serversOfPlugin(r.id, r.root, pluginManifest(r.root), known))) {
-        out.push({ name, config, scope: r.user ? 'user' : 'project', plugin: { id: r.id, root: r.root }, launch: { pluginRoot: r.root }, enabled: r.enabled && !offInConfig(config) })
+        out.push({ name, config, scope: r.user ? 'user' : 'project', file: r.root, plugin: { id: r.id, root: r.root }, launch: { pluginRoot: r.root }, enabled: r.enabled && !offInConfig(config) })
       }
     }
     return out
