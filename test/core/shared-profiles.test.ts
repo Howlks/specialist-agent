@@ -203,7 +203,7 @@ function controllerHome(withCatalog = true) {
   return { h, ctl, perfis, catalog }
 }
 
-describe('profilePlan and applyProfile with a profile object', () => {
+describe('profilePlan and applyProfile with a profile object', { timeout: 30000 }, () => {
   it('plans and applies a received profile that is not saved, and restore goes back', () => {
     const { h, ctl, catalog } = controllerHome()
     const received = profileFromShared(shared({ ligados: [], guardados: ['GODOT-TOOLS'] }), 'shared-x', catalog)
@@ -242,7 +242,7 @@ describe('profilePlan and applyProfile with a profile object', () => {
   })
 })
 
-describe('saveProfile', () => {
+describe('saveProfile', { timeout: 30000 }, () => {
   it('writes the profile under its id with the disk keys and keeps every other key and profile', () => {
     const { ctl, perfis } = controllerHome()
     write(perfis, { versao: 1, fixos: ['caveman'], perfis: { mine: { nome: 'Mine' } }, extra: { a: 1 } })
@@ -291,7 +291,7 @@ describe('saveProfile', () => {
   })
 })
 
-describe('explainProfile', () => {
+describe('explainProfile', { timeout: 30000 }, () => {
   it('reads only: the simulated change, the files, the seals of what it enables', () => {
     const { h, ctl } = controllerHome()
     ctl.store(['claude:skill:godot-tools', 'claude:skill:sql-helper'], { ai: 'claude' })

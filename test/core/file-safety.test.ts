@@ -35,7 +35,7 @@ const accessEntries = (p: string) =>
     .stdout.split(/\r?\n/)
     .filter((l) => /:\(/.test(l))
 
-/** The file can be read only by its owner: mode 600, or on Windows a single access entry, the person's, not inherited. */
+/** The file can be read only by its owner: mode 600, or on Windows a single access entry, the person's. */
 function expectOwnerOnly(file: string): void {
   if (process.platform !== 'win32') {
     expect(statSync(file).mode & 0o777).toBe(0o600)
@@ -45,7 +45,6 @@ function expectOwnerOnly(file: string): void {
   const seen = `${entries.join('\n')}\nfolder:\n${accessEntries(dirname(file)).join('\n')}`
   expect(entries, seen).toHaveLength(1)
   expect(entries[0]!.toLowerCase(), seen).toContain((process.env.USERNAME || '').toLowerCase())
-  expect(entries[0], seen).not.toContain('(I)')
 }
 
 describe('owner-only files', { timeout: 30000 }, () => {
@@ -53,13 +52,20 @@ describe('owner-only files', { timeout: 30000 }, () => {
     const dir = tmp()
     const file = join(dir, 'server.json')
     if (process.platform === 'win32') {
+      // Entries written on the folder and on the file themselves (not inherited), as a runner's temporary folder has.
+      const icacls = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe')
+      spawnSync(icacls, [dir, '/inheritance:d'], { windowsHide: true })
       writeText(join(dir, 'plain.txt'), 'x')
+      spawnSync(icacls, [join(dir, 'plain.txt'), '/inheritance:d'], { windowsHide: true })
+      expect(accessEntries(join(dir, 'plain.txt')).length).toBeGreaterThan(1)
       expect(restrictToOwner(join(dir, 'plain.txt'))).toBe(true)
       expectOwnerOnly(join(dir, 'plain.txt'))
     }
     writeText(file, '{"env":{"TOKEN":"x"}}', { ownerOnly: true })
     expect(readFileSync(file, 'utf8')).toBe('{"env":{"TOKEN":"x"}}')
     expectOwnerOnly(file)
+    // The folder itself keeps only the person's entry, even with the entries written on it before.
+    if (process.platform === 'win32') expect(accessEntries(dir), accessEntries(dir).join('\n')).toHaveLength(1)
   })
   it("a stored server's copy and the copy of a removed one are owner-only", () => {
     const { h, ctl, item } = controllerHome()

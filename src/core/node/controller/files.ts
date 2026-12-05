@@ -116,6 +116,12 @@ function currentAccount(): string | null {
 }
 
 /**
+ * Well-known accounts and groups an access list may name besides the person: SYSTEM, Administrators, CREATOR OWNER,
+ * OWNER RIGHTS, Users, Power Users, Guests, Authenticated Users, INTERACTIVE, Everyone and the app package groups.
+ */
+const OTHER_PRINCIPALS = ['S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-3-4', 'S-1-5-32-545', 'S-1-5-32-547', 'S-1-5-32-546', 'S-1-5-11', 'S-1-5-4', 'S-1-1-0', 'S-1-15-2-1', 'S-1-15-2-2']
+
+/**
  * Windows: replaces the access list of a file (or a folder, with `folder`: inherited by everything created in it) with
  * full control for the current account only, with nothing inherited from above. Runs `icacls` from the system folder
  * (never from the PATH). Returns whether it worked; anywhere else, false.
@@ -125,7 +131,10 @@ export function restrictToOwner(path: string, { folder = false }: { folder?: boo
   const who = currentAccount()
   if (!who) return false
   try {
-    const r = spawnSync(system32('icacls.exe'), [path, '/inheritance:r', '/grant:r', `${who}:${folder ? '(OI)(CI)F' : 'F'}`], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
+    // The entries a new file may get written on itself (not inherited) from the process's default access list, or from
+    // a folder that has them, go too: /inheritance:r only takes out the inherited ones.
+    const others = OTHER_PRINCIPALS.filter((sid) => `*${sid}` !== who).map((sid) => `*${sid}`)
+    const r = spawnSync(system32('icacls.exe'), [path, '/inheritance:r', '/grant:r', `${who}:${folder ? '(OI)(CI)F' : 'F'}`, '/remove:g', ...others], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
     return r.status === 0
   } catch {
     return false
@@ -136,9 +145,8 @@ export function restrictToOwner(path: string, { folder = false }: { folder?: boo
 const ownerOnlyFolders = new Set<string>()
 
 /**
- * Windows: makes the folder owner-only once per process: the files in it that inherit their access from it (the ones
- * written before this rule) then keep only the person's. Access entries written on the folder itself (not inherited)
- * stay. Returns whether `icacls` worked.
+ * Windows: makes the folder owner-only once per process (one `icacls`, not one per file). Every file created in it then
+ * inherits only the person's access, and so do the files already there. Returns whether `icacls` worked.
  */
 function ownerOnlyFolder(dir: string): boolean {
   let key: string
@@ -192,10 +200,10 @@ export function writeText(file: string, text: string, { mode, expected, ownerOnl
   const m = ownerOnly ? 0o600 : (mode ?? modeOf(file))
   try {
     let fd: number
-    // Windows: the access list goes on the empty temporary, before the secret; the rename keeps it. The folder is made
-    // owner-only too, once, so the copies written before (which inherit from it) are covered as well.
-    if (ownerOnly && !withMode) {
-      ownerOnlyFolder(dirname(file))
+    // Windows: the folder is made owner-only once per process, so the temporary is born with only the person's access
+    // (and the copies written before get it too). If the folder cannot be changed, the access list goes on the empty
+    // temporary, before the secret; the rename keeps it.
+    if (ownerOnly && !withMode && !ownerOnlyFolder(dirname(file))) {
       closeSync(openSync(tmp, 'w'))
       restrictToOwner(tmp)
       fd = openSync(tmp, 'r+')
