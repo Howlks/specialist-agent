@@ -99,20 +99,41 @@ function currentAccount(): string | null {
 }
 
 /**
- * Windows: replaces the file's access list with full control for the current account only, with nothing inherited from
- * the folder. Runs `icacls` from the system folder (never from the PATH). Returns whether it worked; anywhere else, false.
+ * Windows: replaces the access list of a file (or a folder, with `folder`: inherited by everything created in it) with
+ * full control for the current account only, with nothing inherited from above. Runs `icacls` from the system folder
+ * (never from the PATH). Returns whether it worked; anywhere else, false.
  */
-export function restrictToOwner(file: string): boolean {
+export function restrictToOwner(path: string, { folder = false }: { folder?: boolean } = {}): boolean {
   if (process.platform !== 'win32') return false
   const account = currentAccount()
   if (!account) return false
   const icacls = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'icacls.exe')
   try {
-    const r = spawnSync(icacls, [file, '/inheritance:r', '/grant:r', `${account}:F`], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
+    const r = spawnSync(icacls, [path, '/inheritance:r', '/grant:r', `${account}:${folder ? '(OI)(CI)F' : 'F'}`], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
     return r.status === 0
   } catch {
     return false
   }
+}
+
+/** The folders this process already made owner-only (path and file index: a folder deleted and created again counts anew). */
+const ownerOnlyFolders = new Set<string>()
+
+/**
+ * Windows: makes the folder owner-only once per process (one `icacls`, not one per file). Every file created in it then
+ * inherits only the person's access, the files already there included. Returns whether the folder is owner-only.
+ */
+function ownerOnlyFolder(dir: string): boolean {
+  let key: string
+  try {
+    key = `${dir}|${statSync(dir).ino}`
+  } catch {
+    return false
+  }
+  if (ownerOnlyFolders.has(key)) return true
+  if (!restrictToOwner(dir, { folder: true })) return false
+  ownerOnlyFolders.add(key)
+  return true
 }
 
 /** A temporary file older than this belongs to a process that died before renaming: a write takes milliseconds. */
@@ -154,8 +175,9 @@ export function writeText(file: string, text: string, { mode, expected, ownerOnl
   const m = ownerOnly ? 0o600 : (mode ?? modeOf(file))
   try {
     let fd: number
-    if (ownerOnly && !withMode) {
-      // Windows: the access list goes on the empty file, before the secret; the rename keeps it.
+    // Windows: the folder is owner-only, so the temporary is born with only the person's access. If the folder could
+    // not be changed, the access list goes on the empty file, before the secret; the rename keeps it.
+    if (ownerOnly && !withMode && !ownerOnlyFolder(dirname(file))) {
       closeSync(openSync(tmp, 'w'))
       restrictToOwner(tmp)
       fd = openSync(tmp, 'r+')
