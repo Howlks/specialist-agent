@@ -293,6 +293,7 @@ const en = {
     settingNotStashed: (id: string) => `${id} is not among the stashed hooks and permissions. I changed nothing.`,
     settingFileMissing: (file: string) => `${file} no longer exists: the entry stays stashed. I changed nothing.`,
     stashOtherVersion: (file: string) => `${file} is from another version. I changed nothing in it.`,
+    frontmatterHooksUnread: (file: string) => `The front matter of ${file} has a "hooks" key in a YAML form I cannot read: its hooks were not listed.`,
   },
 
   // --- why an item cannot go to the library
@@ -385,8 +386,10 @@ const en = {
     off: 'off',
     matcher: (m: string) => `for ${m}`,
     goesOffWith: (item: string) => `goes off with ${item}`,
-    addsToContext: 'adds its output to the conversation',
+    addsToContext: 'can add its output to the conversation',
     broad: 'broad',
+    list: { allow: 'allow', ask: 'ask', deny: 'deny' } as Record<'allow' | 'ask' | 'deny', string>,
+    hook: (event: string) => `hook ${event}`,
   },
 
   // --- MCP connector: tools, descriptions and replies
@@ -720,6 +723,7 @@ const pt: Texts = {
     settingNotStashed: (id) => `${id} não está entre os ganchos e permissões guardados. Não mudei nada.`,
     settingFileMissing: (file) => `${file} não existe mais: a entrada continua guardada. Não mudei nada.`,
     stashOtherVersion: (file) => `${file} é de outra versão. Não mudei nada nele.`,
+    frontmatterHooksUnread: (file) => `O cabeçalho de ${file} tem uma chave "hooks" num formato de YAML que não consigo ler: os ganchos dele ficaram de fora.`,
   },
 
   reason: {
@@ -805,8 +809,10 @@ const pt: Texts = {
     off: 'desligado',
     matcher: (m) => `para ${m}`,
     goesOffWith: (item) => `desliga com ${item}`,
-    addsToContext: 'põe a saída na conversa',
+    addsToContext: 'pode pôr a saída na conversa',
     broad: 'ampla',
+    list: { allow: 'permitir', ask: 'perguntar', deny: 'negar' },
+    hook: (event) => `gancho ${event}`,
   },
 
   mcp: {

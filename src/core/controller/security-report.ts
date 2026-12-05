@@ -65,8 +65,10 @@ export interface ReportSignal {
   kind: SignalKind
   ai: Ai
   file: string
-  /** The server's name, or the hook's event, or `permissions.defaultMode`. */
+  /** The server's name, or `hook <event>`, or `permissions.defaultMode`. */
   item: string
+  /** A hook's signal: its event (the text and Markdown formats name the hook in the person's language). */
+  event?: string
   /** The field that has it (`env.API_KEY`, `args`, `url`, `command`, `headers.Authorization`) or the package. */
   field?: string
 }
@@ -116,7 +118,8 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * Replaces the home folder with `~` and each project folder with `<project>` (`<project 1>`, `<project 2>` when there
- * is more than one) wherever they appear, with either slash and in any letter case. The longest folder goes first.
+ * is more than one) wherever they appear, with either slash and in any letter case; a Windows folder also in its
+ * POSIX forms (`/c/Users/ana`, `//c/Users/ana`, `/mnt/c/Users/ana`). The longest folder goes first.
  */
 export function pathMasker(home: string, projects: readonly string[] = []): (s: string) => string {
   const word = t().report.project
@@ -126,8 +129,16 @@ export function pathMasker(home: string, projects: readonly string[] = []): (s: 
     .filter((x) => x.path.length > 1)
     .sort((a, b) => b.path.length - a.path.length)
   const rules = targets.map(({ path, label }) => {
-    const variants = [...new Set([path, path.replace(/\\/g, '/'), path.replace(/\//g, '\\'), path.replace(/\\/g, '\\\\')])]
-    return { re: new RegExp(`(?:${variants.map(escapeRegex).join('|')})(?=$|[\\\\/"'\`\\s:;,)\\]}>])`, 'gi'), label }
+    const variants = [path, path.replace(/\\/g, '/'), path.replace(/\//g, '\\'), path.replace(/\\/g, '\\\\')]
+    // A Windows folder in POSIX form: Git Bash and MSYS (`/c/Users/ana`), Claude Code's absolute rules (`//c/Users/ana`)
+    // and WSL (`/mnt/c/Users/ana`). The longer forms go first.
+    const drive = /^([a-z]):[\\/](.*)$/i.exec(path)
+    if (drive) {
+      const rest = drive[2]!.replace(/\\/g, '/')
+      variants.unshift(`/mnt/${drive[1]}/${rest}`, `//${drive[1]}/${rest}`, `/${drive[1]}/${rest}`)
+    }
+    const unique = [...new Set(variants)].sort((a, b) => b.length - a.length)
+    return { re: new RegExp(`(?:${unique.map(escapeRegex).join('|')})(?=$|[\\\\/"'\`\\s:;,)\\]}>])`, 'gi'), label }
   })
   return (s) => rules.reduce((acc, r) => acc.replace(r.re, () => r.label), String(s ?? ''))
 }
@@ -259,7 +270,7 @@ export function buildSecurityReport(input: SecurityReportInput): SecurityReport 
         ...(h.item ? { item: clean(h.item) } : {}),
         addsToContext: h.addsToContext,
       })
-      if (h.plainSecret) signals.push({ kind: 'secret', ai: 'claude', file: cleanFile(h.file), item: `hook ${h.event}`, field: h.run.type === 'http' ? 'url' : 'command' })
+      if (h.plainSecret) signals.push({ kind: 'secret', ai: 'claude', file: cleanFile(h.file), item: `hook ${h.event}`, event: h.event, field: h.run.type === 'http' ? 'url' : 'command' })
     }
     for (const p of hp.permissions) permissions.push({ list: p.list, source: p.source, rule: clean(p.rule), file: cleanFile(p.file), broad: p.list === 'allow' && isBroadAllow(p.rule) })
     for (const m of hp.modes) {
@@ -308,12 +319,12 @@ function sections(r: SecurityReport): { title: string; lines: Line[] }[] {
   const item = (i: ReportItem): Line => ({
     words: [AI_NAME[i.ai], t().kind[i.kind] || i.kind, i.name, ...(i.scope === 'project' ? [tx.inProject] : []), tx.seal[i.seal], ...(i.checkedAt ? [tx.checkedAt(i.checkedAt)] : []), findings(i.findings)],
   })
-  const signal = (s: ReportSignal): Line => ({ words: [tx.signal[s.kind], AI_NAME[s.ai], s.item, ...(s.field ? [s.field] : [])], code: s.file ? [s.file] : [] })
+  const signal = (s: ReportSignal): Line => ({ words: [tx.signal[s.kind], AI_NAME[s.ai], s.event !== undefined ? tx.hook(s.event) : s.item, ...(s.field ? [s.field] : [])], code: s.file ? [s.file] : [] })
   const hook = (h: ReportHook): Line => ({
     words: [h.event, ...(h.matcher ? [tx.matcher(h.matcher)] : []), tx.source[h.source], h.enabled ? tx.on : tx.off, ...(h.item ? [tx.goesOffWith(h.item)] : []), ...(h.addsToContext ? [tx.addsToContext] : [])],
     code: [h.target, h.file],
   })
-  const permission = (p: ReportPermission): Line => ({ words: [p.list, tx.source[p.source], ...(p.broad ? [tx.broad] : [])], code: [p.rule, p.file] })
+  const permission = (p: ReportPermission): Line => ({ words: [tx.list[p.list], tx.source[p.source], ...(p.broad ? [tx.broad] : [])], code: [p.rule, p.file] })
   return [
     { title: tx.fromCatalog(r.fromCatalog.length), lines: r.fromCatalog.map(item) },
     { title: tx.atRisk(r.atRisk.length), lines: r.atRisk.map(item) },

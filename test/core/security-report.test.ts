@@ -3,7 +3,7 @@
 // project's name, the home folder). The pure function on crafted input, then the controller on the fake home.
 import { afterEach, describe, expect, it } from 'vitest'
 import { rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import type { Catalog } from '../../src/core/types.ts'
 import type { ContextItem } from '../../src/core/controller/types.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
@@ -133,11 +133,11 @@ describe('security report: the pure function', () => {
   it('the hooks and permissions section: event, source, target and state; rules with source; bypass and broad allow flagged', () => {
     const r = buildSecurityReport(input())
     expect(r.hooks.map((h) => [h.event, h.source, h.target, h.enabled, h.addsToContext])).toEqual([
-      ['PreToolUse', 'user', '~/.claude/hooks/guard.sh', true, false],
+      ['PreToolUse', 'user', '~/.claude/hooks/guard.sh', true, true],
       ['SessionStart', 'user', 'https://hooks.example.com', true, true],
-      ['Stop', 'user', 'scanner › scan', true, false],
-      ['Stop', 'user', 'prompt', true, false],
-      ['PostToolUse', 'plugin', 'npx lint-hook', false, false],
+      ['Stop', 'user', 'scanner › scan', true, true],
+      ['Stop', 'user', 'prompt', true, true],
+      ['PostToolUse', 'plugin', 'npx lint-hook', false, true],
     ])
     expect(r.hooks[4]!.item).toBe('tools@mkt')
     expect(r.permissions.map((p) => [p.list, p.source, p.rule, p.broad, p.file])).toEqual([
@@ -184,6 +184,13 @@ describe('security report: the pure function', () => {
       expect(text).toContain('<projeto>/.mcp.json')
       expect(text.replace('“Analisado” não quer dizer “seguro”', '')).not.toMatch(/\b(safe|secure|seguro|segura)\b/i)
       expect(securityReportMarkdown(r)).toContain('## Sinais na configuração (11)')
+      // The lists and the hook signal in Portuguese: the English keys stay only in the JSON.
+      expect(text).toContain('permitir · usuário · ampla')
+      expect(text).toContain('negar · usuário')
+      expect(text).toContain('segredo em texto puro · Claude Code · gancho PreToolUse')
+      expect(text).not.toMatch(/(^|· )(allow|ask|deny) ·/m)
+      expect(text).not.toContain('hook PreToolUse')
+      expect(JSON.parse(securityReportJson(r)).permissions[0].list).toBe('allow')
     } finally {
       process.env.SPECIALIST_LANG = before
     }
@@ -204,6 +211,46 @@ describe('security report: the pure function', () => {
   it('pathMasker: either slash, any case, numbered projects, the longest folder first', () => {
     const mask = pathMasker('C:\\Users\\Ana', ['C:\\Users\\Ana\\dev\\one', 'D:/two'])
     expect(mask('C:\\Users\\Ana\\dev\\one\\.mcp.json and c:/users/ana/x and D:\\two\\y and C:\\Users\\Anabel')).toBe('<project 1>\\.mcp.json and ~/x and <project 2>\\y and C:\\Users\\Anabel')
+  })
+
+  it('pathMasker: a Windows folder in its POSIX forms (Git Bash, Claude Code rules, WSL)', () => {
+    const mask = pathMasker('C:\\Users\\Ana', ['C:\\Users\\Ana\\work\\acme'])
+    expect(mask('Read(//c/Users/ana/**)')).toBe('Read(~/**)')
+    expect(mask('/c/Users/ana/.claude/hooks/x.sh --flag')).toBe('~/.claude/hooks/x.sh --flag')
+    expect(mask('Edit(//C/users/ANA/work/acme/src/**)')).toBe('Edit(<project>/src/**)')
+    expect(mask('/mnt/c/Users/Ana/y and /c/Users/Anabel')).toBe('~/y and /c/Users/Anabel')
+  })
+
+  it('a Windows home in POSIX form in a rule and a hook command never comes out', () => {
+    const home = 'C:\\Users\\ana'
+    const settings = 'C:\\Users\\ana\\.claude\\settings.json'
+    const data = { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: '/c/Users/ana/.claude/hooks/x.sh' }] }] }, permissions: { allow: ['Read(//c/Users/ana/**)'] } }
+    const r = buildSecurityReport(
+      input({
+        home,
+        projects: [],
+        items: [],
+        servers: [],
+        hooks: { hooks: hooksFrom(data.hooks, { source: 'user', file: settings }), permissions: permissionsFrom(data, { source: 'user', file: settings }).rules, modes: [], unreadable: [] },
+      }),
+    )
+    expect(r.hooks.map((h) => h.target)).toEqual(['~/.claude/hooks/x.sh'])
+    expect(r.permissions.map((p) => [p.rule, p.file])).toEqual([['Read(~/**)', '~/.claude/settings.json']])
+    for (const out of [securityReportText(r), securityReportMarkdown(r), securityReportJson(r)]) expect(out).not.toMatch(/users[\\/]+ana|\/c\//i)
+  })
+
+  it('secrets: a word inside another word, a number or a yes/no value raises no signal', () => {
+    const r = buildSecurityReport(
+      input({
+        items: [],
+        servers: [
+          { ai: 'claude', name: 'py', file: `${HOME}/.claude.json`, config: { command: 'uvx', args: ['py-mcp==1.0', '--max-tokens', '4096', '--keyring-backend', 'os'], env: { TOKENIZERS_PARALLELISM: 'false', MAX_TOKENS: '4096' } } },
+        ],
+        hooks: { hooks: hooksFrom({ Stop: [{ hooks: [{ type: 'command', command: 'MAX_TOKENS=4096 node x.js --max-tokens 512' }] }] }, { source: 'user', file: `${HOME}/.claude/settings.json` }), permissions: [], modes: [], unreadable: [] },
+      }),
+    )
+    expect(r.signals).toEqual([])
+    expect(reportExitCode(r)).toBe(0)
   })
 
   it('launchedPackage and isUnpinned', () => {
@@ -257,5 +304,20 @@ describe('security report: the controller on the fake home', { timeout: 30000 },
     expect(cursor.hooks).toEqual([])
     expect(cursor.signals.every((s) => s.ai === 'cursor')).toBe(true)
     expect(snapshot(home.root)).toEqual(before)
+  })
+
+  it('a relative or untidy project folder is masked like the one the read resolves', () => {
+    const home = makeHome()
+    roots.push(home.root)
+    const plan = join(home.home, 'work', 'acme-plan')
+    write(join(plan, '.claude', 'settings.json'), { permissions: { allow: ['Bash'] } })
+    write(join(plan, '.claude', 'settings.local.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: `${join(plan, 'stop.sh')}` }] }] } })
+    const ctl = createController({ home: home.home, project: null, env: {}, os: 'linux', now: () => new Date(2026, 11, 5, 12), managedSettings: [join(home.root, 'none.json')] })
+    for (const given of [relative(process.cwd(), plan), join(plan, '..', 'acme-plan') + sep]) {
+      const r = ctl.securityReport({ ais: ['claude'], projects: [given], version: '3.1.0' })
+      expect(r.permissions.map((p) => [p.source, p.file])).toEqual([['project', '<project>/.claude/settings.json']])
+      expect(r.hooks.map((h) => [h.source, h.file, h.target])).toEqual([['local', '<project>/.claude/settings.local.json', expect.stringMatching(/^<project>[\\/]stop\.sh$/)]])
+      for (const out of [securityReportText(r), securityReportMarkdown(r), securityReportJson(r)]) expect(out).not.toContain('acme-plan')
+    }
   })
 })

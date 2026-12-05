@@ -1,6 +1,7 @@
 // A small YAML subset, enough for the nested `hooks` key of a skill's or subagent's front matter: block maps and lists,
-// plain and quoted text, numbers, true/false/null, "|" and ">" blocks and one-line [...] and {...}. Anchors, tags,
-// multi-document files and plain text spread over several lines are not read. Pure: also runs in a browser.
+// plain text (also over several lines) and one-line quoted text, numbers, true/false/null, "|" and ">" blocks and one-line
+// [...] and {...}. Anchors, tags, multi-document files and quoted text over several lines are not read. Pure: also runs
+// in a browser.
 
 export type YamlValue = string | number | boolean | null | YamlValue[] | { [key: string]: YamlValue }
 
@@ -123,11 +124,37 @@ function blockScalar(c: Cursor, style: string, parent: number): string {
   return style.endsWith('-') ? text : text + '\n'
 }
 
-/** The value of a key or a list item: the rest of its line, or the block below it. */
+/**
+ * The lines that continue a plain text over several lines: those below indented more than `parent`, up to the first
+ * line that is not (a blank line in between becomes a line break, a comment line ends it). Moves the cursor past them.
+ */
+function plainContinuation(c: Cursor, parent: number): string[] {
+  const out: string[] = []
+  let blanks = 0
+  let j = c.i
+  for (; j < c.lines.length; j++) {
+    const line = c.lines[j]!
+    if (!line.trim()) {
+      blanks++
+      continue
+    }
+    if (indentOf(line) <= parent || /^\s*#/.test(line)) break
+    if (blanks) out.push('\n'.repeat(blanks))
+    blanks = 0
+    out.push(stripComment(line))
+    c.i = j + 1
+  }
+  return out
+}
+
+/** The value of a key or a list item: the rest of its line, the plain text that goes on below it, or the block below it. */
 function valueAfter(c: Cursor, rest: string, parent: number): YamlValue {
   const r = rest.trim()
   if (/^[|>][-+]?(\s+#.*)?$/.test(r)) return blockScalar(c, r.replace(/\s+#.*$/, ''), parent)
-  if (r && !r.startsWith('#')) return scalar(r)
+  if (r && !r.startsWith('#')) {
+    const more = /^["'[{]/.test(r) || /\s#/.test(r) ? [] : plainContinuation(c, parent)
+    return more.length ? [r, ...more].join(' ').replace(/ ?\n ?/g, '\n') : scalar(r)
+  }
   const j = nextLine(c)
   if (j < 0) return null
   const ind = indentOf(c.lines[j]!)
@@ -189,6 +216,12 @@ export function parseYaml(text: string): YamlValue {
 
 /** The front matter of a .md file (the text between the first two `---` lines) as YAML, or null without one. */
 export function frontmatterYaml(text: string): YamlValue {
+  const m = frontmatterText(text)
+  return m !== null ? parseYaml(m) : null
+}
+
+/** The text of a .md file's front matter (between the first two `---` lines), or null without one. */
+export function frontmatterText(text: string): string | null {
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(String(text || '').replace(/^﻿/, ''))
-  return m ? parseYaml(m[1]!) : null
+  return m ? m[1]! : null
 }

@@ -2,12 +2,12 @@
 // runs with secrets masked, what turns hooks off, unreadable files left alone, and one entry stashed and restored byte
 // for byte. All on a fake home: nothing here touches the real ~/.claude or ~/.specialist-agent.
 import { afterEach, describe, expect, it } from 'vitest'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { SETTINGS_STASH_FILE } from '../../src/core/node/controller/hooks-and-permissions.ts'
-import { hookRun, hookTarget, isBroadAllow, ruleParts } from '../../src/core/controller/hooks-and-permissions.ts'
-import { maskSecrets } from '../../src/core/controller/secrets.ts'
+import { hookRun, hookTarget, hooksFrom, isBroadAllow, ruleParts } from '../../src/core/controller/hooks-and-permissions.ts'
+import { isPlainSecretEntry, isSecretName, maskSecrets } from '../../src/core/controller/secrets.ts'
 import { frontmatterYaml } from '../../src/core/controller/yaml.ts'
 import { jsonSpans, nodeAt, textChange, undoTextChange, withoutChild } from '../../src/core/controller/json-edit.ts'
 import { makeHome, skill, write } from './fake-home.ts'
@@ -87,7 +87,7 @@ describe('hooks and permissions: the read', { timeout: 30000 }, () => {
     const guard = user.find((h) => h.run.type === 'command' && h.event === 'PreToolUse')!
     expect(guard.run.command).toBe('node /opt/guard.js --api-key=*** --mode strict')
     expect(guard.run.command).not.toContain(KEY)
-    expect(guard).toMatchObject({ matcher: 'Bash', stashable: true, enabled: true, addsToContext: false, plainSecret: true, path: ['hooks', 'PreToolUse', 0, 'hooks', 0] })
+    expect(guard).toMatchObject({ matcher: 'Bash', stashable: true, enabled: true, addsToContext: true, plainSecret: true, path: ['hooks', 'PreToolUse', 0, 'hooks', 0] })
     const http = user.find((h) => h.run.type === 'http')!
     expect(http.run.url).toBe('https://hooks.example.com/pre?token=***&x=1')
     expect(http.plainSecret).toBe(true)
@@ -96,7 +96,7 @@ describe('hooks and permissions: the read', { timeout: 30000 }, () => {
       { type: 'prompt', prompt: 'Check the work.' },
       { type: 'agent', prompt: 'Review it.' },
     ])
-    // SessionStart and UserPromptSubmit add their output to the conversation: flagged, never counted.
+    // Events whose output can enter the conversation: flagged, never counted.
     expect(user.find((h) => h.event === 'SessionStart')).toMatchObject({ addsToContext: true, plainSecret: false })
 
     // project and local: only of the folder passed, stashable.
@@ -138,7 +138,8 @@ describe('hooks and permissions: the read', { timeout: 30000 }, () => {
     const on = (r: ReturnType<typeof ctl.hooksAndPermissions>) => Object.fromEntries(r.hooks.map((h) => [h.run.command, h.enabled]))
     expect(on(ctl.hooksAndPermissions())).toEqual({ audit: true, mine: true, say: false })
 
-    // In a project's settings: only that project's hooks.
+    // In a project's settings: the reader turns off only that project's hooks. Claude Code turns off the user's hooks
+    // too in a session in that project; that is a known limit of the spec (there is no per-project state yet).
     write(join(home.project, '.claude', 'settings.json'), { disableAllHooks: true, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'proj' }] }] } })
     expect(on(ctl.hooksAndPermissions({ projects: [home.project] }))).toEqual({ audit: true, mine: true, say: false, proj: false })
 
@@ -163,6 +164,17 @@ describe('hooks and permissions: the read', { timeout: 30000 }, () => {
     expect(r.unreadable[0]!.error).toContain(settings)
     expect(r.unreadable[1]!.error).toMatch(/not an object/)
     expect(r.hooks.filter((h) => h.source === 'user')).toEqual([])
+  })
+
+  it('a description wrapped over two lines does not hide the hooks after it; a hooks key the subset cannot read is listed', () => {
+    const { home, ctl } = fresh()
+    const wrapped = join(home.home, '.claude', 'skills', 'wrapped', 'SKILL.md')
+    write(wrapped, '---\nname: wrapped\ndescription: Checks the shell commands\n  before they run.\n\n  Second paragraph.\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: ./guard.sh\n---\n\nBody.\n')
+    const quoted = join(home.home, '.claude', 'skills', 'quoted', 'SKILL.md')
+    write(quoted, '---\nname: quoted\ndescription: "a quoted text\n  over two lines"\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: hidden.sh\n---\n\nBody.\n')
+    const r = ctl.hooksAndPermissions()
+    expect(r.hooks.filter((h) => h.source === 'skill').map((h) => [h.item, h.event, h.run.command])).toEqual([['claude:skill:wrapped', 'PreToolUse', './guard.sh']])
+    expect(r.unreadable).toEqual([{ file: quoted, error: expect.stringContaining(quoted) }])
   })
 
   it('no hook text enters the inventory: its totals stay the same', () => {
@@ -258,17 +270,63 @@ describe('hooks and permissions: stash and restore', { timeout: 30000 }, () => {
     expect(JSON.parse(read(settings)).hooks.PreToolUse).toEqual([{ matcher: 'Edit', hooks: [{ type: 'command', command: 'c' }] }])
   })
 
-  it('project and local entries; only of the folders passed', () => {
+  it('project and local entries; only of the folders passed; no .sa-bak copy in the project folder', () => {
     const { home, ctl } = fresh()
     const local = join(home.project, '.claude', 'settings.local.json')
+    const shared = join(home.project, '.claude', 'settings.json')
     const text = '{\n  "permissions": {\n    "allow": ["*", "Read"]\n  }\n}\n'
+    const sharedText = '{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "a" }, { "type": "command", "command": "b" } ] } ] } }\n'
     write(local, text)
+    write(shared, sharedText)
     const id = ctl.hooksAndPermissions({ projects: [home.project] }).permissions.find((p) => p.rule === '*')!.id
     expect(() => ctl.stashSetting(id)).toThrow(/Could not find/)
     ctl.stashSetting(id, { projects: [home.project] })
     expect(JSON.parse(read(local)).permissions.allow).toEqual(['Read'])
+    const hook = ctl.hooksAndPermissions({ projects: [home.project] }).hooks.find((h) => h.run.command === 'b')!.id
+    ctl.stashSetting(hook, { projects: [home.project] })
+    expect(read(shared)).not.toContain('"b"')
+    // The copy would sit next to the git-ignored personal file, outside its ignore entry: none is made.
+    expect(readdirSync(join(home.project, '.claude')).filter((f) => f.endsWith('.sa-bak'))).toEqual([])
     ctl.restoreSetting(id)
+    ctl.restoreSetting(hook)
     expect(read(local)).toBe(text)
+    expect(read(shared)).toBe(sharedText)
+    expect(readdirSync(join(home.project, '.claude')).filter((f) => f.endsWith('.sa-bak'))).toEqual([])
+  })
+
+  it('a write that fails after the note: the note goes and the file stays as it was', () => {
+    const { ctl, settings, stash } = fresh()
+    writeFileSync(settings, layout)
+    const id = idOf(ctl, (r) => r.hooks.find((h) => h.run.command === 'b'))
+    // The .sa-bak copy cannot be made (a folder holds its name): writing the settings file fails.
+    mkdirSync(settings + '.sa-bak')
+    expect(() => ctl.stashSetting(id)).toThrow()
+    expect(read(settings)).toBe(layout)
+    expect(JSON.parse(read(stash)).guardados).toEqual([])
+    expect(ctl.stashedSettings()).toEqual([])
+  })
+
+  it('a note this version cannot read, and unknown keys, survive a stash and a restore', () => {
+    const { ctl, settings, stash } = fresh()
+    writeFileSync(settings, layout)
+    const future = { id: 'hook:future:1', tipo: 'futuro', arquivo: '/x/settings.json', valor: '{}', novidade: [1, 2] }
+    write(stash, { versao: 1, guardados: [future], outraChave: { a: 1 } })
+    const id = idOf(ctl, (r) => r.hooks.find((h) => h.run.command === 'b'))
+    ctl.stashSetting(id)
+    const mid = JSON.parse(read(stash))
+    expect(mid.outraChave).toEqual({ a: 1 })
+    expect(mid.guardados).toEqual([expect.objectContaining({ id }), future])
+    // An unknown key on a note this version reads goes back as it was too.
+    mid.guardados[0].marca = 'x'
+    writeFileSync(stash, JSON.stringify(mid))
+    expect(ctl.stashedSettings().map((s) => s.id)).toEqual([id])
+    const other = idOf(ctl, (r) => r.hooks.find((h) => h.run.command === 'd'))
+    ctl.stashSetting(other)
+    expect(JSON.parse(read(stash)).guardados).toEqual([expect.objectContaining({ id, marca: 'x' }), expect.objectContaining({ id: other }), future])
+    ctl.restoreSetting(other)
+    ctl.restoreSetting(id)
+    expect(read(settings)).toBe(layout)
+    expect(JSON.parse(read(stash))).toEqual({ versao: 1, guardados: [future], outraChave: { a: 1 } })
   })
 
   it('never a managed, plugin, skill or agent entry; never an unreadable file; a stale id is not found', () => {
@@ -324,6 +382,35 @@ describe('hooks and permissions: the pure parts', () => {
     expect(maskSecrets('tool --api-key=${API_KEY} --token $TOKEN')).toBe('tool --api-key=${API_KEY} --token $TOKEN')
   })
 
+  it('secrets: a word inside another word, a number or a yes/no value is not a secret', () => {
+    const plain = 'node srv.js --max-tokens 4096 --keyring-backend os MAX_TOKENS=4096 --keyboard us TOKENIZERS_PARALLELISM=false'
+    expect(maskSecrets(plain)).toBe(plain)
+    expect(maskSecrets('TOKEN=abc123 --apiKey zz9 --keyring x --token abc')).toBe('TOKEN=*** --apiKey *** --keyring x --token ***')
+    for (const [name, value] of [
+      ['TOKENIZERS_PARALLELISM', 'false'],
+      ['MAX_TOKENS', '4096'],
+      ['KEYBOARD_LAYOUT', 'us'],
+      ['API_KEY_ROTATION', 'true'],
+      ['TOKEN_LIMIT', '2048'],
+    ])
+      expect(isPlainSecretEntry(name!, value), name).toBe(false)
+    for (const name of ['API_KEY', 'apiKey', 'api-key', 'GITHUB_TOKEN', 'TOKEN_2', 'DB_PASSWORD', 'clientSecretValue']) expect(isSecretName(name), name).toBe(true)
+    for (const name of ['MAX_TOKENS', 'TOKENIZER', 'KEYBOARD', 'keyring-backend', 'SECRETARY']) expect(isSecretName(name), name).toBe(false)
+    expect(isPlainSecretEntry('API_KEY', 'abc')).toBe(true)
+    expect(isPlainSecretEntry('MAX_TOKENS', KEY)).toBe(true)
+  })
+
+  it('every event whose output can enter the conversation is flagged; the others are not', () => {
+    for (const event of ['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'UserPromptExpansion', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PostToolBatch', 'Stop', 'SubagentStop', 'PostModelSwitch']) {
+      const [h] = hooksFrom({ [event]: [{ hooks: [{ type: 'command', command: 'x' }] }] }, { source: 'user', file: '/s.json' })
+      expect(h!.addsToContext, event).toBe(true)
+    }
+    for (const event of ['Notification', 'PreCompact', 'SessionEnd']) {
+      const [h] = hooksFrom({ [event]: [{ hooks: [{ type: 'command', command: 'x' }] }] }, { source: 'user', file: '/s.json' })
+      expect(h!.addsToContext, event).toBe(false)
+    }
+  })
+
   it('hookRun by type, hookTarget never shows arguments, broad allow rules', () => {
     expect(hookRun({ command: 'x' })).toEqual({ type: 'command', command: 'x' })
     expect(hookRun({ type: 'future' })).toEqual({ type: 'future' })
@@ -341,6 +428,8 @@ describe('hooks and permissions: the pure parts', () => {
     const y = frontmatterYaml('---\nname: a\nhooks:\n  PreToolUse:\n  - matcher: "Bash"\n    hooks:\n      - { type: command, command: "x y" }\n      - type: prompt\n        prompt: >\n          one\n          two\n---\nbody')
     expect(y).toEqual({ name: 'a', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'x y' }, { type: 'prompt', prompt: 'one two\n' }] }] } })
     expect(frontmatterYaml('no front matter')).toBeNull()
+    // Plain text over several lines: the lines below indented more go on the same text; the next key is still read.
+    expect(frontmatterYaml('---\ndescription: one\n  two\n\n  three\nlist:\n  - a\n    b\n  - 7\nhooks: {}\n---\n')).toEqual({ description: 'one two\nthree', list: ['a b', 7], hooks: {} })
   })
 
   it('json-edit: taking a child out and the change undone give the text back', () => {

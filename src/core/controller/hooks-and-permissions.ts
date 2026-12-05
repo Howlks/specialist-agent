@@ -11,8 +11,25 @@ export type HookSource = SettingsSource | 'plugin' | 'skill' | 'agent'
 export type PermissionList = 'allow' | 'ask' | 'deny'
 export const PERMISSION_LISTS: readonly PermissionList[] = ['allow', 'ask', 'deny']
 
-/** The events whose hook output Claude Code adds to the conversation. */
-export const CONTEXT_EVENTS: readonly string[] = ['SessionStart', 'UserPromptSubmit']
+/**
+ * The events whose hook output Claude Code can add to the conversation (plain output or `additionalContext`): at the
+ * start (SessionStart, SubagentStart), with the prompt (UserPromptSubmit, UserPromptExpansion), next to a tool result
+ * (PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch), at the end of a turn (Stop, SubagentStop) and after a
+ * model switch (PostModelSwitch).
+ */
+export const CONTEXT_EVENTS: readonly string[] = [
+  'SessionStart',
+  'SubagentStart',
+  'UserPromptSubmit',
+  'UserPromptExpansion',
+  'PreToolUse',
+  'PostToolUse',
+  'PostToolUseFailure',
+  'PostToolBatch',
+  'Stop',
+  'SubagentStop',
+  'PostModelSwitch',
+]
 
 /** What a hook runs, by type. Secrets are masked (`***`). */
 export interface HookRun {
@@ -46,7 +63,7 @@ export interface HookEntry {
   enabled: boolean
   /** It can be taken out of its file and put back (user, project and local settings only). */
   stashable: boolean
-  /** Its output enters the conversation (SessionStart, UserPromptSubmit): its size is only known by running it. */
+  /** Its output can enter the conversation (an event of `CONTEXT_EVENTS`): its size is only known by running it. */
   addsToContext: boolean
   /** Its command, address or headers carry a secret in plain text (the value itself is never kept). */
   plainSecret: boolean

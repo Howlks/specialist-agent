@@ -94,7 +94,7 @@ export {
   type PermissionRule,
   type SettingsSource,
 } from './core/controller/hooks-and-permissions.ts'
-export { maskSecrets, hasKeyFormat, isPlainSecretEntry, isVariableReference, SECRET_NAME, MASK } from './core/controller/secrets.ts'
+export { maskSecrets, hasKeyFormat, isPlainSecretEntry, isVariableReference, isSecretName, isPlainSetting, SECRET_NAME, MASK } from './core/controller/secrets.ts'
 export {
   buildSecurityReport,
   reportExitCode,

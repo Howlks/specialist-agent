@@ -325,26 +325,50 @@ export interface StashedSetting {
   /** SHA-256 (hex) of the file right after the stash: the same text gets back the text before, byte for byte. */
   afterHash: string
   at: string
+  /** Keys of the note this version does not know (another version of the manager wrote them): written back unchanged. */
+  extra?: Record<string, unknown>
 }
 
 export interface SettingsStash {
   version: 1
   stashed: StashedSetting[]
+  /** Notes this version cannot read (out of shape, or from another version of the manager): written back unchanged. */
+  other?: unknown[]
+  /** Top-level keys this version does not know: written back unchanged. */
+  extra?: Record<string, unknown>
 }
 
 export const SETTINGS_STASH_VERSION = 1
 
 const pathFromDisk = (v: unknown): (string | number)[] => (Array.isArray(v) ? v.filter((x): x is string | number => typeof x === 'string' || typeof x === 'number') : [])
+const NOTE_KEYS = new Set(['id', 'tipo', 'fonte', 'arquivo', 'projeto', 'caminho', 'valor', 'grupo', 'grupoInteiro', 'inicio', 'fim', 'removido', 'depois', 'em'])
+const unknownKeys = (o: Obj, known: Set<string>): Obj | undefined => {
+  const rest = Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k)))
+  return Object.keys(rest).length ? rest : undefined
+}
 
-/** null: not this format (another `versao`, or not an object). Entries out of shape are left out. */
+/**
+ * null: not this format (another `versao`, or not an object). A note out of shape goes to `other` and unknown keys to
+ * `extra`: the stash is the only copy of a removed entry, so nothing of it is dropped on the next write.
+ */
 export function settingsStashFromDisk(raw: unknown): SettingsStash | null {
   if (!isObj(raw) || raw.versao !== SETTINGS_STASH_VERSION) return null
+  // A `guardados` that is not a list cannot be written back as it was: not this format.
+  if (raw.guardados !== undefined && !Array.isArray(raw.guardados)) return null
   const stashed: StashedSetting[] = []
+  const other: unknown[] = []
   for (const g of Array.isArray(raw.guardados) ? raw.guardados : []) {
-    if (!isObj(g) || typeof g.id !== 'string' || typeof g.arquivo !== 'string' || typeof g.valor !== 'string') continue
+    if (!isObj(g) || typeof g.id !== 'string' || typeof g.arquivo !== 'string' || typeof g.valor !== 'string' || (g.tipo !== 'gancho' && g.tipo !== 'permissao')) {
+      other.push(g)
+      continue
+    }
     const source = g.fonte === 'project' || g.fonte === 'local' ? g.fonte : g.fonte === 'user' ? 'user' : null
-    if (!source || typeof g.inicio !== 'number' || typeof g.fim !== 'number' || typeof g.removido !== 'string') continue
+    if (!source || typeof g.inicio !== 'number' || typeof g.fim !== 'number' || typeof g.removido !== 'string') {
+      other.push(g)
+      continue
+    }
     stashed.push({
+      ...optional('extra', unknownKeys(g, NOTE_KEYS)),
       id: g.id,
       kind: g.tipo === 'permissao' ? 'permission' : 'hook',
       source,
@@ -359,12 +383,16 @@ export function settingsStashFromDisk(raw: unknown): SettingsStash | null {
       at: String(g.em ?? ''),
     })
   }
-  return { version: SETTINGS_STASH_VERSION, stashed }
+  const extra = unknownKeys(raw, new Set(['versao', 'guardados']))
+  return { version: SETTINGS_STASH_VERSION, stashed, ...optional('other', other.length ? other : undefined), ...optional('extra', extra) }
 }
 
 export const settingsStashToDisk = (s: SettingsStash): Obj => ({
+  ...s.extra,
   versao: SETTINGS_STASH_VERSION,
-  guardados: s.stashed.map((g) => ({
+  guardados: [
+    ...s.stashed.map((g) => ({
+    ...g.extra,
     id: g.id,
     tipo: g.kind === 'permission' ? 'permissao' : 'gancho',
     fonte: g.source,
@@ -378,6 +406,8 @@ export const settingsStashToDisk = (s: SettingsStash): Obj => ({
     fim: g.change.end,
     removido: g.change.removed,
     depois: g.afterHash,
-    em: g.at,
-  })),
+      em: g.at,
+    })),
+    ...(s.other || []),
+  ],
 })

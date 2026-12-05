@@ -17,7 +17,7 @@ import {
   shortHash,
 } from '../../controller/hooks-and-permissions.ts'
 import { type JsonNode, jsonSpans, nodeAt, textChange, undoTextChange, withoutChild } from '../../controller/json-edit.ts'
-import { frontmatterYaml } from '../../controller/yaml.ts'
+import { frontmatterText, frontmatterYaml } from '../../controller/yaml.ts'
 import { itemId } from '../../controller/types.ts'
 import { t } from '../../texts.ts'
 import type { Environment } from './adapter.ts'
@@ -174,6 +174,8 @@ export function readHooksAndPermissions(env: Environment, op: HooksReadOptions =
     if (text === null || !/^\uFEFF?---/.test(text)) return
     const fields = frontmatterYaml(text)
     if (isObj(fields) && fields.hooks !== undefined) result.hooks.push(...hooksFrom(fields.hooks, { ...from, file }))
+    // A top-level `hooks` key the YAML subset did not read: the file is listed, so no hook hides that way.
+    else if (/^hooks[ \t]*:/m.test(frontmatterText(text) ?? '')) unreadable(file, ERR().frontmatterHooksUnread(file))
   }
 
   // disableAllHooks in the managed policy: every hook off; in the user's settings: every hook that is not managed; in a
@@ -209,6 +211,13 @@ export interface SettingResult {
   /** restore: the entry was already there again, so it was not added twice. */
   exists?: boolean
 }
+
+/**
+ * The `.sa-bak` copy only for the user's settings. A project or local settings file gets none: the copy would sit in the
+ * project folder, outside its ignore entry (`settings.local.json` is the git-ignored personal file and may hold a token),
+ * where `git add .` could commit it. The stash note already keeps the text that left and the exact undo.
+ */
+const backupsFor = (source: string, file: string): Set<string> => new Set(source === 'user' ? [] : [file])
 
 /** The index of the member with that key (the last one, as JSON.parse keeps it). */
 const memberIndex = (n: JsonNode, key: string) => (n.kind === 'object' ? n.members.map((m) => m.key).lastIndexOf(key) : -1)
@@ -284,7 +293,7 @@ export function stashSetting(env: Environment, stashFile: string, id: string, op
   const stash = readStash(stashFile)
   writeStash(stashFile, { ...stash, stashed: [...stash.stashed, note] })
   try {
-    writeConfig(file, after, new Set(), { expected: before })
+    writeConfig(file, after, backupsFor(entry.source, file), { expected: before })
   } catch (e) {
     try {
       const now = readStash(stashFile)
@@ -344,7 +353,7 @@ export function restoreSetting(stashFile: string, id: string): SettingResult {
   if (text === null) throw new FileError(ERR().settingFileMissing(note.file))
   let exact = false
   let exists = false
-  const backups = new Set<string>()
+  const backups = backupsFor(note.source, note.file)
   const back = sha256(text) === note.afterHash ? undoTextChange(text, note.change) : null
   if (back !== null) {
     exact = true
@@ -361,9 +370,9 @@ export function restoreSetting(stashFile: string, id: string): SettingResult {
 }
 
 /** An entry stashed now, without its text (a hook command may carry a secret). */
-export type StashedSettingInfo = Omit<StashedSetting, 'value' | 'change' | 'group'>
+export type StashedSettingInfo = Omit<StashedSetting, 'value' | 'change' | 'group' | 'extra'>
 
-/** The entries stashed now, oldest first. */
+/** The entries stashed now, oldest first (a note this version cannot read is not listed, and stays in the file). */
 export function stashedSettings(stashFile: string): StashedSettingInfo[] {
-  return readStash(stashFile).stashed.map(({ value: _v, change: _c, group: _g, ...rest }) => rest)
+  return readStash(stashFile).stashed.map(({ value: _v, change: _c, group: _g, extra: _e, ...rest }) => rest)
 }

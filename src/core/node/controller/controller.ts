@@ -1,7 +1,7 @@
 // The context controller: joins the adapters (Claude Code, Cursor, Codex), the library and the profiles.
 // The terminal (context, library, profile) and the MCP connector (find_skills, load_skill, activate_profile) use this.
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, resolve as resolvePath } from 'node:path'
 import { currentOS } from '../../hardware.ts'
 import type { Catalog, OS } from '../../types.ts'
 import { createCatalogLinker } from '../../controller/catalog-link.ts'
@@ -990,6 +990,9 @@ export function createController(op: ControllerOptions = {}) {
   /** The security report of the AIs read (see `buildSecurityReport`). Reads only. */
   function securityReport({ ais, projects = [], version, catalogDate = null }: SecurityReportOptions): SecurityReport {
     const read = (ais ? AIS.filter((ai) => ais.includes(ai)) : AIS).filter((ai) => adapters[ai].present())
+    // The same absolute folders for the read and for the masking: a relative or untidy folder (`.`, `../x/`) would
+    // otherwise come out of the read resolved and miss the mask.
+    const folders = [...new Set(projects.map((p) => resolvePath(p)))]
     return buildSecurityReport({
       date: now().toISOString().slice(0, 10),
       version,
@@ -997,9 +1000,9 @@ export function createController(op: ControllerOptions = {}) {
       catalog: op.catalog,
       items: read.flatMap((ai) => items(ai)),
       servers: read.flatMap((ai) => (adapters[ai].allServers?.() ?? adapters[ai].servers()).map((s) => ({ ai, name: s.name, config: s.config, ...(s.file ? { file: s.file } : {}), ...(s.plugin ? { plugin: s.plugin.id } : {}) }))),
-      hooks: read.includes('claude') ? hooksAndPermissions({ projects }) : null,
+      hooks: read.includes('claude') ? hooksAndPermissions({ projects: folders }) : null,
       home,
-      projects: [...projects, ...(environment.project ? [environment.project] : [])],
+      projects: [...new Set([...folders, ...(environment.project ? [resolvePath(environment.project)] : [])])],
     })
   }
 

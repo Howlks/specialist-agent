@@ -299,7 +299,7 @@ export {
   type StashedSettingInfo,
 } from './core/node/controller/hooks-and-permissions.ts'
 export { settingsStashFromDisk, settingsStashToDisk, SETTINGS_STASH_VERSION, type SettingsStash, type StashedSetting } from './core/node/controller/store-format.ts'
-export { maskSecrets, hasKeyFormat, isPlainSecretEntry, isVariableReference, SECRET_NAME, MASK } from './core/controller/secrets.ts'
+export { maskSecrets, hasKeyFormat, isPlainSecretEntry, isVariableReference, isSecretName, isPlainSetting, SECRET_NAME, MASK } from './core/controller/secrets.ts'
 export {
   buildSecurityReport,
   reportExitCode,
