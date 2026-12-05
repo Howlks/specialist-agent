@@ -9,7 +9,7 @@ import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { type TomlInput, appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
-import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, exists, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, writeConfig, writeJson, writeText } from './files.ts'
+import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, existsStrict, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
 import { remove } from './remove.ts'
 import { MANIFEST_VERSION, manifestFromDisk, manifestToDisk } from './store-format.ts'
 
@@ -18,7 +18,8 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.i
 
 function getAt(o: unknown, key: readonly string[]): unknown {
   let x = o
-  for (const k of key) x = isObj(x) ? x[k] : undefined
+  // Own keys only: a key named `constructor` or `__proto__` is not found on every object.
+  for (const k of key) x = isObj(x) && Object.hasOwn(x, k) ? x[k] : undefined
   return x
 }
 
@@ -76,6 +77,9 @@ export class LibraryError extends Error {
 
 const empty = (): Manifest => ({ version: 1, stored: [], created: [], profiles: {} })
 
+/** What `inspect` found: a missing manifest is an empty library; an unreadable one, or one of another version, is not. */
+export type ManifestState = { state: 'missing' | 'ok'; manifest: Manifest } | { state: 'unreadable' | 'otherVersion'; manifest: null; error: string }
+
 /** The library folder and the manifest file, inside the controller's home folder. Names shared with the manager. */
 export const LIBRARY_FOLDER = 'biblioteca'
 export const MANIFEST_FILE = 'manifesto.json'
@@ -119,8 +123,10 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   }
   /** Deletes a configuration file the controller created and emptied, only if it still has the text that was read. */
   function removeCfg(f: string): void {
-    checkUnchanged(f, readTexts.get(f) ?? null)
-    remove(f)
+    withOwnerLock(f, () => {
+      checkUnchanged(f, readTexts.get(f) ?? null)
+      remove(f)
+    })
     readTexts.set(f, null)
   }
   /** The same, for JSON: keeps the indentation, line break and end of file it had when it was read. */
@@ -148,10 +154,24 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
 
   /** For changing: an unreadable manifest, or one of another version, stops with the path in the error instead of being rewritten empty. */
   function readStrict(): Manifest {
-    if (!exists(file)) return empty()
+    if (!existsStrict(file)) return empty()
     const raw = readConfigJson(file)
     if (raw.versao !== MANIFEST_VERSION) throw new FileError(t().err.manifestOtherVersion(file))
     return clean(manifestFromDisk(raw))
+  }
+
+  /** What reading the manifest finds, without taking an unreadable one as empty (a backup must not send an empty library). */
+  function inspect(): ManifestState {
+    let raw: Obj
+    try {
+      // Only a manifest that is not there (ENOENT, ENOTDIR) is an empty library; a folder above it that cannot be read is not.
+      if (!existsStrict(file)) return { state: 'missing', manifest: empty() }
+      raw = readConfigJson(file)
+    } catch (e) {
+      return { state: 'unreadable', manifest: null, error: (e as Error).message }
+    }
+    if (raw.versao !== MANIFEST_VERSION) return { state: 'otherVersion', manifest: null, error: t().err.manifestOtherVersion(file) }
+    return { state: 'ok', manifest: clean(manifestFromDisk(raw)) }
   }
   // The key order of an object (mcpServers) before the first removal: the way back leaves the file the same.
   const orderKey = (f: string, parent: readonly string[]) => `${f}#${parent.join('.')}`
@@ -193,7 +213,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         const parent = l.key.slice(0, -1)
         order = { key: orderKey(l.file, parent), current: Object.keys((getAt(data, parent) as Obj) || {}) }
         act = () => {
-          writeJson(target, value, { mode: 0o600 })
+          writeJson(target, value, { ownerOnly: true })
           removeAt(data, l.key)
           // If the configuration cannot be written (another program changed it), the library copy goes too.
           orUndo(() => writeCfgJson(l.file, data), () => remove(target))
@@ -417,7 +437,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       const data = readConfig(l.file)
       const value = getAt(data, l.key)
       if (value === undefined) throw new LibraryError(t().err.keyNotFound(l.key.join('.'), l.file))
-      writeJson(backup, value, { mode: 0o600 })
+      writeJson(backup, value, { ownerOnly: true })
       removeAt(data, l.key)
       orUndo(() => writeCfgJson(l.file, data), () => remove(backup))
       return
@@ -448,7 +468,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       for (const x of [...under].sort((a, b) => b.path.length - a.path.length)) next = removeTable(next, x.path) ?? next
       const without = removeTable(next, l.table)
       if (without === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
-      writeJson(backup, value, { mode: 0o600 })
+      writeJson(backup, value, { ownerOnly: true })
       orUndo(() => writeCfg(l.file, without), () => remove(backup))
       return
     }
@@ -545,6 +565,41 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return out
   }
 
+  /**
+   * Receives an item from a backup (already checked by the caller): first it records it in the manifest, then it copies
+   * `source` to `biblioteca/<ai>/<kind>/<name>` (`-2`, `-3` when taken), whole or not at all. A `json` copy is the server
+   * configuration, written owner-only. `instructionsInCopy` is the instructions file's path inside the copy ('' = the
+   * copy itself). If the copy fails, the record goes and the error goes up. Returns the record.
+   */
+  function importItem(g: Omit<StoredItem, 'storedPath' | 'at'>, source: string, { value, instructionsInCopy }: { value?: unknown; instructionsInCopy?: string } = {}): StoredItem {
+    const l = g.lever
+    if (l.mode !== 'file' && l.mode !== 'json') throw new LibraryError(t().err.importLever(l.mode))
+    const name = l.mode === 'json' ? safeName(g.name) + '.json' : safeName(basename(l.path))
+    const target = freePath(join(folder, g.ai, KIND_SEGMENT[g.kind], name))
+    const { instructionsFile, ...rest } = g
+    const instructions = instructionsInCopy !== undefined ? (instructionsInCopy ? join(target, instructionsInCopy) : target) : instructionsFile
+    const record: StoredItem = { ...rest, storedPath: target, ...(instructions ? { instructionsFile: instructions } : {}), at: now().toISOString() }
+    change((m) => m.stored.push(record))
+    try {
+      if (l.mode === 'json') writeJson(target, value, { ownerOnly: true })
+      else copyWhole(source, target)
+    } catch (e) {
+      change((m) => (m.stored = m.stored.filter((x) => !(x.id === record.id && x.ai === record.ai && x.at === record.at && x.storedPath === target))))
+      throw e
+    }
+    return record
+  }
+
+  /** Adds key orders (`ordens`) the manifest does not have yet; the ones it has stay. */
+  function addOrders(orders: Record<string, string[]>): void {
+    const fresh = Object.entries(orders).filter(([k]) => !read().keyOrders?.[k])
+    if (!fresh.length) return
+    change((m) => {
+      m.keyOrders = { ...m.keyOrders }
+      for (const [k, v] of fresh) if (!m.keyOrders[k]) m.keyOrders[k] = [...v]
+    })
+  }
+
   function setProfile(ai: Ai, state: ProfileState | null): void {
     change((m) => {
       if (state) m.profiles[ai] = state
@@ -566,6 +621,12 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     read,
     /** Checks that the manifest can be read and changed; otherwise stops with the path in the error. */
     check: () => void readStrict(),
+    /** The manifest as found: `missing`, `ok`, `unreadable` or `otherVersion` (with the error). Reads only. */
+    inspect,
+    /** Receives a checked item from a backup: recorded first, then copied whole. */
+    importItem: (g: Omit<StoredItem, 'storedPath' | 'at'>, source: string, options?: { value?: unknown; instructionsInCopy?: string }) => operation(() => importItem(g, source, options)),
+    /** Adds key orders the manifest does not have yet. */
+    addOrders: (orders: Record<string, string[]>) => operation(() => addOrders(orders)),
     operation,
     store: (item: ContextItem) => operation(() => store(item)),
     unstore: (g: StoredItem) => operation(() => unstore(g)),

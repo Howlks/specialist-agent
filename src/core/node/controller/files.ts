@@ -1,5 +1,7 @@
 // Controller files: JSON and text written atomically and durably, moving without deleting and listing folders.
-import { chmodSync, closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { t } from '../../texts.ts'
 import { copyTree, fsyncFolder } from './copy.ts'
@@ -78,6 +80,85 @@ export interface WriteOptions {
   mode?: number
   /** The text the file had when it was read (null: it did not exist). If it is no longer that, nothing is written. */
   expected?: string | null
+  /**
+   * Only the person reads it (a server configuration may carry a secret): mode 600 and, on Windows, where the mode does
+   * nothing, an access list with only their account, set on the empty temporary before the content goes in.
+   */
+  ownerOnly?: boolean
+}
+
+const system32 = (exe: string) => join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', exe)
+
+/** The account that runs this process, read once. */
+let account: string | null | undefined
+
+/**
+ * The account that runs this process, as `icacls` takes it: its SID (`*S-1-5-...`, from `whoami /user`), which does
+ * not depend on how the name or the domain is written; without it, `DOMAIN\user`.
+ */
+function currentAccount(): string | null {
+  if (account !== undefined) return account
+  try {
+    const out = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, timeout: 15_000 }).stdout || ''
+    const sid = /S-1-[0-9-]+/.exec(out)?.[0]
+    if (sid) return (account = `*${sid}`)
+  } catch {
+    // no whoami: the name below
+  }
+  try {
+    const user = userInfo().username
+    const domain = process.env.USERDOMAIN
+    account = user ? (domain ? `${domain}\\${user}` : user) : null
+  } catch {
+    account = null
+  }
+  return account
+}
+
+/**
+ * Well-known accounts and groups an access list may name besides the person: SYSTEM, Administrators, CREATOR OWNER,
+ * OWNER RIGHTS, Users, Power Users, Guests, Authenticated Users, INTERACTIVE, Everyone and the app package groups.
+ */
+const OTHER_PRINCIPALS = ['S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-3-4', 'S-1-5-32-545', 'S-1-5-32-547', 'S-1-5-32-546', 'S-1-5-11', 'S-1-5-4', 'S-1-1-0', 'S-1-15-2-1', 'S-1-15-2-2']
+
+/**
+ * Windows: replaces the access list of a file (or a folder, with `folder`: inherited by everything created in it) with
+ * full control for the current account only, with nothing inherited from above. Runs `icacls` from the system folder
+ * (never from the PATH). Returns whether it worked; anywhere else, false.
+ */
+export function restrictToOwner(path: string, { folder = false }: { folder?: boolean } = {}): boolean {
+  if (process.platform !== 'win32') return false
+  const who = currentAccount()
+  if (!who) return false
+  try {
+    // The entries a new file may get written on itself (not inherited) from the process's default access list, or from
+    // a folder that has them, go too: /inheritance:r only takes out the inherited ones.
+    const others = OTHER_PRINCIPALS.filter((sid) => `*${sid}` !== who).map((sid) => `*${sid}`)
+    const r = spawnSync(system32('icacls.exe'), [path, '/inheritance:r', '/grant:r', `${who}:${folder ? '(OI)(CI)F' : 'F'}`, '/remove:g', ...others], { stdio: 'ignore', windowsHide: true, timeout: 15_000 })
+    return r.status === 0
+  } catch {
+    return false
+  }
+}
+
+/** The folders this process already made owner-only (path and file index: a folder deleted and created again counts anew). */
+const ownerOnlyFolders = new Set<string>()
+
+/**
+ * Windows: makes the folder owner-only once per process (one `icacls`, not one per file). Every file created in it then
+ * inherits only the person's access, and so do the files already there. Returns whether `icacls` worked.
+ */
+function ownerOnlyFolder(dir: string): boolean {
+  let key: string
+  try {
+    key = `${dir}|${statSync(dir).ino}`
+  } catch {
+    return false
+  }
+  if (ownerOnlyFolders.has(key)) return true
+  if (!restrictToOwner(dir, { folder: true })) return false
+  ownerOnlyFolders.add(key)
+  return true
 }
 
 /** A temporary file older than this belongs to a process that died before renaming: a write takes milliseconds. */
@@ -109,16 +190,27 @@ function cleanTemporaries(file: string): void {
  * even on a power cut. On Mac and Linux the folder goes to the disk after the rename too, so the rename itself
  * survives a power cut. Keeps the file's mode (or uses the one asked). If writing fails, the temporary file goes. A
  * temporary left by a dead process goes on the file's next write. With `expected`, it checks right before the rename
- * that the file still has the text that was read (`ChangedMeanwhileError` if not).
+ * that the file still has the text that was read (`ChangedMeanwhileError` if not). With `ownerOnly`, only the person
+ * can read it (see `WriteOptions`); on Windows, if `icacls` fails, the file keeps the folder's permissions.
  */
-export function writeText(file: string, text: string, { mode, expected }: WriteOptions = {}): void {
+export function writeText(file: string, text: string, { mode, expected, ownerOnly = false }: WriteOptions = {}): void {
   mkdirSync(dirname(file), { recursive: true })
   cleanTemporaries(file)
   const tmp = `${file}.${process.pid}.sa-tmp`
-  const m = mode ?? modeOf(file)
+  const m = ownerOnly ? 0o600 : (mode ?? modeOf(file))
   try {
-    // The mode holds from creation: a file with a secret is never open to others, not even for an instant.
-    const fd = openSync(tmp, 'w', m !== null && withMode ? m : 0o666)
+    let fd: number
+    // Windows: the folder is made owner-only once per process, so the temporary is born with only the person's access
+    // (and the copies written before get it too). If the folder cannot be changed, the access list goes on the empty
+    // temporary, before the secret; the rename keeps it.
+    if (ownerOnly && !withMode && !ownerOnlyFolder(dirname(file))) {
+      closeSync(openSync(tmp, 'w'))
+      restrictToOwner(tmp)
+      fd = openSync(tmp, 'r+')
+    } else {
+      // The mode holds from creation: a file with a secret is never open to others, not even for an instant.
+      fd = openSync(tmp, 'w', m !== null && withMode ? m : 0o666)
+    }
     try {
       writeFileSync(fd, text)
       // The text goes to the disk before the rename: on a power cut, the new file does not show up empty.
@@ -149,17 +241,87 @@ export type OperationBackups = Set<string>
  * copy. With `expected` (the text that was read), a file another program rewrote in the meantime is not touched.
  */
 export function writeConfig(file: string, text: string, backups: OperationBackups, { expected }: Pick<WriteOptions, 'expected'> = {}): void {
-  if (expected !== undefined) checkUnchanged(file, expected)
-  if (!backups.has(file)) {
-    backups.add(file)
-    const mode = modeOf(file)
-    if (mode !== null) {
-      const bak = file + '.sa-bak'
-      copyFileSync(file, bak)
-      if (withMode) chmodSync(bak, mode)
+  withOwnerLock(file, () => {
+    if (expected !== undefined) checkUnchanged(file, expected)
+    if (!backups.has(file)) {
+      backups.add(file)
+      const mode = modeOf(file)
+      if (mode !== null) {
+        const bak = file + '.sa-bak'
+        copyFileSync(file, bak)
+        if (withMode) chmodSync(bak, mode)
+      }
+    }
+    writeText(file, text, { expected })
+  })
+}
+
+/** Claude Code's lock on a file it saves: a `<file>.lock` folder (proper-lockfile), refreshed while held. */
+export const OWNER_LOCK_STALE_MS = 10_000
+/** How long a write waits for the lock before giving up without writing. */
+export const OWNER_LOCK_WAIT_MS = 2_000
+
+/** Files another program saves under a `<file>.lock` folder: Claude Code's `.claude.json`. */
+const savedUnderLock = (file: string) => basename(file) === '.claude.json'
+
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+/** The file is being saved by its program (Claude Code holds its lock). Nothing was written. */
+export class FileBusyError extends FileError {
+  constructor(file: string) {
+    super(t().err.fileBusy(file))
+    this.name = 'FileBusyError'
+  }
+}
+
+/**
+ * Runs `fn` holding the lock the file's own program uses when it saves it (Claude Code: `~/.claude.json.lock`, a folder
+ * created with mkdir). Claude Code reads the file, applies its change and writes it while holding that lock, so with it
+ * held neither write lands in the middle of the other. A lock younger than 10 seconds is waited for, up to `wait`, then
+ * `FileBusyError`; an older one belongs to a process that died and is taken over. Other files run `fn` directly.
+ */
+export function withOwnerLock<T>(file: string, fn: () => T, { wait = OWNER_LOCK_WAIT_MS }: { wait?: number } = {}): T {
+  if (!savedUnderLock(file)) return fn()
+  const lock = `${file}.lock`
+  const until = Date.now() + wait
+  for (;;) {
+    try {
+      mkdirSync(lock)
+      break
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      // The file's folder does not exist yet: no program saves there.
+      if (code === 'ENOENT') return fn()
+      if (code !== 'EEXIST') throw e
+    }
+    let age: number | null = null
+    try {
+      age = Date.now() - statSync(lock).mtimeMs
+    } catch {
+      // released in the meantime: try again at once
+      if (Date.now() >= until) throw new FileBusyError(file)
+      continue
+    }
+    if (age > OWNER_LOCK_STALE_MS) {
+      try {
+        rmdirSync(lock)
+        continue
+      } catch {
+        // another process took it over first, or it is not empty: wait like a held lock
+      }
+    }
+    if (Date.now() >= until) throw new FileBusyError(file)
+    pause(50)
+  }
+  try {
+    return fn()
+  } finally {
+    try {
+      rmdirSync(lock)
+    } catch {
+      // already gone
     }
   }
-  writeText(file, text, { expected })
 }
 
 export const writeJson = (file: string, data: unknown, options?: WriteOptions) => writeText(file, JSON.stringify(data, null, 2) + '\n', options)
@@ -191,6 +353,22 @@ export function exists(p: string): boolean {
     return true
   } catch {
     return false
+  }
+}
+
+/**
+ * Whether the path exists, for a decision that must not take an unreadable path as absent (a backup of it would carry
+ * nothing). Only ENOENT and ENOTDIR count as absent; any other error (EACCES, EPERM on a folder above) stops with the
+ * path in the error.
+ */
+export function existsStrict(p: string): boolean {
+  try {
+    lstatSync(p)
+    return true
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false
+    throw new FileError(t().err.cannotRead(p, code || (e as Error).message))
   }
 }
 
@@ -332,6 +510,31 @@ export function move(from: string, to: string, ops: MoveOps = {}): void {
     else remove(from)
   } catch (e) {
     throw new SourceLeftError(from, to, (e as NodeJS.ErrnoException).code || (e as Error).message)
+  }
+}
+
+/**
+ * Copies a file or folder to a target that does not exist, whole or not at all: the copy goes to a hidden
+ * `.<name>.<pid>.<n>.sa-movendo` next to the target, to the disk (`fsync`), and is renamed to the target when complete.
+ * If the copy fails, the partial copy goes and the error goes up. The source stays as it is.
+ */
+export function copyWhole(from: string, to: string): void {
+  if (exists(to)) throw new Error(t().err.alreadyExists(to))
+  mkdirSync(dirname(to), { recursive: true })
+  cleanPartialCopies(to)
+  const partial = join(dirname(to), `.${basename(to)}.${process.pid}.${++partialCopies}.sa-movendo`)
+  try {
+    copyTree(from, partial, { fsync: true })
+    if (exists(to)) throw new Error(t().err.alreadyExists(to))
+    renameSync(partial, to)
+  } catch (e) {
+    remove(partial)
+    throw e
+  }
+  try {
+    fsyncFolder(dirname(to))
+  } catch {
+    // The copy is already whole under its name: a folder that cannot be flushed does not undo it.
   }
 }
 

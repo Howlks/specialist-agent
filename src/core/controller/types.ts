@@ -158,6 +158,11 @@ export interface Profile {
   /** Ids or names that always / never belong. */
   include: string[]
   exclude: string[]
+  /**
+   * Connector name to the tools the profile keeps on (`ferramentas` on disk), with the names the connector announces.
+   * Read and kept; this controller does not filter a connector's tools by it.
+   */
+  tools?: Record<string, string[]>
 }
 
 /** perfis.json: the person's profiles (over the defaults) and what always stays on. */
@@ -165,6 +170,8 @@ export interface ProfilesConfig {
   version: 1
   pinned: string[]
   profiles: Record<string, Partial<Profile>>
+  /** The always-on limit per AI, in tokens (`orcamento` on disk): a whole number greater than 0. */
+  budget?: Partial<Record<Ai, number>>
 }
 
 /** The id of an item, with the contract segments for the kind and the project scope. */

@@ -99,6 +99,17 @@ const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 /** A valid profile id: lowercase letters, digits and hyphens, starting with a letter or digit, up to 32 characters. */
 export const isProfileId = (id: unknown): id is string => typeof id === 'string' && PROFILE_ID.test(id)
 
+/**
+ * A profile's tools per connector, keeping only the usable entries: a connector name with a non-empty list of strings.
+ * Anything else counts as absent (undefined).
+ */
+export function cleanTools(v: unknown): Record<string, string[]> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const entries = Object.entries(v).filter(([k, list]) => k && Array.isArray(list) && list.length > 0 && list.every((x) => typeof x === 'string'))
+  // fromEntries defines own keys: a "__proto__" connector name stays a plain key.
+  return entries.length ? Object.fromEntries(entries.map(([k, list]) => [k, [...(list as string[])]])) : undefined
+}
+
 /** Merges the defaults with the person's profiles (theirs wins, field by field). */
 export function mergeProfiles(defaults: readonly Profile[], config: Partial<ProfilesConfig> | null | undefined): Profile[] {
   const out = new Map(defaults.map((p) => [p.id, { ...p }]))
@@ -106,6 +117,7 @@ export function mergeProfiles(defaults: readonly Profile[], config: Partial<Prof
     if (!PROFILE_ID.test(id) || !p || typeof p !== 'object') continue
     const current = out.get(id)
     const arr = (v: unknown, fallback: string[]) => (Array.isArray(v) ? v.map(String) : fallback)
+    const tools = cleanTools(p.tools) ?? current?.tools
     out.set(id, {
       id,
       name: typeof p.name === 'string' ? p.name : current?.name || id,
@@ -115,6 +127,7 @@ export function mergeProfiles(defaults: readonly Profile[], config: Partial<Prof
       catalogItems: arr(p.catalogItems, current?.catalogItems || []),
       include: arr(p.include, current?.include || []),
       exclude: arr(p.exclude, current?.exclude || []),
+      ...(tools ? { tools } : {}),
     })
   }
   return [...out.values()]
