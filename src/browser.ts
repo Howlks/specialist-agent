@@ -1,0 +1,54 @@
+// specialist-context/browser: the pure parts of the library, for a page or any program without Node (the site's
+// profile showcase, a preview before a confirmation). Nothing here imports node:* nor reads a disk; without `process`,
+// the language comes from the Intl locale. Everything here is also exported by the main entry.
+
+// --- types
+export { AIS, AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, itemId, type Ai, type ItemKind, type Scope, type Lever, type ContextItem, type Profile, type ProfilesConfig } from './core/controller/types.ts'
+export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck } from './core/types.ts'
+
+// --- profiles
+export {
+  defaultProfiles,
+  mergeProfiles,
+  findProfile,
+  matches,
+  suggestProfile,
+  confidentProfile,
+  profileScore,
+  isProfileId,
+  PROFILE_ALIASES,
+  DEFAULT_PROFILE_IDS,
+  RESERVED_PROFILE_IDS,
+  type ProfileCandidate,
+} from './core/controller/profiles.ts'
+
+// --- sharing, previewing and explaining a profile
+export {
+  sharedFromProfile,
+  sharedSides,
+  profileFromShared,
+  withDependencies,
+  freeProfileId,
+  catalogLookup,
+  itemSeal,
+  isAdvancedItem,
+  itemTokens,
+  catalogWeight,
+  sealCounts,
+  SEALS,
+  PROFILE_ID_MAX,
+  type SharedProfile,
+  type Seal,
+  type Weight,
+} from './core/controller/share.ts'
+export { profilePreview, type ProfilePreview, type PreviewItem } from './core/controller/showcase.ts'
+export { filesThatChange, enabledSecurity, type EnabledSecurity } from './core/controller/explain.ts'
+
+// --- the catalog link, ranking and token estimates
+export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
+export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'
+export { estimateTokens, formatTokens, CHARS_PER_TOKEN } from './core/controller/tokens.ts'
+
+// --- texts and language
+export { t, type Texts } from './core/texts.ts'
+export { language, type Language } from './core/language.ts'

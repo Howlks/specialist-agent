@@ -61,6 +61,15 @@ const BASE: Record<string, Base> = {
 /** English names that also find a default profile whose id is in Portuguese. A profile with that very id wins. */
 export const PROFILE_ALIASES: Record<string, string> = { data: 'dados', games: 'jogos', reverse: 'reversa' }
 
+/** The default profile ids, in their fixed order (the catalog themes may reorder `defaultProfiles`). */
+export const DEFAULT_PROFILE_IDS: readonly string[] = Object.freeze(Object.keys(BASE))
+
+/**
+ * Words a profile id can never be: the `profile` actions (`pin`, `unpin`, and the manager's `export` and `import`) and
+ * the manager's hidden Portuguese names of the first two.
+ */
+export const RESERVED_PROFILE_IDS: readonly string[] = Object.freeze(['pin', 'unpin', 'export', 'import', 'fixar', 'soltar'])
+
 const list = (s: string) => s.split(/\s+/).filter(Boolean)
 
 /** The default profiles, in the order of the catalog themes, with the items of each theme's packs. */
@@ -86,6 +95,9 @@ export function defaultProfiles(catalog?: Catalog | null): Profile[] {
 }
 
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+/** A valid profile id: lowercase letters, digits and hyphens, starting with a letter or digit, up to 32 characters. */
+export const isProfileId = (id: unknown): id is string => typeof id === 'string' && PROFILE_ID.test(id)
 
 /** Merges the defaults with the person's profiles (theirs wins, field by field). */
 export function mergeProfiles(defaults: readonly Profile[], config: Partial<ProfilesConfig> | null | undefined): Profile[] {
@@ -122,8 +134,9 @@ export interface ProfileCandidate {
   catalogId?: string
 }
 
+/** In `include` or `exclude`: by the controller id, the name or the catalog id, without case. */
 const listed = (names: readonly string[], item: ProfileCandidate) => {
-  const targets = [item.id.toLowerCase(), item.name.toLowerCase()]
+  const targets = [item.id.toLowerCase(), item.name.toLowerCase(), ...(item.catalogId ? [item.catalogId.toLowerCase()] : [])]
   return names.some((x) => targets.includes(String(x).toLowerCase()))
 }
 

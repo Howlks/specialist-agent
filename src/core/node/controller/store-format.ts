@@ -182,6 +182,24 @@ export function profilesConfigFromDisk(raw: unknown): ProfilesConfig {
 /** The disk perfis.json with a new pinned list; everything else the file had stays as it was. */
 export const withPinned = (raw: unknown, pinned: readonly string[]): Obj => ({ ...(isObj(raw) ? raw : {}), versao: 1, fixos: [...pinned] })
 
+/** A profile as written in `perfis.<id>` (the id is the key). */
+export const profileToDisk = (p: Profile): Obj => ({
+  nome: p.name,
+  descricao: p.description,
+  palavras: [...p.keywords],
+  categorias: [...p.categories],
+  itensCatalogo: [...p.catalogItems],
+  incluir: [...p.include],
+  excluir: [...p.exclude],
+})
+
+/** The disk perfis.json with the profile written under its id; every other key and profile stays as it was. */
+export function withProfile(raw: unknown, profile: Profile): Obj {
+  const c = isObj(raw) ? raw : {}
+  const profiles = isObj(c.perfis) ? c.perfis : {}
+  return { ...c, versao: 1, perfis: { ...profiles, [profile.id]: profileToDisk(profile) } }
+}
+
 // --- controlador.json (automatic mode)
 
 export interface AutoState {
