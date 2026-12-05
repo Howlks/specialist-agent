@@ -431,9 +431,11 @@ describe('context and recommendations', { timeout: 30000 }, () => {
     const server = join(home.root, 'server.mjs')
     write(server, FAKE_SERVER)
     write(join(home.home, '.claude.json'), { mcpServers: { fake: { command: process.execPath, args: [server] } } })
-    const measurements = await ctl.measure(['claude'])
+    const measurements = await ctl.measure(['claude'], { listSkipped: true })
     // The project's .mcp.json server is not approved yet: it is not started.
     expect(measurements).toEqual([{ name: 'fake', tools: 2 }, { name: 'shared', skipped: 'off' }])
+    // Without listSkipped, only what was measured comes back (as before).
+    expect(await ctl.measure(['claude'])).toEqual([{ name: 'fake', tools: 2 }])
     const fake = ctl.items('claude').find((i) => i.id === 'claude:mcp:fake')!
     expect(fake.estimated).toBe(false)
     expect(fake.tools).toEqual(['one', 'two'])

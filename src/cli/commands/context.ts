@@ -64,13 +64,17 @@ export async function context(ctl: Controller, flags: Flags): Promise<number> {
   }
   if (flags.measure) {
     say(c.dim(`  ${x.measuring}`))
-    const results = await ctl.measure(ais)
+    const results = await ctl.measure(ais, { listSkipped: true })
     const label = (m: { name: string; plugin?: string }) => (m.plugin ? `${m.plugin} › ${m.name}` : m.name)
     for (const m of results) if (!m.skipped) say(m.error ? c.yellow(`    ${label(m)}: ${m.error}`) : `    ${label(m)}: ${x.tools(m.tools ?? 0)}`)
-    const off = [...new Set(results.filter((m) => m.skipped === 'off').map(label))]
-    const remote = [...new Set(results.filter((m) => m.skipped === 'remote').map(label))]
-    if (off.length) say(c.dim(`    ${x.skippedOff(off.join(', '))}`))
-    if (remote.length) say(c.dim(`    ${x.skippedRemote(remote.join(', '))}`))
+    // The same name in two AIs is listed once per reason.
+    const skipped = (why: 'off' | 'remote' | 'untrusted') => [...new Set(results.filter((m) => m.skipped === why).map(label))].join(', ')
+    const lines = [
+      [skipped('off'), x.skippedOff],
+      [skipped('remote'), x.skippedRemote],
+      [skipped('untrusted'), x.skippedUntrusted],
+    ] as const
+    for (const [names, text] of lines) if (names) say(c.dim(`    ${text(names)}`))
   }
   const summaries = ctl.context(ais)
   say()

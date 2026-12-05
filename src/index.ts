@@ -19,6 +19,7 @@ export {
   type AutoResult,
   type Match,
   type StoreOptions,
+  type MeasureRunOptions,
 } from './core/node/controller/controller.ts'
 
 // --- types shared by every part
@@ -55,6 +56,9 @@ export {
   mcpItemsFromJson,
   routerIn,
   offInConfig,
+  measurementKey,
+  withPluginRoot,
+  type Launch,
   type ServerEntry,
   type Adapter,
   type Environment,
@@ -136,6 +140,7 @@ export {
   measureAll,
   readMeasurements,
   MEASUREMENTS_FILE,
+  MEASURE_CONCURRENCY,
   type MeasureOptions,
   type MeasureTarget,
   type MeasureResult,

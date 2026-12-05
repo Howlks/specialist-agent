@@ -39,6 +39,8 @@ describe('library API', { timeout: 120000 }, () => {
       'measureAll',
       'inspectServer',
       'offInConfig',
+      'measurementKey',
+      'withPluginRoot',
       'tomlValue',
       'routerSkill',
       'routerRule',

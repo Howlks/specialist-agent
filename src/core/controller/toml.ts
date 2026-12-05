@@ -195,13 +195,24 @@ export function appendTable(text: string, path: readonly string[], values: Recor
   return (base ? base + eol + eol : '') + lines.join(eol) + eol
 }
 
-/** Removes the whole table (header and keys, up to the next header). Returns null if it does not exist. */
+/**
+ * Removes the whole table (header and keys, up to the next header). Comment lines right above the next header belong
+ * to it (`# blender for 3D` over `[mcp_servers.blender]`) and stay. Returns null if the table does not exist.
+ */
 export function removeTable(text: string, path: readonly string[]): string | null {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const lines = text.split(/\r?\n/)
   const r = range(lines, path)
   if (!r) return null
-  lines.splice(r[0], r[1] - r[0])
+  let end = r[1]
+  if (end < lines.length) {
+    // Back over the comments and blank lines above the next header; the first comment of that run starts what stays.
+    let top = end
+    while (top > r[0] + 1 && (!lines[top - 1]!.trim() || lines[top - 1]!.trim().startsWith('#'))) top--
+    const comment = lines.slice(top, end).findIndex((l) => l.trim().startsWith('#'))
+    if (comment >= 0) end = top + comment
+  }
+  lines.splice(r[0], end - r[0])
   return lines.join(eol).replace(/(\r?\n){3,}$/, eol)
 }
 

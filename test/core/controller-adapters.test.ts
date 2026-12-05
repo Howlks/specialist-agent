@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { createClaudeAdapter } from '../../src/core/node/controller/claude.ts'
 import { createCodexAdapter } from '../../src/core/node/controller/codex.ts'
 import { createCursorAdapter, ruleCost } from '../../src/core/node/controller/cursor.ts'
-import { fingerprint, type Measurements } from '../../src/core/node/controller/adapter.ts'
+import { fingerprint, measurementKey, type Measurements } from '../../src/core/node/controller/adapter.ts'
 import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../src/core/controller/tokens.ts'
 import { makeHome, skill, write } from './fake-home.ts'
 import { pluginServers } from '../../src/core/node/controller/plugin-servers.ts'
@@ -368,7 +368,7 @@ describe('MCP servers a Claude Code plugin declares', { timeout: 30000 }, () => 
     write(join(root, '.mcp.json'), { mcpServers: { m: config } })
     write(join(root, '.claude-plugin', 'plugin.json'), { name: 'measured' })
     write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'measured@mkt': [{ scope: 'user', installPath: root }], 'vid@mkt': [{ scope: 'user', installPath: join(home.cache, 'vid') }] } })
-    const items = byId(createClaudeAdapter({ home: home.home, project: null, env: {}, os: 'linux' }).inventory({ [fingerprint(config)]: { tools, at: '2026-11-09' } }))
+    const items = byId(createClaudeAdapter({ home: home.home, project: null, env: {}, os: 'linux' }).inventory({ [measurementKey(config, { pluginRoot: root })]: { tools, at: '2026-11-09' } }))
     expect(items['claude:plugin:measured@mkt']!.estimated).toBeFalsy()
     expect(items['claude:plugin:vid@mkt']!.estimated).toBeFalsy()
   })

@@ -10,7 +10,7 @@ import { confidentProfile, defaultProfiles, findProfile, matches, mergeProfiles,
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
-import { type Adapter, type Env, type Environment, type McpConfig, fingerprint, isProtected } from './adapter.ts'
+import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
 import { exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LibraryError, createLibrary } from './library.ts'
@@ -99,6 +99,20 @@ export interface StoreOptions {
   simulate?: boolean
   /** Moves only the items: the router and the connector are neither created nor removed (a window that turns single items on and off). */
   noRouter?: boolean
+}
+
+/** Options of `measure`. */
+export interface MeasureRunOptions {
+  /** Also return the servers not started (`skipped`: off, remote, untrusted). */
+  listSkipped?: boolean
+  /**
+   * Also start the servers of the project's own files that the person never approved (Cursor's `.cursor/mcp.json`, the
+   * `.codex/config.toml` of a project Codex does not trust). Pass it only after showing their commands and getting a yes.
+   */
+  trustProject?: boolean
+  /** Replaces the real measurement (tests). */
+  measure?: NonNullable<Parameters<typeof measureAll>[2]>['measure']
+  now?: () => Date
 }
 
 /** What an item costs when on, in every conversation. */
@@ -690,13 +704,19 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * Registers a server of the person's in the AI's user configuration (the manager's install step). Writes only that
-   * key, creating the file and folder when missing, and does not record it in `created`. A key that already exists is
-   * not touched (`exists`), nor a server of that AI with the same name in the library (`stored`).
+   * key, creating the file when missing, and does not record it in `created`. A key that already exists is not touched
+   * (`exists`), nor a server of that AI with the same name in the library (`stored`). Refuses an AI that is not on
+   * this computer, the controller's own connector name and a configuration without a `command` or `url`.
    */
   function register(ai: Ai, name: string, config: McpConfig): { status: 'created' | 'exists' | 'stored'; file: string } {
     const n = String(name ?? '').trim()
     if (!n || /[\u0000-\u001f]/.test(n)) throw USER_ERROR(t().err.invalidServerName(String(name)))
-    if (!config || typeof config !== 'object' || (typeof config.command !== 'string' && typeof config.url !== 'string')) throw USER_ERROR(t().err.invalidServer(n))
+    // The controller's own connector is created by the router, recorded in the manifest and removed with it.
+    if (n === SERVER_NAME) throw USER_ERROR(t().err.reservedServerName(n))
+    const filled = (v: unknown) => typeof v === 'string' && v.trim() !== ''
+    if (!config || typeof config !== 'object' || (!filled(config.command) && !filled(config.url))) throw USER_ERROR(t().err.invalidServer(n))
+    // An AI that is not on this computer: creating its folder would make it count as present.
+    if (!adapters[ai].present()) throw USER_ERROR(t().err.aiNotFound(AI_NAME[ai], adapters[ai].folder))
     const lever = serverLever(ai, n)
     const file = leverFile(lever)
     return lib.operation(() => {
@@ -735,28 +755,46 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * Measures every local server the AIs load: the user's, the open project's and the plugins'. Never starts the
-   * controller's own connector, a server the person turned off or a remote one: those come back as `skipped`. The same
-   * configuration in two places is started once.
+   * controller's own connector (nor the manager's), a server the person turned off, a remote one, or one that comes
+   * from the project's own files without the person's approval (Cursor's `.cursor/mcp.json`, the `.codex/config.toml`
+   * of a project Codex does not trust) unless `trustProject`. Those come back as `skipped` only with `listSkipped`. A
+   * server started the same way in two places is started once; the others come back with `sameAs` and its answer.
    */
-  async function measure(ais: readonly Ai[] = present(), options?: Parameters<typeof measureAll>[2]): Promise<MeasureResult[]> {
+  async function measure(ais: readonly Ai[] = present(), options: MeasureRunOptions = {}): Promise<MeasureResult[]> {
+    const { listSkipped = false, trustProject = false, ...run } = options
     const targets: MeasureTarget[] = []
+    const keys: string[] = []
     const skipped: MeasureResult[] = []
-    const seen = new Set<string>()
+    const invalid: MeasureResult[] = []
+    const copies: { who: { name: string; plugin?: string }; key: string }[] = []
     for (const ai of ais) {
-      for (const s of adapters[ai].servers()) {
-        if (s.name === SERVER_NAME) continue
+      const adapter = adapters[ai]
+      for (const s of adapter.allServers ? adapter.allServers() : adapter.servers()) {
+        if (isProtected('mcp', s.name)) continue
         const who = s.plugin ? { name: s.name, plugin: s.plugin.id } : { name: s.name }
+        const filled = (v: unknown) => typeof v === 'string' && v.trim() !== ''
         if (s.enabled === false) skipped.push({ ...who, skipped: 'off' })
-        else if (!s.config.command) skipped.push({ ...who, skipped: 'remote' })
-        else if (!seen.has(fingerprint(s.config))) {
-          seen.add(fingerprint(s.config))
-          targets.push({ ...who, config: s.config, ...(s.plugin ? { pluginRoot: s.plugin.root } : {}), ...(s.scope === 'project' && environment.project ? { cwd: environment.project } : {}) })
+        else if (!filled(s.config.command)) {
+          if (filled(s.config.url)) skipped.push({ ...who, skipped: 'remote' })
+          else invalid.push({ ...who, error: t().err.invalidServer(s.name) })
+        } else if (s.trusted === false && !trustProject) skipped.push({ ...who, skipped: 'untrusted' })
+        else {
+          const key = measurementKey(s.config, s.launch)
+          if (keys.includes(key)) copies.push({ who, key })
+          else {
+            keys.push(key)
+            targets.push({ ...who, config: s.config, ...(s.launch?.pluginRoot ? { pluginRoot: s.launch.pluginRoot } : {}), ...(s.launch?.cwd ? { cwd: s.launch.cwd } : {}) })
+          }
         }
       }
     }
-    return [...(await measureAll(targets, measurementsFile, { now, ...options })), ...skipped]
+    const measured = await measureAll(targets, measurementsFile, { now, ...run })
+    const same = copies.map(({ who, key }): MeasureResult => {
+      const first = measured[keys.indexOf(key)]!
+      return { ...who, ...(first.error !== undefined ? { error: first.error } : { tools: first.tools }), sameAs: first.plugin ? `${first.plugin} › ${first.name}` : first.name }
+    })
+    return [...measured, ...same, ...invalid, ...(listSkipped ? skipped : [])]
   }
-
   return {
     environment,
     adapters,

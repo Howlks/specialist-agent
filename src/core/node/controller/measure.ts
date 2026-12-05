@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import type { McpTool } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
-import { type McpConfig, fingerprint } from './adapter.ts'
+import { type McpConfig, measurementKey, withPluginRoot } from './adapter.ts'
 import { readJson, writeJson } from './files.ts'
 import { type Measurements, measurementsFromDisk, measurementsToDisk } from './store-format.ts'
 
@@ -28,19 +28,6 @@ export interface ServerInspection {
   instructions?: string
 }
 
-const PLUGIN_ROOT = /\$\{CLAUDE_PLUGIN_ROOT\}/g
-
-/** The configuration with `${CLAUDE_PLUGIN_ROOT}` replaced by the plugin folder, as Claude Code starts it. */
-function withPluginRoot(c: McpConfig, root?: string): McpConfig {
-  if (!root) return c
-  const put = (s: string) => s.replace(PLUGIN_ROOT, () => root)
-  return {
-    ...c,
-    ...(c.command ? { command: put(c.command) } : {}),
-    ...(c.args ? { args: c.args.map((a) => put(String(a))) } : {}),
-    ...(c.env ? { env: Object.fromEntries(Object.entries(c.env).map(([k, v]) => [k, put(String(v))])) } : {}),
-  }
-}
 
 /** Measures one server: its tools (see `inspectServer` for the instructions too). */
 export async function measureServer(c: McpConfig, options: MeasureOptions = {}): Promise<McpTool[]> {
@@ -108,7 +95,7 @@ export async function inspectServer(config: McpConfig, { timeout = 20000, env = 
 
 export const readMeasurements = (file: string): Measurements => measurementsFromDisk(readJson<unknown>(file, {}))
 
-/** A server to measure: the configuration as written (its fingerprint keys the measurement) and how to start it. */
+/** A server to measure: the configuration as written and how to start it (with it, the key of the measurement). */
 export interface MeasureTarget {
   name: string
   config: McpConfig
@@ -123,13 +110,36 @@ export interface MeasureResult {
   plugin?: string
   tools?: number
   error?: string
-  /** Not started: turned off by the person, or remote (it stays on the estimate). */
-  skipped?: 'off' | 'remote'
+  /**
+   * Not started: turned off by the person, remote (it stays on the estimate), or from the project's own files without
+   * the person's approval (`untrusted`). Only with `listSkipped`.
+   */
+  skipped?: 'off' | 'remote' | 'untrusted'
+  /** The same server (same configuration, started the same way) as this one, measured once: its tools or error are copied. */
+  sameAs?: string
+}
+
+/** How many servers start at the same time: each may download a package (npx, uvx) and has its own timeout. */
+export const MEASURE_CONCURRENCY = 4
+
+/** Runs `fn` on every item, at most `limit` at a time; the answers keep the order of the items. */
+async function inPool<T, R>(items: readonly T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++
+      out[i] = await fn(items[i]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return out
 }
 
 /**
- * Measures the servers and keeps only names, descriptions, schemas and the instructions text (never the configuration,
- * which may hold a password). `measure` may answer the tools alone or `{ tools, instructions }`.
+ * Measures the servers, `MEASURE_CONCURRENCY` at a time, and keeps only names, descriptions, schemas and the
+ * instructions text (never the configuration, which may hold a password), by `measurementKey`. `measure` may answer
+ * the tools alone or `{ tools, instructions }`. The answers keep the order of the servers.
  */
 export async function measureAll(
   servers: readonly MeasureTarget[],
@@ -137,21 +147,19 @@ export async function measureAll(
   { measure = inspectServer, now = () => new Date() }: { measure?: (c: McpConfig, options: MeasureOptions) => Promise<McpTool[] | ServerInspection>; now?: () => Date } = {},
 ): Promise<MeasureResult[]> {
   const measurements = readMeasurements(file)
-  const out = await Promise.all(
-    servers.map(async ({ name, config, plugin, pluginRoot, cwd }): Promise<MeasureResult> => {
-      const who = plugin ? { name, plugin } : { name }
-      try {
-        const answer = await measure(config, { ...(pluginRoot ? { pluginRoot } : {}), ...(cwd ? { cwd } : {}) })
-        const found = Array.isArray(answer) ? { tools: answer } : answer
-        const tools = (found.tools || []).map((x) => ({ name: String(x.name), description: x.description, inputSchema: x.inputSchema }))
-        const instructions = typeof found.instructions === 'string' && found.instructions.trim() ? found.instructions : undefined
-        measurements[fingerprint(config)] = { tools, at: now().toISOString(), ...(instructions ? { instructions } : {}) }
-        return { ...who, tools: tools.length }
-      } catch (e) {
-        return { ...who, error: e instanceof Error ? e.message : String(e) }
-      }
-    }),
-  )
+  const out = await inPool(servers, MEASURE_CONCURRENCY, async ({ name, config, plugin, pluginRoot, cwd }): Promise<MeasureResult> => {
+    const who = plugin ? { name, plugin } : { name }
+    try {
+      const answer = await measure(config, { ...(pluginRoot ? { pluginRoot } : {}), ...(cwd ? { cwd } : {}) })
+      const found = Array.isArray(answer) ? { tools: answer } : answer
+      const tools = (found.tools || []).map((x) => ({ name: String(x.name), description: x.description, inputSchema: x.inputSchema }))
+      const instructions = typeof found.instructions === 'string' && found.instructions.trim() ? found.instructions : undefined
+      measurements[measurementKey(config, { pluginRoot, cwd })] = { tools, at: now().toISOString(), ...(instructions ? { instructions } : {}) }
+      return { ...who, tools: tools.length }
+    } catch (e) {
+      return { ...who, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
   writeJson(file, measurementsToDisk(measurements))
   return out
 }

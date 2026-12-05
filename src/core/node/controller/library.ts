@@ -427,9 +427,22 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       const tables = parseToml(text || '')
       const table = tableByPath(tables, l.table)
       if (!table || text === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
-      const under = tables.filter((x) => !x.isList && x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p))
-      const value: Obj = { ...table.values }
-      for (const x of under) setAt(value, x.path.slice(l.table.length), { ...x.values })
+      const below = (x: { path: string[] }) => x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p)
+      // [[mcp_servers.x.list]] under it: removing the rest would leave a list that brings the server back half made.
+      if (tables.some((x) => x.isList && below(x))) throw new LibraryError(t().err.arraySubtables(l.table.join('.'), l.file))
+      const under = tables.filter((x) => !x.isList && below(x))
+      // Dotted keys (env.TOKEN = "abc") come flat from the reader: the copy nests them, as the configuration means.
+      const nested = (values: Obj): Obj => {
+        const o: Obj = {}
+        for (const [k, v] of Object.entries(values)) setAt(o, k.split('.'), v)
+        return o
+      }
+      const value: Obj = nested(table.values)
+      for (const x of [...under].sort((a, b) => a.path.length - b.path.length)) {
+        const at = x.path.slice(l.table.length)
+        const prev = getAt(value, at)
+        setAt(value, at, { ...(isObj(prev) ? prev : {}), ...nested(x.values) })
+      }
       let next: string = text
       // Deepest first: each removal takes a header and its keys up to the next header.
       for (const x of [...under].sort((a, b) => b.path.length - a.path.length)) next = removeTable(next, x.path) ?? next

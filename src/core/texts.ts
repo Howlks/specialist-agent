@@ -165,6 +165,7 @@ const en = {
     tools: (n: number) => `${n} tools`,
     skippedOff: (names: string) => `Turned off, not started: ${names}`,
     skippedRemote: (names: string) => `Remote, they stay on the estimate: ${names}`,
+    skippedUntrusted: (names: string) => `From the project's own files, not started (you never approved them): ${names}`,
     title: 'Context that loads in every conversation',
     estimate: '(estimate: ~4 characters per token; ~ = server not measured yet)',
     spendLess: 'To spend less',
@@ -262,6 +263,9 @@ const en = {
     serverInLibrary: (id: string, cli: string) => `${id} is in the library: return it first (${cli} library return ${id}). I changed nothing.`,
     cannotRemove: (id: string, reason?: string) => `${id} cannot be removed${reason ? ` (${reason})` : ''}. I changed nothing.`,
     notAServer: (where: string) => `${where} is not a server registration.`,
+    reservedServerName: (name: string) => `${name} is the controller's own connector: the router creates it. I changed nothing.`,
+    aiNotFound: (ai: string, folder: string) => `${ai} is not on this computer (${folder}). I changed nothing.`,
+    arraySubtables: (table: string, file: string) => `[${table}] in ${file} has [[...]] lists under it: edit config.toml by hand. I changed nothing.`,
   },
 
   // --- why an item cannot go to the library
@@ -278,6 +282,7 @@ const en = {
     mcpJsonPending: "server from the project's .mcp.json, waiting for approval in Claude Code",
     projectServer: 'project server',
     inlineServer: 'inline table or dotted keys in config.toml: edit config.toml by hand',
+    untrustedProject: 'project Codex does not trust: its config.toml does not load',
     projectRule: 'project rule',
     sharedFolder: 'folder shared with Codex: use --ai codex',
     claudeFolder: 'Claude Code folder: use --ai claude',
@@ -499,6 +504,7 @@ const pt: Texts = {
     tools: (n) => `${n} ferramentas`,
     skippedOff: (names) => `Desligados, não liguei: ${names}`,
     skippedRemote: (names) => `Remotos, ficam na estimativa: ${names}`,
+    skippedUntrusted: (names) => `Vêm dos arquivos do projeto e você nunca aprovou, não liguei: ${names}`,
     title: 'Contexto que carrega em toda conversa',
     estimate: '(estimativa: ~4 caracteres por token; ~ = conector ainda não medido)',
     spendLess: 'Para gastar menos',
@@ -592,6 +598,9 @@ const pt: Texts = {
     serverInLibrary: (id, cli) => `${id} está na biblioteca: devolva antes (${cli} library return ${id}). Não mudei nada.`,
     cannotRemove: (id, reason) => `${id} não pode ser removido${reason ? ` (${reason})` : ''}. Não mudei nada.`,
     notAServer: (where) => `${where} não é o registro de um conector.`,
+    reservedServerName: (name) => `${name} é o conector do próprio controlador: quem cria é o roteador. Não mudei nada.`,
+    aiNotFound: (ai, folder) => `O ${ai} não está neste computador (${folder}). Não mudei nada.`,
+    arraySubtables: (table, file) => `[${table}] em ${file} tem listas [[...]] embaixo: edite o config.toml à mão. Não mudei nada.`,
   },
 
   reason: {
@@ -607,6 +616,7 @@ const pt: Texts = {
     mcpJsonPending: 'conector do .mcp.json do projeto, esperando aprovação no Claude Code',
     projectServer: 'conector do projeto',
     inlineServer: 'tabela inline ou chaves com ponto no config.toml: edite o config.toml à mão',
+    untrustedProject: 'projeto em que o Codex não confia: o config.toml dele não carrega',
     projectRule: 'regra do projeto',
     sharedFolder: 'pasta dividida com o Codex: use --ai codex',
     claudeFolder: 'pasta do Claude Code: use --ai claude',
