@@ -110,6 +110,12 @@ describe('freeProfileId', () => {
     const dash = `${'b'.repeat(29)}-cc`
     expect(freeProfileId(dash, [dash])).toBe(`${'b'.repeat(29)}-2`)
   })
+  it('gives only valid ids: a long id is cut to 32 characters, one that is not valid throws', () => {
+    expect(freeProfileId('c'.repeat(40), [])).toBe('c'.repeat(32))
+    expect(freeProfileId(`${'d'.repeat(31)}-x`, [])).toBe('d'.repeat(31))
+    expect(freeProfileId('Travel', [])).toBe('travel')
+    for (const bad of ['', 'Vídeo', '-x', 'a b']) expect(() => freeProfileId(bad, []), bad).toThrow('Invalid profile id')
+  })
 })
 
 describe('seal, advanced use and weight', () => {
@@ -220,6 +226,20 @@ describe('profilePlan and applyProfile with a profile object', () => {
     expect(() => ctl.profilePlan({ ...profile({}), id: '__proto__' }, 'claude')).toThrow('Invalid profile id')
     expect(snapshot(h.root)).toEqual(before)
   })
+  it('a real apply refuses an object with a reserved id or the id of another profile with other lists; a simulation shows it', () => {
+    const { h, ctl, perfis } = controllerHome()
+    write(perfis, { versao: 1, perfis: { mine: { nome: 'Mine', excluir: ['blender'] } } })
+    const before = snapshot(h.root)
+    expect(() => ctl.applyProfile(profile({ id: 'pin', exclude: ['godot-tools'] }), 'claude')).toThrow('reserved word')
+    expect(() => ctl.applyProfile(profile({ id: 'web', exclude: ['godot-tools'] }), 'claude')).toThrow('already a profile')
+    expect(() => ctl.applyProfile(profile({ id: 'mine', exclude: ['godot-tools'] }), 'claude')).toThrow('already a profile')
+    expect(snapshot(h.root)).toEqual(before)
+    expect(ctl.applyProfile(profile({ id: 'web', exclude: ['godot-tools'] }), 'claude', { simulate: true }).simulated).toBe(true)
+    // The same lists as the saved one (only the name differs): it is that profile, so it applies.
+    const done = ctl.applyProfile(profile({ id: 'mine', name: 'Other name', exclude: ['blender'] }), 'claude')
+    expect(done.errors).toEqual([])
+    expect(ctl.context(['claude'])[0]!.profile).toBe('mine')
+  })
 })
 
 describe('saveProfile', () => {
@@ -248,6 +268,7 @@ describe('saveProfile', () => {
     expect(() => ctl.saveProfile(profile({ id: 'mine' }))).toThrow('already a profile')
     expect(() => ctl.saveProfile(profile({ id: 'export' }))).toThrow('reserved word')
     expect(() => ctl.saveProfile(profile({ id: '-x' }))).toThrow('Invalid profile id')
+    expect(() => ctl.saveProfile(profile({ id: 'pin' }), { replace: true })).toThrow('reserved word')
     expect(readFileSync(perfis, 'utf8')).toBe(text)
     ctl.saveProfile(profile({ id: 'mine', name: 'Mine 2' }), { replace: true })
     expect(ctl.profiles().find((p) => p.id === 'mine')?.name).toBe('Mine 2')
@@ -258,6 +279,15 @@ describe('saveProfile', () => {
     writeFileSync(perfis, '{ broken')
     expect(() => ctl.saveProfile(profile({ id: 'second' }))).toThrow(perfis)
     expect(readFileSync(perfis, 'utf8')).toBe('{ broken')
+  })
+  it('a perfis key that is not an object stops with the path and the file stays the same', () => {
+    const { ctl, perfis } = controllerHome()
+    for (const value of [[], 'text', null]) {
+      write(perfis, { versao: 1, perfis: value })
+      const text = readFileSync(perfis, 'utf8')
+      expect(() => ctl.saveProfile(profile({ id: 'second' }), { replace: true })).toThrow(perfis)
+      expect(readFileSync(perfis, 'utf8')).toBe(text)
+    }
   })
 })
 

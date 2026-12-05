@@ -2,7 +2,8 @@
 // side, a free id for a received profile, and the catalog facts a preview shows (seal, advanced use, token weight).
 // Pure: runs in the browser and in Node. The code itself (prefix, base64url, the limits) belongs to the manager.
 import type { Catalog, CatalogItem, Pack } from '../types.ts'
-import { RESERVED_PROFILE_IDS } from './profiles.ts'
+import { t } from '../texts.ts'
+import { RESERVED_PROFILE_IDS, isProfileId } from './profiles.ts'
 import type { Profile } from './types.ts'
 
 /**
@@ -134,12 +135,14 @@ export function profileFromShared(shared: SharedProfile, id: string, catalog: Ca
 
 /**
  * The id itself when it is free, otherwise `<id>-2`, `-3`... with the start cut so the whole id fits in 32
- * characters. The reserved words are always taken.
+ * characters. The reserved words are always taken. The id is lowercased and cut to 32 characters (hyphens left at the
+ * end go); what is still not a valid profile id (empty, accents, other signs) throws. Every id returned is valid.
  */
 export function freeProfileId(id: string, taken: Iterable<string>): string {
   const used = new Set([...taken].map((x) => String(x).toLowerCase()))
   for (const r of RESERVED_PROFILE_IDS) used.add(r)
-  const base = String(id ?? '').toLowerCase()
+  const base = String(id ?? '').toLowerCase().slice(0, PROFILE_ID_MAX).replace(/-+$/, '')
+  if (!isProfileId(base)) throw Object.assign(new Error(t().err.invalidProfileId(String(id ?? ''))), { userInput: true })
   if (!used.has(base)) return base
   for (let n = 2; ; n++) {
     const suffix = `-${n}`

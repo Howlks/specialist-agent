@@ -12,7 +12,7 @@ import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
-import { exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
+import { FileError, exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LIBRARY_FOLDER, LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
@@ -436,9 +436,21 @@ export function createController(op: ControllerOptions = {}) {
     return lib.operation(() => applyProfileNow(name, ai, simulate))
   }
 
+  /**
+   * A profile object applied for real has its id noted as the active profile: that id must not be a reserved word nor
+   * name a default or saved profile with other lists (automatic mode and the recommendations would read that one).
+   */
+  function checkUnsavedId(p: Profile): void {
+    if (RESERVED_PROFILE_IDS.includes(p.id)) throw USER_ERROR(t().err.reservedProfileId(p.id))
+    const known = profiles().find((x) => x.id === p.id)
+    const lists = (x: Profile) => JSON.stringify([x.keywords, x.categories, x.catalogItems, x.include, x.exclude])
+    if (known && lists(known) !== lists(p)) throw USER_ERROR(t().err.profileExists(p.id))
+  }
+
   function applyProfileNow(name: string | Profile, ai: Ai, simulate: boolean): ChangeResult {
     if (!simulate) lib.check()
     const plan = profilePlan(name, ai)
+    if (!simulate && typeof name !== 'string') checkUnsavedId(plan.profile)
     if (!simulate) {
       const current = lib.read().profiles[ai]
       const before = current ? current.before : lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id)
@@ -740,6 +752,8 @@ export function createController(op: ControllerOptions = {}) {
     const clean = profileObject(p)
     if (RESERVED_PROFILE_IDS.includes(clean.id)) throw USER_ERROR(t().err.reservedProfileId(clean.id))
     const raw = readConfigJson(profilesFile)
+    // A `perfis` that is not an object would be replaced by one: the person's content would go without a word.
+    if (raw.perfis !== undefined && (!raw.perfis || typeof raw.perfis !== 'object' || Array.isArray(raw.perfis))) throw new FileError(t().err.profilesNotObject(profilesFile))
     const taken = new Set([...DEFAULT_PROFILE_IDS, ...Object.keys(profilesConfigFromDisk(raw).profiles)])
     if (!replace && taken.has(clean.id)) throw USER_ERROR(t().err.profileExists(clean.id))
     writeJson(profilesFile, withProfile(raw, clean))
