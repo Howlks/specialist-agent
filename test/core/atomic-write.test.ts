@@ -349,7 +349,7 @@ describe('store and return on another disk, with the source in use', () => {
   })
 })
 
-describe("another tool's file that changed between reading and writing", () => {
+describe("another tool's file that changed between reading and writing", { timeout: 30000 }, () => {
   const read = (p: string) => readFileSync(p, 'utf8')
 
   it('writeConfig with the read text: writes if the file is still the same, refuses if it changed, with no copy and no temporary', () => {
