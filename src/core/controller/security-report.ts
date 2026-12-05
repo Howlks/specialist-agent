@@ -204,6 +204,11 @@ function secretFields(c: ReportServer['config']): string[] {
 export function buildSecurityReport(input: SecurityReportInput): SecurityReport {
   const paths = pathMasker(input.home, input.projects)
   const clean = (s: string) => paths(maskSecrets(s))
+  // A file under the home or a project folder reads the same on every system: `~/.claude/settings.json`.
+  const cleanFile = (s: string) => {
+    const c = clean(s)
+    return /^(~|<[^>]+>)[\\/]/.test(c) ? c.replace(/\\/g, '/') : c
+  }
   const find = catalogLookup(input.catalog)
 
   const fromCatalog: ReportItem[] = []
@@ -230,7 +235,7 @@ export function buildSecurityReport(input: SecurityReportInput): SecurityReport 
   for (const s of input.servers) {
     if (isOwn('mcp', s.name)) continue
     const c = isObj(s.config) ? s.config : {}
-    const file = clean(s.file || '')
+    const file = cleanFile(s.file || '')
     const item = clean(s.plugin ? `${s.plugin} › ${s.name}` : s.name)
     for (const field of secretFields(c)) signals.push({ kind: 'secret', ai: s.ai, file, item, field })
     if (typeof c.url === 'string' && /^\s*http:\/\//i.test(c.url)) signals.push({ kind: 'http', ai: s.ai, file, item })
@@ -249,18 +254,18 @@ export function buildSecurityReport(input: SecurityReportInput): SecurityReport 
         source: h.source,
         target: clean(hookTarget(h.run)),
         enabled: h.enabled,
-        file: clean(h.file),
+        file: cleanFile(h.file),
         ...(h.matcher !== undefined ? { matcher: clean(h.matcher) } : {}),
         ...(h.item ? { item: clean(h.item) } : {}),
         addsToContext: h.addsToContext,
       })
-      if (h.plainSecret) signals.push({ kind: 'secret', ai: 'claude', file: clean(h.file), item: `hook ${h.event}`, field: h.run.type === 'http' ? 'url' : 'command' })
+      if (h.plainSecret) signals.push({ kind: 'secret', ai: 'claude', file: cleanFile(h.file), item: `hook ${h.event}`, field: h.run.type === 'http' ? 'url' : 'command' })
     }
-    for (const p of hp.permissions) permissions.push({ list: p.list, source: p.source, rule: clean(p.rule), file: clean(p.file), broad: p.list === 'allow' && isBroadAllow(p.rule) })
+    for (const p of hp.permissions) permissions.push({ list: p.list, source: p.source, rule: clean(p.rule), file: cleanFile(p.file), broad: p.list === 'allow' && isBroadAllow(p.rule) })
     for (const m of hp.modes) {
       if (m.mode !== 'bypassPermissions') continue
-      bypass.push({ source: m.source, file: clean(m.file) })
-      signals.push({ kind: 'bypass', ai: 'claude', file: clean(m.file), item: 'permissions.defaultMode' })
+      bypass.push({ source: m.source, file: cleanFile(m.file) })
+      signals.push({ kind: 'bypass', ai: 'claude', file: cleanFile(m.file), item: 'permissions.defaultMode' })
     }
   }
 
@@ -275,7 +280,7 @@ export function buildSecurityReport(input: SecurityReportInput): SecurityReport 
     hooks,
     permissions,
     bypass,
-    unreadable: (hp?.unreadable || []).map((u) => ({ file: clean(u.file), error: clean(u.error) })),
+    unreadable: (hp?.unreadable || []).map((u) => ({ file: cleanFile(u.file), error: clean(u.error) })),
   }
 }
 

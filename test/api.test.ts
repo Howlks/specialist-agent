@@ -52,6 +52,15 @@ describe('library API', { timeout: 120000 }, () => {
       'remove',
       'copyTree',
       'pluginServers',
+      'readHooksAndPermissions',
+      'stashSetting',
+      'restoreSetting',
+      'buildSecurityReport',
+      'securityReportText',
+      'securityReportMarkdown',
+      'securityReportJson',
+      'reportExitCode',
+      'maskSecrets',
     ])
       expect(typeof (api as Record<string, unknown>)[name], name).toBe('function')
     expect(api.SERVER_NAME).toBe('specialist-context')
