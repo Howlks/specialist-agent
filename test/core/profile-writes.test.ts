@@ -1,4 +1,4 @@
-// Writes of perfis.json: the limit per AI and the tools per connector are read and kept, a profile is deleted or goes
+// Writes of profiles.json: the limit per AI and the tools per connector are read and kept, a profile is deleted or goes
 // back to the default, a default saved over keeps only what differs, and an unreadable file is never rewritten.
 // Every home is a temporary folder, removed at the end.
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +11,7 @@ import { ChangedMeanwhileError } from '../../src/core/node/controller/files.ts'
 import { remove } from '../../src/core/node/controller/remove.ts'
 import { makeHome, snapshot, write } from './fake-home.ts'
 
-// The real node:fs, with a spy on readFileSync: a test lets "another program" write perfis.json right after the
+// The real node:fs, with a spy on readFileSync: a test lets "another program" write profiles.json right after the
 // controller reads it.
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>()
@@ -43,20 +43,20 @@ function controllerHome() {
   const h = makeHome()
   roots.push(h.root)
   const ctl = createController({ home: h.home, project: h.project, env: {}, os: 'linux', catalog: null, now: NOW })
-  const perfis = join(h.home, '.specialist-agent', 'perfis.json')
-  return { h, ctl, perfis }
+  const profilesFile = join(h.home, '.specialist-agent', 'profiles.json')
+  return { h, ctl, profilesFile }
 }
 
 const profile = (over: Partial<Profile>): Profile => ({ id: 'mine', name: 'Mine', description: 'For my videos', keywords: [], categories: [], catalogItems: [], include: [], exclude: [], ...over })
 const disk = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 
 describe('profilesConfig: the limit per AI and the tools per connector', { timeout: 30000 }, () => {
-  it('reads orcamento and ferramentas, leaving out what is outside the format', () => {
-    const { ctl, perfis } = controllerHome()
-    write(perfis, {
-      versao: 1,
-      orcamento: { claude: 12000, cursor: 0, codex: 1.5, other: 10, __proto__x: 3 },
-      perfis: { mine: { nome: 'Mine', ferramentas: { github: ['create_issue', 'list_prs'], empty: [], mixed: ['a', 1], bad: 'x' } } },
+  it('reads budget and tools, leaving out what is outside the format', () => {
+    const { ctl, profilesFile } = controllerHome()
+    write(profilesFile, {
+      version: 1,
+      budget: { claude: 12000, cursor: 0, codex: 1.5, other: 10, __proto__x: 3 },
+      profiles: { mine: { name: 'Mine', tools: { github: ['create_issue', 'list_prs'], empty: [], mixed: ['a', 1], bad: 'x' } } },
     })
     const config = ctl.profilesConfig()
     expect(config.budget).toEqual({ claude: 12000 })
@@ -75,53 +75,53 @@ describe('profilesConfig: the limit per AI and the tools per connector', { timeo
 })
 
 describe('every write keeps the keys it does not change', { timeout: 30000 }, () => {
-  it('pin, unpin and saveProfile keep orcamento, ferramentas and unknown keys', () => {
-    const { ctl, perfis } = controllerHome()
-    write(perfis, { versao: 1, orcamento: { claude: 9000 }, roteador: false, perfis: { mine: { nome: 'Mine', ferramentas: { github: ['list_prs'] }, extra: 1 } } })
+  it('pin, unpin and saveProfile keep budget, tools and unknown keys', () => {
+    const { ctl, profilesFile } = controllerHome()
+    write(profilesFile, { version: 1, budget: { claude: 9000 }, router: false, profiles: { mine: { name: 'Mine', tools: { github: ['list_prs'] }, extra: 1 } } })
     ctl.pin(['caveman'])
     ctl.unpin(['caveman'])
     ctl.saveProfile(profile({ id: 'mine', name: 'Mine 2' }), { replace: true })
-    expect(disk(perfis)).toEqual({
-      versao: 1,
-      orcamento: { claude: 9000 },
-      roteador: false,
-      fixos: [],
-      perfis: { mine: { nome: 'Mine 2', descricao: 'For my videos', palavras: [], categorias: [], itensCatalogo: [], incluir: [], excluir: [], ferramentas: { github: ['list_prs'] }, extra: 1 } },
+    expect(disk(profilesFile)).toEqual({
+      version: 1,
+      budget: { claude: 9000 },
+      router: false,
+      pinned: [],
+      profiles: { mine: { name: 'Mine 2', description: 'For my videos', keywords: [], categories: [], catalogItems: [], include: [], exclude: [], tools: { github: ['list_prs'] }, extra: 1 } },
     })
   })
   it('saveProfile writes the tools when the profile has them and removes them with an empty object', () => {
-    const { ctl, perfis } = controllerHome()
+    const { ctl, profilesFile } = controllerHome()
     ctl.saveProfile(profile({ id: 'mine', tools: { github: ['list_prs'], bad: [] } }))
-    expect(disk(perfis).perfis.mine.ferramentas).toEqual({ github: ['list_prs'] })
+    expect(disk(profilesFile).profiles.mine.tools).toEqual({ github: ['list_prs'] })
     ctl.saveProfile(profile({ id: 'mine', tools: {} }), { replace: true })
-    expect(disk(perfis).perfis.mine).not.toHaveProperty('ferramentas')
+    expect(disk(profilesFile).profiles.mine).not.toHaveProperty('tools')
   })
   it('over a default profile, only the fields that differ are written; with no difference the entry goes', () => {
-    const { ctl, perfis } = controllerHome()
+    const { ctl, profilesFile } = controllerHome()
     const web = ctl.profiles().find((p) => p.id === 'web')!
     ctl.saveProfile({ ...web, exclude: [...web.exclude, 'blender'] }, { replace: true })
-    expect(disk(perfis).perfis.web).toEqual({ excluir: [...web.exclude, 'blender'] })
+    expect(disk(profilesFile).profiles.web).toEqual({ exclude: [...web.exclude, 'blender'] })
     // The name and the description still follow the language.
     expect(ctl.profiles().find((p) => p.id === 'web')?.name).toBe(web.name)
     ctl.saveProfile(web, { replace: true })
-    expect(disk(perfis).perfis).toEqual({})
+    expect(disk(profilesFile).profiles).toEqual({})
   })
 })
 
 describe('deleteProfile', { timeout: 30000 }, () => {
   it('removes a profile of the person and puts a changed default back to the default', () => {
-    const { ctl, perfis } = controllerHome()
+    const { ctl, profilesFile } = controllerHome()
     const web = ctl.profiles().find((p) => p.id === 'web')!
-    write(perfis, { versao: 1, fixos: ['caveman'], perfis: { mine: { nome: 'Mine' }, web: { excluir: ['x'] } } })
-    expect(ctl.deleteProfile('mine')).toEqual({ file: perfis, result: 'removed' })
+    write(profilesFile, { version: 1, pinned: ['caveman'], profiles: { mine: { name: 'Mine' }, web: { exclude: ['x'] } } })
+    expect(ctl.deleteProfile('mine')).toEqual({ file: profilesFile, result: 'removed' })
     expect(ctl.profiles().some((p) => p.id === 'mine')).toBe(false)
-    expect(ctl.deleteProfile('web')).toEqual({ file: perfis, result: 'reset' })
+    expect(ctl.deleteProfile('web')).toEqual({ file: profilesFile, result: 'reset' })
     expect(ctl.profiles().find((p) => p.id === 'web')).toEqual(web)
-    expect(disk(perfis)).toEqual({ versao: 1, fixos: ['caveman'], perfis: {} })
+    expect(disk(profilesFile)).toEqual({ version: 1, pinned: ['caveman'], profiles: {} })
   })
   it('refuses an unchanged default, an unknown id, an invalid id and an active profile, and changes nothing', () => {
-    const { h, ctl, perfis } = controllerHome()
-    write(perfis, { versao: 1, perfis: { mine: { nome: 'Mine', excluir: ['sql-helper'] } } })
+    const { h, ctl, profilesFile } = controllerHome()
+    write(profilesFile, { version: 1, profiles: { mine: { name: 'Mine', exclude: ['sql-helper'] } } })
     ctl.applyProfile('mine', 'claude')
     const before = snapshot(h.root)
     expect(() => ctl.deleteProfile('video')).toThrow('default profile')
@@ -133,15 +133,15 @@ describe('deleteProfile', { timeout: 30000 }, () => {
 })
 
 describe('setBudget', { timeout: 30000 }, () => {
-  it('writes and removes orcamento.<ai>, keeping the rest', () => {
-    const { ctl, perfis } = controllerHome()
-    write(perfis, { versao: 1, fixos: ['caveman'] })
+  it('writes and removes budget.<ai>, keeping the rest', () => {
+    const { ctl, profilesFile } = controllerHome()
+    write(profilesFile, { version: 1, pinned: ['caveman'] })
     expect(ctl.setBudget('claude', 12000).budget).toEqual({ claude: 12000 })
     expect(ctl.setBudget('codex', 8000).budget).toEqual({ claude: 12000, codex: 8000 })
     expect(ctl.profilesConfig().budget).toEqual({ claude: 12000, codex: 8000 })
     ctl.setBudget('claude', null)
     ctl.setBudget('codex', null)
-    expect(disk(perfis)).toEqual({ versao: 1, fixos: ['caveman'] })
+    expect(disk(profilesFile)).toEqual({ version: 1, pinned: ['caveman'] })
   })
   it('refuses a value that is not a whole number greater than 0 and an unknown AI; removing what is not there writes nothing', () => {
     const { h, ctl } = controllerHome()
@@ -153,33 +153,33 @@ describe('setBudget', { timeout: 30000 }, () => {
   })
 })
 
-describe('an unreadable perfis.json is never rewritten', { timeout: 30000 }, () => {
+describe('an unreadable profiles.json is never rewritten', { timeout: 30000 }, () => {
   it('pin, unpin, saveProfile, deleteProfile and setBudget stop with the path and the file stays byte for byte', () => {
-    const { ctl, perfis } = controllerHome()
+    const { ctl, profilesFile } = controllerHome()
     for (const text of ['{ broken', '[1, 2]', '"text"']) {
-      write(perfis, text)
-      expect(() => ctl.pin(['caveman'])).toThrow(perfis)
-      expect(() => ctl.unpin(['caveman'])).toThrow(perfis)
-      expect(() => ctl.saveProfile(profile({ id: 'new-one' }))).toThrow(perfis)
-      expect(() => ctl.deleteProfile('mine')).toThrow(perfis)
-      expect(() => ctl.setBudget('claude', 100)).toThrow(perfis)
-      expect(readFileSync(perfis, 'utf8')).toBe(text)
+      write(profilesFile, text)
+      expect(() => ctl.pin(['caveman'])).toThrow(profilesFile)
+      expect(() => ctl.unpin(['caveman'])).toThrow(profilesFile)
+      expect(() => ctl.saveProfile(profile({ id: 'new-one' }))).toThrow(profilesFile)
+      expect(() => ctl.deleteProfile('mine')).toThrow(profilesFile)
+      expect(() => ctl.setBudget('claude', 100)).toThrow(profilesFile)
+      expect(readFileSync(profilesFile, 'utf8')).toBe(text)
     }
   })
-  it('an orcamento or perfis key that is not an object stops with the path', () => {
-    const { ctl, perfis } = controllerHome()
-    write(perfis, { versao: 1, orcamento: [1], perfis: 'x' })
-    const text = readFileSync(perfis, 'utf8')
-    expect(() => ctl.setBudget('claude', 100)).toThrow(perfis)
-    expect(() => ctl.deleteProfile('mine')).toThrow(perfis)
-    expect(readFileSync(perfis, 'utf8')).toBe(text)
+  it('a budget or profiles key that is not an object stops with the path', () => {
+    const { ctl, profilesFile } = controllerHome()
+    write(profilesFile, { version: 1, budget: [1], profiles: 'x' })
+    const text = readFileSync(profilesFile, 'utf8')
+    expect(() => ctl.setBudget('claude', 100)).toThrow(profilesFile)
+    expect(() => ctl.deleteProfile('mine')).toThrow(profilesFile)
+    expect(readFileSync(profilesFile, 'utf8')).toBe(text)
   })
 })
 
-describe('a perfis.json another program wrote in between is not overwritten', { timeout: 30000 }, () => {
+describe('a profiles.json another program wrote in between is not overwritten', { timeout: 30000 }, () => {
   it('pin, saveProfile, deleteProfile and setBudget stop with ChangedMeanwhileError and keep the other program\'s bytes', () => {
-    const { ctl, perfis } = controllerHome()
-    const other = JSON.stringify({ versao: 1, fixos: ['from-the-window'], perfis: { mine: { nome: 'Theirs' } } })
+    const { ctl, profilesFile } = controllerHome()
+    const other = JSON.stringify({ version: 1, pinned: ['from-the-window'], profiles: { mine: { name: 'Theirs' } } })
     const writes: [string, () => unknown][] = [
       ['pin', () => ctl.pin(['caveman'])],
       ['saveProfile', () => ctl.saveProfile(profile({ id: 'new-one' }))],
@@ -187,10 +187,10 @@ describe('a perfis.json another program wrote in between is not overwritten', { 
       ['setBudget', () => ctl.setBudget('claude', 100)],
     ]
     for (const [name, run] of writes) {
-      write(perfis, { versao: 1, perfis: { mine: { nome: 'Mine' } } })
-      writtenInBetween(perfis, other)
+      write(profilesFile, { version: 1, profiles: { mine: { name: 'Mine' } } })
+      writtenInBetween(profilesFile, other)
       expect(run, name).toThrow(ChangedMeanwhileError)
-      expect(fsReal.readFileSync(perfis, 'utf8'), name).toBe(other)
+      expect(fsReal.readFileSync(profilesFile, 'utf8'), name).toBe(other)
     }
   })
 })

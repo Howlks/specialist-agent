@@ -27,9 +27,9 @@ function run(home: Home, args: string[], { lang = 'en' }: { lang?: string } = {}
   return { code: p.status, out: p.stdout, err: p.stderr }
 }
 
-const stateFile = (home: Home) => join(home.home, '.specialist-agent', 'controlador.json')
+const stateFile = (home: Home) => join(home.home, '.specialist-agent', 'controller.json')
 const readState = (home: Home) => JSON.parse(readFileSync(stateFile(home), 'utf8'))
-const turnOn = (home: Home, state: object = { automatico: true, desde: '2026-01-01T00:00:00.000Z' }) => write(stateFile(home), state)
+const turnOn = (home: Home, state: object = { enabled: true, since: '2026-01-01T00:00:00.000Z' }) => write(stateFile(home), state)
 const prompt = (text: string) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text })
 const VIDEO = 'edit a video with captions using remotion'
 const WEB = 'build a web page with react and tailwind css'
@@ -70,23 +70,23 @@ describe('auto on, off and status', { timeout: 60000 }, () => {
     expect(on.code, on.err).toBe(0)
     expect(on.out).toContain('profile --restore')
     const e = readState(home)
-    expect(e.automatico).toBe(true)
-    expect(new Date(e.desde).toISOString()).toBe(e.desde)
+    expect(e.enabled).toBe(true)
+    expect(new Date(e.since).toISOString()).toBe(e.since)
     expect(run(home, ['auto', 'status']).out).toContain('Automatic mode on')
     expect(run(home, ['automatic', 'enable', '-y']).out).toContain('already on')
-    expect(readState(home).desde).toBe(e.desde)
+    expect(readState(home).since).toBe(e.since)
     const off = run(home, ['auto', 'off'])
     expect(off.code, off.err).toBe(0)
-    expect(readState(home).automatico).toBe(false)
+    expect(readState(home).enabled).toBe(false)
     expect(run(home, ['auto', 'off']).out).toContain('already off')
   })
 
-  it('on only touches controlador.json: the rest of the user folder stays the same', () => {
+  it('on only touches controller.json: the rest of the user folder stays the same', () => {
     const home = makeHome()
     const before = snapshot(home.root)
     expect(run(home, ['auto', 'on', '--yes']).code).toBe(0)
     const after = snapshot(home.root)
-    expect(Object.keys(after).filter((f) => before[f] !== after[f])).toEqual(['home/.specialist-agent/controlador.json'])
+    expect(Object.keys(after).filter((f) => before[f] !== after[f])).toEqual(['home/.specialist-agent/controller.json'])
   })
 
   it('a missing or unknown action is a usage error; Portuguese text with SPECIALIST_LANG=pt', () => {
@@ -117,7 +117,7 @@ describe('high confidence in a profile', () => {
 })
 
 describe('the hook with automatic mode', { timeout: 60000 }, () => {
-  it('off (the default) only suggests: the disk does not change and no controlador.json is born', () => {
+  it('off (the default) only suggests: the disk does not change and no controller.json is born', () => {
     const home = makeHome()
     const { ctl } = withClock(home)
     ctl.store(['remotion-video'], { ai: 'claude' })
@@ -156,9 +156,9 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(snapshot(home.project)).toEqual(projectBefore)
     // notes the switch, keeping the rest of the state
     const e = readState(home)
-    expect(e.automatico).toBe(true)
-    expect(e.desde).toBe('2026-01-01T00:00:00.000Z')
-    expect(e.ultimaTroca).toBe('2026-06-01T12:00:00.000Z')
+    expect(e.enabled).toBe(true)
+    expect(e.since).toBe('2026-01-01T00:00:00.000Z')
+    expect(e.lastSwitch).toBe('2026-06-01T12:00:00.000Z')
     // and profile --restore undoes everything
     expect(run(home, ['profile', '--restore']).code).toBe(0)
     expect(active(home)).toBeUndefined()
@@ -203,11 +203,11 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     const early = say(WEB)
     expect(early).not.toContain('automatic mode')
     expect(active(home)).toBe('video')
-    expect(readState(home).ultimaTroca).toBe('2026-06-01T12:00:00.000Z')
+    expect(readState(home).lastSwitch).toBe('2026-06-01T12:00:00.000Z')
     clock.now = minutes(clock.now, 2)
     expect(JSON.parse(say(WEB)).hookSpecificOutput.additionalContext).toContain('"web"')
     expect(active(home)).toBe('web')
-    expect(readState(home).ultimaTroca).toBe(clock.now.toISOString())
+    expect(readState(home).lastSwitch).toBe(clock.now.toISOString())
   })
 
   it('a failure in the middle undoes what it did, does not say it applied and leaves no active profile', () => {
@@ -215,7 +215,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     turnOn(home)
     const { ctl, clock } = withClock(home)
     ctl.store(['remotion-video'], { ai: 'claude' })
-    const snap = () => snapshot(home.root, (rel) => rel.endsWith('.sa-bak') || rel.endsWith('controlador.json'))
+    const snap = () => snapshot(home.root, (rel) => rel.endsWith('.sa-bak') || rel.endsWith('controller.json'))
     const before = snap()
     // the first skill goes out (done); the second fails in the middle
     const real = ctl.library.store
@@ -231,9 +231,9 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     expect(output).not.toContain(UNDO_COMMAND)
     expect(ctl.library.read().profiles.claude).toBeUndefined()
     expect(snap()).toEqual(before)
-    expect(readState(home).ultimaTroca).toBeUndefined()
+    expect(readState(home).lastSwitch).toBeUndefined()
     // the failure counts for the cooldown too: it does not repeat on every message
-    expect(readState(home).ultimaFalha).toBe(clock.now.toISOString())
+    expect(readState(home).lastFailure).toBe(clock.now.toISOString())
     expect(ctl.applyAuto('video', 'claude')).toEqual({ applied: false, reason: 'cooldown' })
     // after the cooldown and without the error, it applies
     clock.now = minutes(clock.now, 11)
@@ -247,7 +247,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
     turnOn(home)
     const before = ctl.library.read()
     // The manifest keeps the order and the time of the entries: it is compared by content, not by text.
-    const snap = () => snapshot(home.root, (rel) => rel.endsWith('.sa-bak') || rel.endsWith('controlador.json') || rel.endsWith('manifesto.json'))
+    const snap = () => snapshot(home.root, (rel) => rel.endsWith('.sa-bak') || rel.endsWith('controller.json') || rel.endsWith('manifest.json'))
     const stored = () => ctl.library.read().stored.map((g) => g.id).sort()
     const snapBefore = snap()
     const storedBefore = stored()
@@ -284,7 +284,7 @@ describe('the hook with automatic mode', { timeout: 60000 }, () => {
 })
 
 describe('an unreadable state file counts as off', { timeout: 60000 }, () => {
-  it.each([['broken JSON', '{ unreadable'], ['automatico as text', '{"automatico":"true"}'], ['a top level that is not an object', '[true]'], ['automatico false', '{"automatico":false}']])('%s: only suggests and status says off', (_n, text) => {
+  it.each([['broken JSON', '{ unreadable'], ['enabled as text', '{"enabled":"true"}'], ['a top level that is not an object', '[true]'], ['enabled false', '{"enabled":false}']])('%s: only suggests and status says off', (_n, text) => {
     const home = makeHome()
     const { ctl } = withClock(home)
     ctl.store(['remotion-video'], { ai: 'claude' })
@@ -300,7 +300,7 @@ describe('an unreadable state file counts as off', { timeout: 60000 }, () => {
     const home = makeHome()
     write(stateFile(home), '{ unreadable')
     expect(run(home, ['auto', 'on', '--yes']).code).toBe(0)
-    expect(readState(home).automatico).toBe(true)
+    expect(readState(home).enabled).toBe(true)
   })
 })
 
@@ -410,7 +410,7 @@ describe('fixes from the automatic mode review', { timeout: 60000 }, () => {
     const r = ctl.applyAuto('video', 'claude')
     vi.restoreAllMocks()
     expect(r).toMatchObject({ applied: false, reason: 'off' })
-    expect(readState(home)).toEqual({ automatico: false })
+    expect(readState(home)).toEqual({ enabled: false })
     expect(ctl.library.read().profiles.claude).toBeUndefined()
     expect(existsSync(join(home.home, '.claude', 'skills', 'frontend-ui', 'SKILL.md'))).toBe(true)
   })
@@ -419,7 +419,7 @@ describe('fixes from the automatic mode review', { timeout: 60000 }, () => {
     const home = makeHome()
     turnOn(home)
     const { ctl, clock } = withClock(home)
-    const lock = join(home.home, '.specialist-agent', 'controlador.lock')
+    const lock = join(home.home, '.specialist-agent', 'controller.lock')
     write(lock, '999999')
     const before = snapshot(home.root)
     expect(ctl.applyAuto('video', 'claude')).toMatchObject({ applied: false, reason: 'busy' })
@@ -440,7 +440,7 @@ describe('fixes from the automatic mode review', { timeout: 60000 }, () => {
     const home = makeHome()
     turnOn(home)
     const { ctl } = withClock(home)
-    // a folder in place of the temporary file makes writing controlador.json fail, with the file still readable
+    // a folder in place of the temporary file makes writing controller.json fail, with the file still readable
     mkdirSync(`${stateFile(home)}.${process.pid}.sa-tmp`)
     const before = snapshot(home.home, (rel) => rel.endsWith('.sa-tmp'))
     expect(ctl.applyAuto('video', 'claude')).toMatchObject({ applied: false, reason: 'failed' })

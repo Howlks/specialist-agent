@@ -1,4 +1,4 @@
-// specialist-context profile: turns on only what the task uses (video, web, dados, jogos...) and stores the rest in the
+// specialist-context profile: turns on only what the task uses (video, web, data, games...) and stores the rest in the
 // library. profile --restore goes back to the state before the first profile.
 import { AI_NAME, type Ai } from '../../core/controller/types.ts'
 import type { Controller } from '../../core/node/controller/controller.ts'
@@ -21,7 +21,7 @@ function list(ctl: Controller): number {
   say(c.dim(`  ${x.turnOn(CLI)}`))
   say(c.dim(`  ${x.goBack(CLI)}`))
   say(c.dim(`  ${x.pin(CLI)}`))
-  say(c.dim(`  ${x.change(`${tilde(ctl.environment.home)}/.specialist-agent/perfis.json`)}`))
+  say(c.dim(`  ${x.change(`${tilde(ctl.environment.home)}/.specialist-agent/profiles.json`)}`))
   say()
   return 0
 }

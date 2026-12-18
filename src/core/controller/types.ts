@@ -10,21 +10,21 @@ export type ItemKind = 'skill' | 'agent' | 'command' | 'plugin' | 'mcp' | 'rule'
 export type Scope = 'user' | 'project'
 
 /**
- * The kind as it appears in item ids, library folders and the shared manifest. These words are a contract with the
- * manager's controller, which reads the same files, so they stay as they were first written.
+ * The kind as it appears in item ids, library folders and the shared manifest: the kind itself. These words are a
+ * contract with the manager's controller, which reads the same files.
  */
 export const KIND_SEGMENT: Record<ItemKind, string> = {
   skill: 'skill',
-  agent: 'agente',
-  command: 'comando',
+  agent: 'agent',
+  command: 'command',
   plugin: 'plugin',
   mcp: 'mcp',
-  rule: 'regra',
-  instructions: 'instrucoes',
+  rule: 'rule',
+  instructions: 'instructions',
 }
 
-/** The id segment of a project item ("claude:projeto:skill:x"). Part of the same contract. */
-export const PROJECT_SEGMENT = 'projeto'
+/** The id segment of a project item ("claude:project:skill:x"). Part of the same contract. */
+export const PROJECT_SEGMENT = 'project'
 
 /**
  * How to take an item out of the context without deleting anything:
@@ -49,7 +49,7 @@ export interface PluginPart {
 }
 
 export interface ContextItem {
-  /** "ai:kind:name" (in the project, "ai:projeto:kind:name"), with the kind segment of KIND_SEGMENT. */
+  /** "ai:kind:name" (in the project, "ai:project:kind:name"), with the kind segment of KIND_SEGMENT. */
   id: string
   ai: Ai
   kind: ItemKind
@@ -159,18 +159,18 @@ export interface Profile {
   include: string[]
   exclude: string[]
   /**
-   * Connector name to the tools the profile keeps on (`ferramentas` on disk), with the names the connector announces.
-   * Read and kept; this controller does not filter a connector's tools by it.
+   * Connector name to the tools the profile keeps on, with the names the connector announces. Read and kept; this
+   * controller does not filter a connector's tools by it.
    */
   tools?: Record<string, string[]>
 }
 
-/** perfis.json: the person's profiles (over the defaults) and what always stays on. */
+/** profiles.json: the person's profiles (over the defaults) and what always stays on. */
 export interface ProfilesConfig {
   version: 1
   pinned: string[]
   profiles: Record<string, Partial<Profile>>
-  /** The always-on limit per AI, in tokens (`orcamento` on disk): a whole number greater than 0. */
+  /** The always-on limit per AI, in tokens: a whole number greater than 0. */
   budget?: Partial<Record<Ai, number>>
 }
 

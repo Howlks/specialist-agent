@@ -201,44 +201,19 @@ describe('hook on, off and status', { timeout: 60000 }, () => {
     expect(run(home, ['hook', 'status']).out).toContain('is not on')
   })
 
-  it('a hook entry with the Portuguese names, which the command no longer takes, is the old entry: on replaces it, off removes it', () => {
+  it('an entry with the Portuguese names (sugerir --gancho), of this command or an older one, is not ours: on adds ours beside it, off leaves it', () => {
     const home = makeHome()
     const s = readSettings(home)
-    const pt = `node -e "require('child_process').spawnSync('specialist-context sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})"`
-    s.hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: pt }] }] }
+    const pt = { hooks: [{ type: 'command', command: `node -e "require('child_process').spawnSync('specialist-context sugerir --gancho',{shell:true})"` }] }
+    const old = { hooks: [{ type: 'command', command: `node -e "require('child_process').spawnSync('specialist-agent sugerir --gancho',{shell:true})"` }] }
+    s.hooks = { UserPromptSubmit: [pt, old] }
     write(settingsOf(home), s)
-    const status = run(home, ['hook', 'status']).out
-    expect(status).toContain('is not on')
-    expect(status).toContain('old command')
+    expect(run(home, ['hook', 'status']).out).toContain('is not on')
     expect(run(home, ['hook', 'on', '--yes']).code).toBe(0)
-    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([{ hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }])
-    s.hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: pt }] }] }
-    write(settingsOf(home), s)
+    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([pt, old, { hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }])
     expect(run(home, ['hook', 'off', '--yes']).code).toBe(0)
-    expect(readSettings(home).hooks).toBeUndefined()
+    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([pt, old])
   })
-
-  it('the entry an older build wrote with the old command is replaced by on and removed by off; other tools stay', () => {
-    const home = makeHome()
-    const s = readSettings(home)
-    const old = `node -e "require('child_process').spawnSync('specialist-agent sugerir --gancho',{shell:true,stdio:['inherit','inherit','ignore']})"`
-    const other = { hooks: [{ type: 'command', command: 'echo specialist-agent-like but another tool' }] }
-    s.hooks = { UserPromptSubmit: [other, { hooks: [{ type: 'command', command: old }] }] }
-    write(settingsOf(home), s)
-    const status = run(home, ['hook', 'status']).out
-    expect(status).toContain('is not on')
-    expect(status).toContain('old command')
-    expect(run(home, ['hook', 'on', '--yes']).code).toBe(0)
-    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([other, { hooks: [{ type: 'command', command: PORTABLE_HOOK_COMMAND }] }])
-    expect(run(home, ['hook', 'on', '--yes']).out).toContain('already on')
-    // off with only the old entry also removes it
-    const s2 = readSettings(home)
-    s2.hooks.UserPromptSubmit = [other, { hooks: [{ type: 'command', command: old }] }]
-    write(settingsOf(home), s2)
-    expect(run(home, ['hook', 'off', '--yes']).code).toBe(0)
-    expect(readSettings(home).hooks.UserPromptSubmit).toEqual([other])
-  })
-
   it('without other hooks, off brings the file back to what it was (without the hooks key)', () => {
     const home = makeHome()
     const before = readSettings(home)
@@ -370,7 +345,7 @@ describe('the plugin hook', { timeout: 60000 }, () => {
     const item = ctl.items('claude').find((i) => i.id === id)!
     expect(item.hasHooks).toBe(true)
     expect(item.manageable).toBe(false)
-    for (const profile of ['video', 'web', 'dados']) expect(ctl.profilePlan(profile, 'claude').store.map((i) => i.id)).not.toContain(id)
+    for (const profile of ['video', 'web', 'data']) expect(ctl.profilePlan(profile, 'claude').store.map((i) => i.id)).not.toContain(id)
     expect(() => ctl.store(['specialist-context@specialist-context'], { ai: 'claude' })).toThrow()
     expect(ctl.items('claude').find((i) => i.id === id)!.inLibrary).toBeFalsy()
   })

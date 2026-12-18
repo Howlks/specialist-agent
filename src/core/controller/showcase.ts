@@ -12,11 +12,11 @@ export interface PreviewItem {
 }
 
 export interface ProfilePreview {
-  /** The `ligados`, in the code's order. */
+  /** The code's `enabled`, in the code's order. */
   enabled: PreviewItem[]
   /** What the enabled ones need that the code does not list as enabled. */
   dependencies: PreviewItem[]
-  /** The `guardados` that stay stashed, with the dependencies only they need. */
+  /** The code's `stashed` that stay stashed, with the dependencies only they need. */
   stashed: PreviewItem[]
   /** Ids of the code that are not in the catalog. */
   missing: string[]
@@ -26,16 +26,16 @@ export interface ProfilePreview {
   cost: Weight
 }
 
-export function profilePreview(shared: Pick<SharedProfile, 'ligados' | 'guardados'>, catalog: Catalog | null | undefined): ProfilePreview {
+export function profilePreview(shared: Pick<SharedProfile, 'enabled' | 'stashed'>, catalog: Catalog | null | undefined): ProfilePreview {
   const find = catalogLookup(catalog)
-  const packs = catalog?.pacotes || []
+  const packs = Array.isArray(catalog?.packs) ? catalog.packs : []
   const sides = sharedSides(shared, catalog)
   const item = (id: string): PreviewItem => {
     const m = find(id)
     return { id, name: typeof m?.name === 'string' && m.name ? m.name : id, seal: itemSeal(m), advanced: isAdvancedItem(m, packs) }
   }
   const listed = new Set<string>()
-  for (const raw of Array.isArray(shared.ligados) ? shared.ligados : []) {
+  for (const raw of Array.isArray(shared.enabled) ? shared.enabled : []) {
     const m = find(String(raw))
     if (m) listed.add(m.id)
   }

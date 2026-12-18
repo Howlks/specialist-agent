@@ -7,24 +7,24 @@ import { RESERVED_PROFILE_IDS, isProfileId } from './profiles.ts'
 import type { Profile } from './types.ts'
 
 /**
- * The content of a `SAP-` code. A wire format the manager defines, so its keys are the ones it writes: `ligados` are
- * the catalog ids the profile keeps enabled, `guardados` the ones it installs and leaves in the library, and `nota` is
+ * The content of a `SAP-` code. A wire format the manager defines, so its keys are the ones it writes: `enabled` are
+ * the catalog ids the profile keeps enabled, `stashed` the ones it installs and leaves in the library, and `note` is
  * the profile's description.
  */
 export interface SharedProfile {
-  versao: 1
+  version: 1
   id: string
-  nome: string
-  nota: string
-  palavras: string[]
-  categorias: string[]
-  ligados: string[]
-  guardados: string[]
+  name: string
+  note: string
+  keywords: string[]
+  categories: string[]
+  enabled: string[]
+  stashed: string[]
 }
 
 /** The effective seal of a catalog item; `none` when it has none. */
-export type Seal = 'ok' | 'atencao' | 'risco' | 'none'
-export const SEALS: readonly Seal[] = Object.freeze(['ok', 'atencao', 'risco', 'none'])
+export type Seal = 'ok' | 'warning' | 'risk' | 'none'
+export const SEALS: readonly Seal[] = Object.freeze(['ok', 'warning', 'risk', 'none'])
 
 /** The longest profile id. */
 export const PROFILE_ID_MAX = 32
@@ -34,16 +34,16 @@ type Lookup = (id: string) => CatalogItem | undefined
 /** Finds a catalog item by id, without case. */
 export function catalogLookup(catalog: Catalog | null | undefined): Lookup {
   const byId = new Map<string, CatalogItem>()
-  for (const m of catalog?.itens || []) if (m && typeof m.id === 'string' && !byId.has(m.id.toLowerCase())) byId.set(m.id.toLowerCase(), m)
+  for (const m of Array.isArray(catalog?.items) ? catalog.items : []) if (m && typeof m.id === 'string' && !byId.has(m.id.toLowerCase())) byId.set(m.id.toLowerCase(), m)
   return (id) => byId.get(String(id ?? '').toLowerCase())
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
 
 /**
- * The shared profile of a profile: `ligados` are the ids of `catalogItems` and `include` that are in the catalog,
- * `guardados` those of `exclude`; without case, written as the catalog writes them, in the profile's order, each once.
- * An id on both sides stays only in `guardados`. Whatever is not a catalog id goes to `leftOut`, once each.
+ * The shared profile of a profile: `enabled` are the ids of `catalogItems` and `include` that are in the catalog,
+ * `stashed` those of `exclude`; without case, written as the catalog writes them, in the profile's order, each once.
+ * An id on both sides stays only in `stashed`. Whatever is not a catalog id goes to `leftOut`, once each.
  */
 export function sharedFromProfile(profile: Profile, catalog: Catalog | null | undefined): { shared: SharedProfile; leftOut: string[] } {
   const find = catalogLookup(catalog)
@@ -58,18 +58,18 @@ export function sharedFromProfile(profile: Profile, catalog: Catalog | null | un
     }
     return out
   }
-  const guardados = side(strings(profile.exclude))
-  const ligados = side([...strings(profile.catalogItems), ...strings(profile.include)]).filter((id) => !guardados.includes(id))
+  const stashed = side(strings(profile.exclude))
+  const enabled = side([...strings(profile.catalogItems), ...strings(profile.include)]).filter((id) => !stashed.includes(id))
   return {
     shared: {
-      versao: 1,
+      version: 1,
       id: profile.id,
-      nome: profile.name,
-      nota: profile.description,
-      palavras: [...strings(profile.keywords)],
-      categorias: [...strings(profile.categories)],
-      ligados,
-      guardados,
+      name: profile.name,
+      note: profile.description,
+      keywords: [...strings(profile.keywords)],
+      categories: [...strings(profile.categories)],
+      enabled,
+      stashed,
     },
     leftOut,
   }
@@ -101,13 +101,13 @@ export function withDependencies(ids: readonly string[], catalog: Catalog | null
 }
 
 /**
- * What a shared profile leaves enabled and stashed: `enabled` is `ligados` with their dependencies; `stashed` is
- * `guardados` with theirs, without what is already enabled (a dependency of an enabled item is enabled; one that only
+ * What a shared profile leaves enabled and stashed: `enabled` is its `enabled` with their dependencies; `stashed` is
+ * its `stashed` with theirs, without what is already enabled (a dependency of an enabled item is enabled; one that only
  * serves a stashed item stays stashed). Ids not in the catalog go to `missing`.
  */
-export function sharedSides(shared: Pick<SharedProfile, 'ligados' | 'guardados'>, catalog: Catalog | null | undefined): { enabled: string[]; stashed: string[]; missing: string[] } {
-  const on = withDependencies(strings(shared.ligados), catalog)
-  const off = withDependencies(strings(shared.guardados), catalog)
+export function sharedSides(shared: Pick<SharedProfile, 'enabled' | 'stashed'>, catalog: Catalog | null | undefined): { enabled: string[]; stashed: string[]; missing: string[] } {
+  const on = withDependencies(strings(shared.enabled), catalog)
+  const off = withDependencies(strings(shared.stashed), catalog)
   return {
     enabled: on.ids,
     stashed: off.ids.filter((id) => !on.ids.includes(id)),
@@ -123,10 +123,10 @@ export function profileFromShared(shared: SharedProfile, id: string, catalog: Ca
   const sides = sharedSides(shared, catalog)
   return {
     id,
-    name: String(shared.nome ?? ''),
-    description: String(shared.nota ?? ''),
-    keywords: strings(shared.palavras),
-    categories: strings(shared.categorias),
+    name: String(shared.name ?? ''),
+    description: String(shared.note ?? ''),
+    keywords: strings(shared.keywords),
+    categories: strings(shared.categories),
     catalogItems: sides.enabled,
     include: [],
     exclude: sides.stashed,
@@ -152,15 +152,15 @@ export function freeProfileId(id: string, taken: Iterable<string>): string {
   }
 }
 
-/** The effective seal: the curation's review wins over the check; anything but `ok`, `atencao` or `risco` is `none`. */
+/** The effective seal: the curation's review wins over the check; anything but `ok`, `warning` or `risk` is `none`. */
 export function itemSeal(item: CatalogItem | null | undefined): Seal {
-  const seg = item?.seg
-  if (!seg || typeof seg !== 'object') return 'none'
-  const level = (typeof seg.revisado === 'object' && seg.revisado ? seg.revisado.nivel : undefined) || seg.nivel
-  return level === 'ok' || level === 'atencao' || level === 'risco' ? level : 'none'
+  const security = item?.security
+  if (!security || typeof security !== 'object') return 'none'
+  const level = (typeof security.reviewed === 'object' && security.reviewed ? security.reviewed.level : undefined) || security.level
+  return level === 'ok' || level === 'warning' || level === 'risk' ? level : 'none'
 }
 
-const advanced = (x: { avancado?: unknown } | null | undefined) => !!x && (x.avancado === 1 || x.avancado === true)
+const advanced = (x: { advanced?: unknown } | null | undefined) => !!x && (x.advanced === 1 || x.advanced === true)
 
 /** Advanced use: the item is marked, or every pack that has it is an advanced use pack. */
 export function isAdvancedItem(item: CatalogItem | null | undefined, packs: readonly Pack[] = []): boolean {
@@ -205,4 +205,4 @@ export function catalogWeight(ids: readonly string[], catalog: Catalog | null | 
 }
 
 /** An empty count per seal. */
-export const sealCounts = (): Record<Seal, number> => ({ ok: 0, atencao: 0, risco: 0, none: 0 })
+export const sealCounts = (): Record<Seal, number> => ({ ok: 0, warning: 0, risk: 0, none: 0 })

@@ -38,7 +38,7 @@ function controllerHome() {
   roots.push(h.root)
   const ctl = createController({ home: h.home, project: h.project, env: {}, os: 'linux', catalog: null, now: NOW })
   const sa = join(h.home, '.specialist-agent')
-  return { h, ctl, perfis: join(sa, 'perfis.json'), manifest: join(sa, 'biblioteca', 'manifesto.json'), library: join(sa, 'biblioteca') }
+  return { h, ctl, profiles: join(sa, 'profiles.json'), manifest: join(sa, 'library', 'manifest.json'), library: join(sa, 'library') }
 }
 
 /** A home with a skill and a server stored (and a Codex server turned off in place), and its export. */
@@ -46,13 +46,13 @@ function exported() {
   const a = controllerHome()
   const done = a.ctl.store(['claude:skill:remotion-video', 'claude:mcp:playwright', 'codex:mcp:blender'])
   expect(done.flatMap((r) => r.errors)).toEqual([])
-  write(a.perfis, { versao: 1, fixos: ['caveman'], perfis: { mine: { nome: 'Mine' } } })
+  write(a.profiles, { version: 1, pinned: ['caveman'], profiles: { mine: { name: 'Mine' } } })
   return { a, out: a.ctl.exportLibrary() }
 }
 
-/** The backup folder as the manager writes it: each item's copy under biblioteca/<para>. */
+/** The backup folder as the manager writes it: each item's copy under library/<storedPath>. */
 function backupFolder(a: ReturnType<typeof controllerHome>, out: LibraryExport): string {
-  const folder = join(a.h.root, 'backup', 'biblioteca')
+  const folder = join(a.h.root, 'backup', 'library')
   for (const item of out.items) copyTree(item.source, join(folder, ...item.path.split('/')))
   return folder
 }
@@ -65,10 +65,10 @@ function otherComputer() {
   return b
 }
 
-const entries = (out: LibraryExport) => out.manifest.guardados as Record<string, unknown>[]
+const entries = (out: LibraryExport) => out.manifest.stored as Record<string, unknown>[]
 
 describe('exportLibrary: what a backup sends', { timeout: 30000 }, () => {
-  it('only arquivo and json items, with portable paths, the key order and perfis.json as it is', () => {
+  it('only file and json items, with portable paths, the key order and profiles.json as it is', () => {
     const { a, out } = exported()
     expect(out.leftOut).toEqual([{ id: 'codex:mcp:blender', ai: 'codex', reason: 'inPlace' }])
     expect(out.items.map((i) => [i.id, i.path])).toEqual([
@@ -80,20 +80,20 @@ describe('exportLibrary: what a backup sends', { timeout: 30000 }, () => {
     expect(skillItem.files.every((f) => f.size > 0 && !f.link)).toBe(true)
     expect(skillItem.source).toBe(join(a.library, 'claude', 'skill', 'remotion-video'))
     expect(entries(out).find((g) => g.id === 'claude:skill:remotion-video')).toMatchObject({
-      ia: 'claude',
-      tipo: 'skill',
-      alavanca: { modo: 'arquivo', caminho: '~/.claude/skills/remotion-video' },
-      para: 'claude/skill/remotion-video',
-      instrucoes: '~/.specialist-agent/biblioteca/claude/skill/remotion-video/SKILL.md',
+      ai: 'claude',
+      kind: 'skill',
+      lever: { mode: 'file', path: '~/.claude/skills/remotion-video' },
+      storedPath: 'claude/skill/remotion-video',
+      instructionsFile: '~/.specialist-agent/library/claude/skill/remotion-video/SKILL.md',
     })
-    expect(entries(out).find((g) => g.id === 'claude:mcp:playwright')).toMatchObject({ alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'playwright'] }, para: 'claude/mcp/playwright.json' })
-    expect(out.manifest.versao).toBe(1)
-    expect(Object.keys(out.manifest.ordens as object)).toEqual(['~/.claude.json#mcpServers'])
-    expect(out.manifest).not.toHaveProperty('criados')
-    expect(out.manifest).not.toHaveProperty('perfis')
+    expect(entries(out).find((g) => g.id === 'claude:mcp:playwright')).toMatchObject({ lever: { mode: 'json', file: '~/.claude.json', key: ['mcpServers', 'playwright'] }, storedPath: 'claude/mcp/playwright.json' })
+    expect(out.manifest.version).toBe(1)
+    expect(Object.keys(out.manifest.keyOrders as object)).toEqual(['~/.claude.json#mcpServers'])
+    expect(out.manifest).not.toHaveProperty('created')
+    expect(out.manifest).not.toHaveProperty('profiles')
     // No path of this computer goes in the record.
     expect(JSON.stringify(out.manifest)).not.toContain('sa-controller-')
-    expect(out.profiles).toBe(readFileSync(a.perfis, 'utf8'))
+    expect(out.profiles).toBe(readFileSync(a.profiles, 'utf8'))
   })
   it('leaves out an item whose copy is gone, skips .git and node_modules, and reads only', () => {
     const a = controllerHome()
@@ -116,10 +116,10 @@ describe('exportLibrary: what a backup sends', { timeout: 30000 }, () => {
     writeFileSync(manifest, '{ broken')
     expect(ctl.library.inspect()).toMatchObject({ state: 'unreadable', manifest: null })
     expect(() => ctl.exportLibrary()).toThrow(manifest)
-    writeFileSync(manifest, JSON.stringify({ versao: 2, guardados: [] }))
+    writeFileSync(manifest, JSON.stringify({ version: 2, stored: [] }))
     expect(ctl.library.inspect()).toMatchObject({ state: 'otherVersion', manifest: null })
     expect(() => ctl.exportLibrary()).toThrow(manifest)
-    writeFileSync(manifest, JSON.stringify({ versao: 1, guardados: [], criados: [], perfis: {} }))
+    writeFileSync(manifest, JSON.stringify({ version: 1, stored: [], created: [], profiles: {} }))
     expect(ctl.library.inspect().state).toBe('ok')
   })
   it('a manifest or a copy that lstat cannot reach (not ENOENT) is unreadable, never missing', () => {
@@ -140,7 +140,7 @@ describe('exportLibrary: what a backup sends', { timeout: 30000 }, () => {
 })
 
 describe('importLibrary: receiving a backup on another computer', { timeout: 30000 }, () => {
-  it('a simulation changes nothing; the real one records, copies, creates the router and writes perfis.json where there is none', () => {
+  it('a simulation changes nothing; the real one records, copies, creates the router and writes profiles.json where there is none', () => {
     const { a, out } = exported()
     const folder = backupFolder(a, out)
     const b = otherComputer()
@@ -160,7 +160,7 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
       ['claude:skill:remotion-video', 'imported'],
     ])
     expect(done.profiles).toBe('written')
-    expect(readFileSync(b.perfis, 'utf8')).toBe(out.profiles)
+    expect(readFileSync(b.profiles, 'utf8')).toBe(out.profiles)
     expect(done.router.length).toBeGreaterThan(0)
     const stored = b.ctl.library.read().stored
     const skillRecord = stored.find((g) => g.id === 'claude:skill:remotion-video')!
@@ -179,7 +179,7 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     expect(Object.keys(servers)).toEqual(['playwright', 'postgres'])
     expect(servers.playwright).toEqual({ type: 'stdio', command: 'npx', args: ['@playwright/mcp@latest'] })
 
-    // Again: everything is already here, and the local perfis.json stays.
+    // Again: everything is already here, and the local profiles.json stays.
     const again = b.ctl.importLibrary(input)
     expect(again.items.map((i) => i.status)).toEqual(['exists', 'exists'])
     expect(again.profiles).toBe('kept')
@@ -190,9 +190,9 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     const folder = backupFolder(a, out)
     const b = otherComputer()
     remove(join(b.h.home, '.cursor'))
-    const skillEntry = entries(out).find((g) => g.tipo === 'skill')!
-    const mcpEntry = entries(out).find((g) => g.tipo === 'mcp')!
-    const noInstructions = { ...skillEntry, instrucoes: undefined }
+    const skillEntry = entries(out).find((g) => g.kind === 'skill')!
+    const mcpEntry = entries(out).find((g) => g.kind === 'mcp')!
+    const noInstructions = { ...skillEntry, instructionsFile: undefined }
     // A folder with a link inside, and a server copy that is not a JSON object.
     const target = join(a.h.root, 'elsewhere')
     mkdirSync(target, { recursive: true })
@@ -204,28 +204,28 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     write(join(outside, 'evil', 'SKILL.md'), skill('evil', 'Evil.'))
     symlinkSync(outside, join(folder, 'claude', 'outside'), 'junction')
     const manifest = {
-      versao: 1,
-      guardados: [
-        { ...skillEntry, id: 'claude:skill:a', para: '../x' },
-        { ...skillEntry, id: 'claude:skill:b', para: '/etc/x' },
-        { ...skillEntry, id: 'claude:skill:c', para: 'C:/x' },
-        { ...skillEntry, id: 'claude:skill:d', alavanca: { modo: 'arquivo', caminho: '~/../x' } },
-        { ...skillEntry, id: 'claude:skill:e', alavanca: { modo: 'arquivo', caminho: '/tmp/x' } },
-        { ...skillEntry, id: 'claude:skill:f', alavanca: { modo: 'arquivo', caminho: '~/.bashrc' } },
-        { ...skillEntry, id: 'claude:skill:g', instrucoes: '~/elsewhere/SKILL.md' },
-        { ...mcpEntry, id: 'claude:mcp:h', alavanca: { modo: 'json', arquivo: '~/.claude/settings.json', chave: ['hooks', 'x'] } },
-        { ...skillEntry, id: 'claude:skill:i', alavanca: { modo: 'toml', arquivo: '~/.codex/config.toml', tabela: ['mcp_servers', 'x'] } },
-        { ...noInstructions, id: 'claude:skill:j', para: 'claude/skill/not-there' },
-        { ...skillEntry, id: 'gemini:skill:k', ia: 'gemini' },
-        { ...skillEntry, id: 'claude:x:l', tipo: 'weird' },
-        { id: 'claude:skill:m', ia: 'claude', alavanca: { modo: 'future' } },
-        { ...noInstructions, id: 'claude:skill:linked', para: 'claude/skill/linked', alavanca: { modo: 'arquivo', caminho: '~/.claude/skills/linked' } },
-        { ...mcpEntry, id: 'claude:mcp:bad', nome: 'bad', para: 'claude/mcp/bad.json', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'bad'] } },
-        { ...noInstructions, id: 'cursor:skill:x', ia: 'cursor', para: 'claude/skill/remotion-video', alavanca: { modo: 'arquivo', caminho: '~/.cursor/skills/x' } },
-        { ...mcpEntry, id: 'claude:mcp:postgres', nome: 'postgres', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'postgres'] } },
-        { ...noInstructions, id: 'claude:skill:evil', para: 'claude/outside/evil', alavanca: { modo: 'arquivo', caminho: '~/.claude/skills/evil' } },
-        { ...mcpEntry, id: 'claude:mcp:proto', nome: 'proto', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', '__proto__'] } },
-        { ...mcpEntry, id: 'claude:mcp:ctor', nome: 'ctor', alavanca: { modo: 'json', arquivo: '~/.claude.json', chave: ['mcpServers', 'constructor'] } },
+      version: 1,
+      stored: [
+        { ...skillEntry, id: 'claude:skill:a', storedPath: '../x' },
+        { ...skillEntry, id: 'claude:skill:b', storedPath: '/etc/x' },
+        { ...skillEntry, id: 'claude:skill:c', storedPath: 'C:/x' },
+        { ...skillEntry, id: 'claude:skill:d', lever: { mode: 'file', path: '~/../x' } },
+        { ...skillEntry, id: 'claude:skill:e', lever: { mode: 'file', path: '/tmp/x' } },
+        { ...skillEntry, id: 'claude:skill:f', lever: { mode: 'file', path: '~/.bashrc' } },
+        { ...skillEntry, id: 'claude:skill:g', instructionsFile: '~/elsewhere/SKILL.md' },
+        { ...mcpEntry, id: 'claude:mcp:h', lever: { mode: 'json', file: '~/.claude/settings.json', key: ['hooks', 'x'] } },
+        { ...skillEntry, id: 'claude:skill:i', lever: { mode: 'toml', file: '~/.codex/config.toml', table: ['mcp_servers', 'x'] } },
+        { ...noInstructions, id: 'claude:skill:j', storedPath: 'claude/skill/not-there' },
+        { ...skillEntry, id: 'gemini:skill:k', ai: 'gemini' },
+        { ...skillEntry, id: 'claude:x:l', kind: 'weird' },
+        { id: 'claude:skill:m', ai: 'claude', lever: { mode: 'future' } },
+        { ...noInstructions, id: 'claude:skill:linked', storedPath: 'claude/skill/linked', lever: { mode: 'file', path: '~/.claude/skills/linked' } },
+        { ...mcpEntry, id: 'claude:mcp:bad', name: 'bad', storedPath: 'claude/mcp/bad.json', lever: { mode: 'json', file: '~/.claude.json', key: ['mcpServers', 'bad'] } },
+        { ...noInstructions, id: 'cursor:skill:x', ai: 'cursor', storedPath: 'claude/skill/remotion-video', lever: { mode: 'file', path: '~/.cursor/skills/x' } },
+        { ...mcpEntry, id: 'claude:mcp:postgres', name: 'postgres', lever: { mode: 'json', file: '~/.claude.json', key: ['mcpServers', 'postgres'] } },
+        { ...noInstructions, id: 'claude:skill:evil', storedPath: 'claude/outside/evil', lever: { mode: 'file', path: '~/.claude/skills/evil' } },
+        { ...mcpEntry, id: 'claude:mcp:proto', name: 'proto', lever: { mode: 'json', file: '~/.claude.json', key: ['mcpServers', '__proto__'] } },
+        { ...mcpEntry, id: 'claude:mcp:ctor', name: 'ctor', lever: { mode: 'json', file: '~/.claude.json', key: ['mcpServers', 'constructor'] } },
       ],
     }
     const before = snapshot(b.h.root)
@@ -256,12 +256,12 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     const error = (id: string) => done.items.find((i) => i.id === id)!.error
     expect(error('claude:skill:evil')).toContain('link')
     expect(error('claude:skill:evil')).toContain('claude/outside')
-    expect(error('claude:mcp:proto')).toContain('chave')
+    expect(error('claude:mcp:proto')).toContain('key')
     expect(error('claude:mcp:ctor')).toContain('constructor')
-    expect(error('claude:skill:a')).toContain('para')
-    expect(error('claude:skill:d')).toContain('alavanca')
+    expect(error('claude:skill:a')).toContain('storedPath')
+    expect(error('claude:skill:d')).toContain('lever')
     expect(error('claude:skill:f')).toContain('.bashrc')
-    expect(error('claude:skill:g')).toContain('instrucoes')
+    expect(error('claude:skill:g')).toContain('instructionsFile')
     expect(error('claude:skill:linked')).toContain('link')
     expect(error('claude:mcp:bad')).toContain('JSON')
     expect(done.profiles).toBe('none')
@@ -274,9 +274,9 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     const folder = backupFolder(a, out)
     const b = otherComputer()
     const before = snapshot(b.h.root)
-    expect(() => b.ctl.importLibrary({ manifest: { ...out.manifest, versao: 2 }, folder })).toThrow('version 1')
+    expect(() => b.ctl.importLibrary({ manifest: { ...out.manifest, version: 2 }, folder })).toThrow('version 1')
     expect(() => b.ctl.importLibrary({ manifest: 'text', folder })).toThrow('version 1')
-    expect(b.ctl.importLibrary({ manifest: { versao: 1, guardados: [] }, folder, profiles: '[1]' }).profiles).toBe('invalid')
+    expect(b.ctl.importLibrary({ manifest: { version: 1, stored: [] }, folder, profiles: '[1]' }).profiles).toBe('invalid')
     expect(snapshot(b.h.root)).toEqual(before)
   })
 
@@ -291,19 +291,19 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     expect(snapshot(b.h.root)).toEqual(before)
   })
 
-  it('a local perfis.json that cannot be read is reported in the result; the items are received anyway', () => {
+  it('a local profiles.json that cannot be read is reported in the result; the items are received anyway', () => {
     const { a, out } = exported()
     const folder = backupFolder(a, out)
     const b = otherComputer()
     // A folder where the file should be: reading it fails with EISDIR.
-    mkdirSync(b.perfis, { recursive: true })
+    mkdirSync(b.profiles, { recursive: true })
     const plan = b.ctl.importLibrary({ manifest: out.manifest, folder, profiles: out.profiles }, { simulate: true })
     expect(plan).toMatchObject({ profiles: 'failed', simulated: true })
-    expect(plan.profilesError).toContain(b.perfis)
+    expect(plan.profilesError).toContain(b.profiles)
     const done = b.ctl.importLibrary({ manifest: out.manifest, folder, profiles: out.profiles }, { noRouter: true })
     expect(done.items.map((i) => i.status)).toEqual(['imported', 'imported'])
     expect(done.profiles).toBe('failed')
-    expect(done.profilesError).toContain(b.perfis)
+    expect(done.profilesError).toContain(b.profiles)
   })
 
   it('noRouter receives the items without creating the router; the server copy is owner-only', () => {

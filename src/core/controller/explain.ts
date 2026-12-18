@@ -23,11 +23,11 @@ export function filesThatChange(change: { enable: readonly ContextItem[]; store:
 export interface EnabledSecurity {
   /** How many items have each effective seal; `none` is "not analyzed" (no catalog item or no seal). */
   counts: Record<Seal, number>
-  /** The items at `atencao` or `risco`, in the order given. */
-  flagged: { id: string; name: string; seal: 'atencao' | 'risco' }[]
+  /** The items at `warning` or `risk`, in the order given. */
+  flagged: { id: string; name: string; seal: 'warning' | 'risk' }[]
 }
 
-/** The effective seal of each item's catalog item, counted, with the `atencao` and `risco` ones listed. */
+/** The effective seal of each item's catalog item, counted, with the `warning` and `risk` ones listed. */
 export function enabledSecurity(items: readonly ContextItem[], catalog: Catalog | null | undefined): EnabledSecurity {
   const find = catalogLookup(catalog)
   const counts = sealCounts()
@@ -35,7 +35,7 @@ export function enabledSecurity(items: readonly ContextItem[], catalog: Catalog 
   for (const i of items) {
     const seal = i.catalogId ? itemSeal(find(i.catalogId)) : 'none'
     counts[seal]++
-    if (seal === 'atencao' || seal === 'risco') flagged.push({ id: i.id, name: i.name, seal })
+    if (seal === 'warning' || seal === 'risk') flagged.push({ id: i.id, name: i.name, seal })
   }
   return { counts, flagged }
 }

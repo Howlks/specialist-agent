@@ -9,7 +9,7 @@ import { readJson, writeJson } from './files.ts'
 import { type Measurements, measurementsFromDisk, measurementsToDisk } from './store-format.ts'
 
 /** The measurements file, inside the controller's home folder. Name shared with the manager. */
-export const MEASUREMENTS_FILE = 'mcp-medidas.json'
+export const MEASUREMENTS_FILE = 'mcp-measurements.json'
 
 const quote = (a: string) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)
 

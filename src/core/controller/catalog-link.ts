@@ -27,6 +27,9 @@ export function mcpName(cmd: string): string | null {
 
 export function createCatalogLinker(catalog: Catalog | null | undefined): CatalogLinker {
   if (!catalog) return () => null
+  // A catalog of another shape (an older one without `items`) links nothing.
+  const items = Array.isArray(catalog.items) ? catalog.items : []
+  const packs = Array.isArray(catalog.packs) ? catalog.packs : []
   const names = new Map<string, Set<string>>()
   const add = (k: string | null | undefined, id: string) => {
     if (!k) return
@@ -34,9 +37,9 @@ export function createCatalogLinker(catalog: Catalog | null | undefined): Catalo
     if (!names.has(key)) names.set(key, new Set())
     names.get(key)!.add(id)
   }
-  for (const m of catalog.itens) {
+  for (const m of items) {
     add(m.id, m.id)
-    const i = m.i || ({} as Catalog['itens'][number]['i'])
+    const i = m.i || ({} as Catalog['items'][number]['i'])
     if (i.t === 'skilldir') add(i.dir, m.id)
     const detect = m.detect as { skills?: string[] } | undefined
     for (const s of detect?.skills || []) add(s, m.id)
@@ -46,9 +49,9 @@ export function createCatalogLinker(catalog: Catalog | null | undefined): Catalo
       if (/\bmcp add\b/.test(c)) add(mcpName(c), m.id)
     }
   }
-  const byId = new Map(catalog.itens.map((m) => [m.id, m]))
+  const byId = new Map(items.map((m) => [m.id, m]))
   const themes = new Map<string, Set<string>>()
-  for (const p of catalog.pacotes) for (const id of p.mods) if (p.tema) themes.set(id, new Set([...(themes.get(id) || []), p.tema]))
+  for (const p of packs) for (const id of Array.isArray(p.mods) ? p.mods : []) if (p.theme) themes.set(id, new Set([...(themes.get(id) || []), p.theme]))
   return (name) => {
     const k = String(name || '').toLowerCase()
     const ids = names.get(k) || names.get(k.split('@')[0] || '')

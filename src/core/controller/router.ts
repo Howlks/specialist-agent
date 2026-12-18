@@ -1,17 +1,14 @@
 // The router: a small skill (Claude Code, Codex, Cursor) or rule (Cursor) that tells the AI to ask the controller's
 // connector only for what the task needs. The description is what always stays in the context: it must be short.
 
-/** The router skill's name. The manager creates its own `specialist-roteador`: this name must differ from it. */
+/** The router skill's name. The manager creates its own `specialist-router`: this name must differ from it. */
 export const ROUTER_NAME = 'specialist-context-router'
 /** The MCP connector's name in the AI configurations, and the npm package and command that run it. */
 export const SERVER_NAME = 'specialist-context'
 
-/**
- * Names an older build of this controller used, and that the manager still uses for its own router and connector.
- * Items with these names are never stored; entries this controller created with them are replaced (see legacy.ts).
- */
-export const LEGACY_ROUTER_NAME = 'specialist-roteador'
-export const LEGACY_SERVER_NAME = 'specialist-agent'
+/** The manager's own router and connector. Items with these names are never stored, listed in a report or measured. */
+export const MANAGER_ROUTER_NAME = 'specialist-router'
+export const MANAGER_SERVER_NAME = 'specialist-agent'
 
 export const ROUTER_DESCRIPTION = 'Task needs a skill, agent or tool not loaded (video, web, data, games...)? Call find_skills (specialist-context MCP).'
 

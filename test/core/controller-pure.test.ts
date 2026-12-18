@@ -8,8 +8,7 @@ import { createIndex, search, stem, terms } from '../../src/core/controller/rank
 import { ROUTER_DESCRIPTION, routerRule, routerSkill } from '../../src/core/controller/router.ts'
 import { estimateTokens, formatTokens, fullMcpCost, listingCost, mcpNamesCost, toolCost } from '../../src/core/controller/tokens.ts'
 import { appendTable, keyDefined, keyParts, parseToml, removeTable, setKey, tableByPath } from '../../src/core/controller/toml.ts'
-import { type Ai, type CreatedEntry, itemId } from '../../src/core/controller/types.ts'
-import { LEGACY_ROUTER_MARKER, ownLegacyEntries } from '../../src/core/controller/legacy.ts'
+import { itemId } from '../../src/core/controller/types.ts'
 
 import { catalog } from './fake-catalog.ts'
 
@@ -226,21 +225,21 @@ describe('profiles', () => {
   const profiles = defaultProfiles(catalog)
   const p = (id: string) => profiles.find((x) => x.id === id)!
 
-  it('come from the catalog themes, with video, web, dados and jogos', () => {
+  it('come from the catalog themes, with video, web, data and games', () => {
     const ids = profiles.map((x) => x.id)
-    for (const id of ['video', 'web', 'dados', 'jogos', 'dev', 'terminal', 'local', 'reversa']) expect(ids).toContain(id)
-    expect(p('video').categories).toContain('midia')
-    expect(p('jogos').catalogItems.length).toBeGreaterThan(0)
-    for (const id of p('jogos').catalogItems) expect(catalog.pacotes.some((x) => x.tema === 'jogos' && x.mods.includes(id))).toBe(true)
+    for (const id of ['video', 'web', 'data', 'games', 'dev', 'terminal', 'local', 'reverse']) expect(ids).toContain(id)
+    expect(p('video').categories).toContain('media')
+    expect(p('games').catalogItems.length).toBeGreaterThan(0)
+    for (const id of p('games').catalogItems) expect(catalog.packs.some((x) => x.theme === 'games' && x.mods.includes(id))).toBe(true)
     expect(defaultProfiles(null).map((x) => x.id).sort()).toEqual(ids.slice().sort())
-    expect(p('dados').name).toBe('Data')
+    expect(p('data').name).toBe('Data')
   })
 
-  it('English aliases find the default profiles with Portuguese ids; a profile with that very id wins', () => {
-    expect(findProfile(profiles, 'data')!.id).toBe('dados')
-    expect(findProfile(profiles, 'GAMES')!.id).toBe('jogos')
-    expect(findProfile(profiles, 'reverse')!.id).toBe('reversa')
-    expect(findProfile(profiles, 'nope')).toBeNull()
+  it('finds a profile by its id without case; the old Portuguese ids find nothing', () => {
+    expect(findProfile(profiles, 'data')!.id).toBe('data')
+    expect(findProfile(profiles, 'GAMES')!.id).toBe('games')
+    expect(findProfile(profiles, 'reverse')!.id).toBe('reverse')
+    for (const old of ['dados', 'jogos', 'reversa', 'nope']) expect(findProfile(profiles, old), old).toBeNull()
     const mine = mergeProfiles(profiles, { version: 1, pinned: [], profiles: { data: { name: 'Mine' } } })
     expect(findProfile(mine, 'data')!.name).toBe('Mine')
   })
@@ -251,9 +250,9 @@ describe('profiles', () => {
     expect(matches(p('video'), item('helper', 'Adds subtitles to video files'))).toBe(true)
     expect(matches(p('video'), item('helper', 'Mentions a video once'))).toBe(false)
     expect(matches(p('web'), item('x', '', ['sites']))).toBe(true)
-    expect(matches(p('dados'), item('sql-helper', 'Write SQL queries'))).toBe(true)
-    expect(matches(p('jogos'), item('frontend-ui', 'Build web pages'))).toBe(false)
-    expect(matches(p('jogos'), { ...item('anything'), catalogId: p('jogos').catalogItems[0] })).toBe(true)
+    expect(matches(p('data'), item('sql-helper', 'Write SQL queries'))).toBe(true)
+    expect(matches(p('games'), item('frontend-ui', 'Build web pages'))).toBe(false)
+    expect(matches(p('games'), { ...item('anything'), catalogId: p('games').catalogItems[0] })).toBe(true)
   })
 
   it('a default profile does not pull an item by one generic word; a precise word still does', () => {
@@ -264,7 +263,7 @@ describe('profiles', () => {
       ['dev', 'git-notes'],
       ['web', 'web-scraper'],
       ['web', 'ui-kit'],
-      ['dados', 'data-cleaner'],
+      ['data', 'data-cleaner'],
       ['local', 'model-picker'],
       ['video', 'image-resizer'],
       ['video', 'edit-notes'],
@@ -274,7 +273,7 @@ describe('profiles', () => {
     for (const [profile, precise] of [
       ['dev', 'typescript-helper'],
       ['web', 'tailwind-kit'],
-      ['dados', 'sql-helper'],
+      ['data', 'sql-helper'],
       ['local', 'ollama-runner'],
       ['video', 'ffmpeg-tools'],
       ['terminal', 'tmux-layouts'],
@@ -296,8 +295,8 @@ describe('profiles', () => {
 
   it('suggests the task profile, in Portuguese or English', () => {
     expect(suggestProfile(profiles, 'editar um vídeo para o youtube')!.id).toBe('video')
-    expect(suggestProfile(profiles, 'consulta sql no postgres')!.id).toBe('dados')
-    expect(suggestProfile(profiles, 'a new level in my godot game')!.id).toBe('jogos')
+    expect(suggestProfile(profiles, 'consulta sql no postgres')!.id).toBe('data')
+    expect(suggestProfile(profiles, 'a new level in my godot game')!.id).toBe('games')
     // "level" is no longer a keyword (it is generic) and "godot" alone is one keyword: 1 point, below the rule.
     expect(suggestProfile(profiles, 'a new level in godot')).toBeNull()
     expect(suggestProfile(profiles, 'xyzzy')).toBeNull()
@@ -313,11 +312,11 @@ describe('profiles', () => {
 
 describe('item ids', () => {
   it('keep the kind and project segments of the shared contract', () => {
-    expect(itemId('claude', 'agent', 'x', 'user')).toBe('claude:agente:x')
-    expect(itemId('claude', 'command', 'x', 'user')).toBe('claude:comando:x')
-    expect(itemId('cursor', 'rule', 'x', 'project')).toBe('cursor:projeto:regra:x')
-    expect(itemId('codex', 'instructions', 'AGENTS.md', 'user')).toBe('codex:instrucoes:AGENTS.md')
-    expect(itemId('claude', 'skill', 'x', 'project')).toBe('claude:projeto:skill:x')
+    expect(itemId('claude', 'agent', 'x', 'user')).toBe('claude:agent:x')
+    expect(itemId('claude', 'command', 'x', 'user')).toBe('claude:command:x')
+    expect(itemId('cursor', 'rule', 'x', 'project')).toBe('cursor:project:rule:x')
+    expect(itemId('codex', 'instructions', 'AGENTS.md', 'user')).toBe('codex:instructions:AGENTS.md')
+    expect(itemId('claude', 'skill', 'x', 'project')).toBe('claude:project:skill:x')
   })
 })
 
@@ -355,31 +354,3 @@ describe('a server description without secrets (R16)', () => {
   })
 })
 
-describe('which old-name entries an older build of this controller created', () => {
-  const marked = `# router\n\n${LEGACY_ROUTER_MARKER} and tells how to undo it.\n`
-  const router = (ai: Ai, dir: string, own: boolean): CreatedEntry => ({ ai, lever: { mode: 'file', path: `/h/${dir}/skills/specialist-roteador/SKILL.md` }, value: own ? marked : '# router\n' })
-  const server = (ai: Ai): CreatedEntry =>
-    ai === 'codex'
-      ? { ai, lever: { mode: 'toml', file: '/h/.codex/config.toml', table: ['mcp_servers', 'specialist-agent'] }, value: {} }
-      : { ai, lever: { mode: 'json', file: `/h/${ai}.json`, key: ['mcpServers', 'specialist-agent'] }, value: {} }
-
-  it('its marked routers and the connectors of its AIs and of the AIs that saw its router', () => {
-    const created = [router('claude', '.claude', true), server('claude'), server('cursor'), server('codex')]
-    expect(ownLegacyEntries(created)).toEqual(created)
-  })
-
-  it('a connector of an AI without its own router stays when the manager has an old router too: it may belong to the manager', () => {
-    const managerRouter = router('codex', '.agents', false)
-    const created = [managerRouter, server('codex'), router('claude', '.claude', true), server('claude'), server('cursor')]
-    expect(ownLegacyEntries(created)).toEqual([created[2], created[3]])
-  })
-
-  it('a connector recorded before any marked router does not belong to this controller', () => {
-    const created = [server('cursor'), router('claude', '.claude', true), server('claude')]
-    expect(ownLegacyEntries(created)).toEqual([created[1], created[2]])
-  })
-
-  it('with no marked router, nothing is legacy', () => {
-    expect(ownLegacyEntries([router('claude', '.claude', false), server('claude'), server('cursor')])).toEqual([])
-  })
-})

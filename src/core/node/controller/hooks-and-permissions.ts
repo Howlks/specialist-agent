@@ -27,7 +27,7 @@ import { jsonLike } from './library.ts'
 import { type StashedSetting, type SettingsStash, SETTINGS_STASH_VERSION, settingsStashFromDisk, settingsStashToDisk } from './store-format.ts'
 
 /** The stash of hooks and permission rules taken out of their files, inside ~/.specialist-agent. Shared with the manager. */
-export const SETTINGS_STASH_FILE = 'ajustes-guardados.json'
+export const SETTINGS_STASH_FILE = 'saved-settings.json'
 
 /** Where Claude Code reads the managed policy on each system. */
 export function managedSettingsPaths(os: OS): string[] {

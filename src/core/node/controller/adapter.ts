@@ -6,7 +6,7 @@ import { basename, join, relative } from 'node:path'
 import type { OS } from '../../types.ts'
 import { serverDescription } from '../../controller/mcp-description.ts'
 import { asText, firstLine, parseFrontmatter } from '../../controller/frontmatter.ts'
-import { LEGACY_ROUTER_NAME, LEGACY_SERVER_NAME, ROUTER_NAME, SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
+import { MANAGER_ROUTER_NAME, MANAGER_SERVER_NAME, ROUTER_NAME, SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { UNMEASURED_MCP, estimateTokens, fullMcpCost, listingCost, mcpNamesCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
 import { itemId, type Ai, type ContextItem, type ItemKind, type Lever, type Scope } from '../../controller/types.ts'
@@ -64,7 +64,7 @@ export function withPluginRoot(c: McpConfig, root?: string): McpConfig {
 }
 
 /**
- * The key of a server's measurement in mcp-medidas.json. A user server: the fingerprint of its configuration (the key
+ * The key of a server's measurement in mcp-measurements.json. A user server: the fingerprint of its configuration (the key
  * the manager also uses). A plugin or project server: the fingerprint of the configuration as started
  * (`${CLAUDE_PLUGIN_ROOT}` replaced) plus the plugin folder and the folder it runs in, so two plugins with the same
  * `node ${CLAUDE_PLUGIN_ROOT}/server.js`, or two projects with the same `node server.js`, are measured apart.
@@ -134,12 +134,11 @@ export interface Adapter {
 export const offInConfig = (c: McpConfig) => c.enabled === false || c.disabled === true
 
 /**
- * The controller's own router and connector never go to the library, and neither do the ones under the old names
- * (an older build of this controller, or the manager, which still uses them).
+ * The controller's own router and connector never go to the library, and neither do the manager's.
  */
 export const isProtected = (kind: ItemKind, name: string) =>
-  ((kind === 'skill' || kind === 'rule') && (name === ROUTER_NAME || name === LEGACY_ROUTER_NAME)) ||
-  ((kind === 'mcp' || kind === 'plugin') && [SERVER_NAME, LEGACY_SERVER_NAME].includes(kind === 'plugin' ? name.split('@')[0]! : name))
+  ((kind === 'skill' || kind === 'rule') && (name === ROUTER_NAME || name === MANAGER_ROUTER_NAME)) ||
+  ((kind === 'mcp' || kind === 'plugin') && [SERVER_NAME, MANAGER_SERVER_NAME].includes(kind === 'plugin' ? name.split('@')[0]! : name))
 
 export interface SkillsOptions {
   ai: Ai
