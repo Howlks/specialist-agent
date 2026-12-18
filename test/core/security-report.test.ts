@@ -32,12 +32,12 @@ const KEY = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345'
 const GH = `ghp_${'a'.repeat(36)}`
 
 const catalog: Catalog = {
-  itens: [
-    { id: 'remotion', i: {}, seg: { nivel: 'atencao', verificadoEm: '2026-11-30', achados: [{ nivel: 'atencao' }, { nivel: 'info' }, { nivel: 'atencao' }] } },
-    { id: 'evil-mcp', i: {}, seg: { nivel: 'ok', revisado: { nivel: 'risco' }, verificadoEm: '2026-11-29', achados: [{ nivel: 'risco' }] } },
-    { id: 'clean', i: {}, seg: { nivel: 'ok', verificadoEm: '2026-11-28', achados: [] } },
+  items: [
+    { id: 'remotion', i: {}, security: { level: 'warning', checkedAt: '2026-11-30', findings: [{ level: 'warning' }, { level: 'info' }, { level: 'warning' }] } },
+    { id: 'evil-mcp', i: {}, security: { level: 'ok', reviewed: { level: 'risk' }, checkedAt: '2026-11-29', findings: [{ level: 'risk' }] } },
+    { id: 'clean', i: {}, security: { level: 'ok', checkedAt: '2026-11-28', findings: [] } },
   ],
-  pacotes: [],
+  packs: [],
 }
 
 const item = (over: Partial<ContextItem>): ContextItem => ({ id: 'x', ai: 'claude', kind: 'skill', name: 'x', description: '', scope: 'user', path: `${HOME}/.claude/skills/x`, enabled: true, tokens: 1, tags: [], manageable: true, ...over })
@@ -99,8 +99,8 @@ describe('security report: the pure function', () => {
   it('three lists: from the catalog (seal, check date, findings per level), at risk, outside the catalog', () => {
     const r = buildSecurityReport(input())
     expect(r.fromCatalog.map((i) => [i.name, i.seal, i.checkedAt, i.findings])).toEqual([
-      ['remotion-video', 'atencao', '2026-11-30', { atencao: 2, info: 1 }],
-      ['evil', 'risco', '2026-11-29', { risco: 1 }],
+      ['remotion-video', 'warning', '2026-11-30', { warning: 2, info: 1 }],
+      ['evil', 'risk', '2026-11-29', { risk: 1 }],
       ['clean', 'ok', '2026-11-28', {}],
     ])
     expect(r.atRisk.map((i) => i.name)).toEqual(['evil'])
@@ -276,7 +276,7 @@ describe('security report: the controller on the fake home', { timeout: 30000 },
     })
     write(join(home.project, '.claude', 'settings.json'), { permissions: { allow: ['Write'] } })
     const before = snapshot(home.root)
-    const ctl = createController({ home: home.home, project: home.project, env: {}, os: 'linux', catalog: { itens: [{ id: 'remotion-video', i: {}, seg: { nivel: 'ok', verificadoEm: '2026-11-30', achados: [] } }], pacotes: [] }, now: () => new Date(2026, 11, 5, 12), managedSettings: [join(home.root, 'none.json')] })
+    const ctl = createController({ home: home.home, project: home.project, env: {}, os: 'linux', catalog: { items: [{ id: 'remotion-video', i: {}, security: { level: 'ok', checkedAt: '2026-11-30', findings: [] } }], packs: [] }, now: () => new Date(2026, 11, 5, 12), managedSettings: [join(home.root, 'none.json')] })
     const r = ctl.securityReport({ projects: [home.project], version: '3.1.0', catalogDate: '2026-12-01' })
     expect(r.date).toBe('2026-12-05')
     expect(r.fromCatalog.length).toBeGreaterThan(0)

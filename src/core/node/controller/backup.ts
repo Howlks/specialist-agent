@@ -34,15 +34,15 @@ export interface ExportedItem {
 export type LeftOutReason = 'inPlace' | 'outsideHome' | 'missing'
 
 export interface LibraryExport {
-  /** The backup's `manifesto.json`, in the disk format: `versao: 1`, `guardados` and `ordens`, with portable paths. */
+  /** The backup's `manifest.json`, in the disk format: `version: 1`, `stored` and `keyOrders`, with portable paths. */
   manifest: Record<string, unknown>
   items: ExportedItem[]
   leftOut: { id: string; ai: Ai; reason: LeftOutReason }[]
-  /** The text of `perfis.json` as it is, or null when there is none. */
+  /** The text of `profiles.json` as it is, or null when there is none. */
   profiles: string | null
 }
 
-/** A backup to receive: its parsed `manifesto.json`, the folder its `para` paths are relative to, and `perfis.json`. */
+/** A backup to receive: its parsed `manifest.json`, the folder its `storedPath` paths are relative to, and `profiles.json`. */
 export interface LibraryImport {
   manifest: unknown
   folder: string
@@ -63,8 +63,8 @@ export interface ImportedItem {
 export interface ImportResult {
   items: ImportedItem[]
   /**
-   * `written`: there was no local perfis.json; `kept`: the local one stays; `invalid`: not a JSON object; `none`: none
-   * came; `failed`: the local perfis.json could not be read, or changed while it was written (see `profilesError`).
+   * `written`: there was no local profiles.json; `kept`: the local one stays; `invalid`: not a JSON object; `none`: none
+   * came; `failed`: the local profiles.json could not be read, or changed while it was written (see `profilesError`).
    */
   profiles: 'written' | 'kept' | 'invalid' | 'none' | 'failed'
   /** Why `profiles` is `failed`, with the path. The items were received anyway. */
@@ -135,14 +135,14 @@ export function createBackup(ctx: BackupContext) {
     return safeParts(list) ? join(home, ...list) : null
   }
 
-  /** A received `para`: relative, with `/`, no drive letter and no unsafe segment. */
-  const relativePara = (v: unknown): string[] | null => {
+  /** A received `storedPath`: relative, with `/`, no drive letter and no unsafe segment. */
+  const relativeStored = (v: unknown): string[] | null => {
     if (typeof v !== 'string' || isAbsolute(v) || /^[a-zA-Z]:/.test(v) || v.startsWith('/')) return null
     const list = v.split('/')
     return safeParts(list) ? list : null
   }
 
-  /** The library folder as a portable path, as the exporting computer wrote it (`~/.specialist-agent/biblioteca`). */
+  /** The library folder as a portable path, as the exporting computer wrote it (`~/.specialist-agent/library`). */
   const libraryPortable = toPortable(lib.folder)
 
   function listFilesOf(abs: string, rel: string, out: ExportedFile[]): void {
@@ -167,7 +167,7 @@ export function createBackup(ctx: BackupContext) {
   /**
    * What a backup sends, reading only. An unreadable manifest, or one of another version, stops with the path in the
    * error: a backup of it would carry an empty library. So does a library copy that cannot be read (only one that is
-   * not there is left out as `missing`). Only `arquivo` and `json` items go, with portable paths.
+   * not there is left out as `missing`). Only `file` and `json` items go, with portable paths.
    */
   function exportLibrary(): LibraryExport {
     const found = lib.inspect()
@@ -192,13 +192,13 @@ export function createBackup(ctx: BackupContext) {
         leftOut.push({ id: g.id, ai: g.ai, reason: 'missing' })
         continue
       }
-      const para = parts(relative(lib.folder, g.storedPath)).join('/')
+      const copyPath = parts(relative(lib.folder, g.storedPath)).join('/')
       const files: ExportedFile[] = []
-      listFilesOf(g.storedPath, para, files)
+      listFilesOf(g.storedPath, copyPath, files)
       const lever: Lever = l.mode === 'file' ? { mode: 'file', path: leverPath } : { mode: 'json', file: leverPath, key: [...l.key] }
       const { instructionsFile: _, ...rest } = g
-      stored.push({ ...rest, lever, storedPath: para, ...(instructions ? { instructionsFile: instructions } : {}) })
-      items.push({ id: g.id, ai: g.ai, kind: g.kind, name: g.name, path: para, source: g.storedPath, files })
+      stored.push({ ...rest, lever, storedPath: copyPath, ...(instructions ? { instructionsFile: instructions } : {}) })
+      items.push({ id: g.id, ai: g.ai, kind: g.kind, name: g.name, path: copyPath, source: g.storedPath, files })
     }
     // The key order of a configuration object goes with the servers taken out of it ("~/.claude.json#mcpServers").
     const orders: Record<string, string[]> = {}
@@ -226,20 +226,20 @@ export function createBackup(ctx: BackupContext) {
     if (!Object.hasOwn(KIND_SEGMENT, g.kind)) return refused(t().err.importKind(String(g.kind)))
     const l = g.lever
     if (l.mode !== 'file' && l.mode !== 'json') return refused(t().err.importLever(l.mode))
-    const para = relativePara(g.storedPath)
-    if (!para) return refused(t().err.importPath('para', String(g.storedPath)))
+    const copyPath = relativeStored(g.storedPath)
+    if (!copyPath) return refused(t().err.importPath('storedPath', String(g.storedPath)))
     const leverRaw = l.mode === 'file' ? l.path : l.file
     const target = fromPortable(leverRaw)
-    if (!target) return refused(t().err.importPath('alavanca', leverRaw))
+    if (!target) return refused(t().err.importPath('lever', leverRaw))
     // The instructions file: inside the library copy (as the library writes it) or inside the item's own place.
     let instructionsInCopy: string | undefined
     let instructionsFile: string | undefined
     if (g.instructionsFile !== undefined) {
       const abs = fromPortable(g.instructionsFile)
-      const copy = libraryPortable ? `${libraryPortable}/${para.join('/')}` : null
+      const copy = libraryPortable ? `${libraryPortable}/${copyPath.join('/')}` : null
       if (abs && copy && (g.instructionsFile === copy || g.instructionsFile.startsWith(copy + '/'))) instructionsInCopy = g.instructionsFile.slice(copy.length + 1)
       else if (abs && l.mode === 'file' && (samePath(target, abs) || inside(target, abs))) instructionsFile = abs
-      else return refused(t().err.importPath('instrucoes', g.instructionsFile))
+      else return refused(t().err.importPath('instructionsFile', g.instructionsFile))
     }
     // Only the AI's own place for that kind: a backup must not put a file anywhere in the home folder.
     let lever: Lever
@@ -249,7 +249,7 @@ export function createBackup(ctx: BackupContext) {
     } else {
       // A server name the object model treats as special (`__proto__`, `constructor`) could never come back cleanly.
       const name = l.key[1]
-      if (typeof name !== 'string' || !SERVER_NAME.test(name) || UNSAFE_KEYS.has(name)) return refused(t().err.importPath('chave', String(name)))
+      if (typeof name !== 'string' || !SERVER_NAME.test(name) || UNSAFE_KEYS.has(name)) return refused(t().err.importPath('key', String(name)))
       const own = l.key.length === 2 && l.key[0] === 'mcpServers' && g.kind === 'mcp' ? ctx.serverLever(g.ai, name) : null
       if (!own || own.mode !== 'json' || !samePath(own.file, target)) return refused(t().err.importPlace(leverRaw))
       lever = { mode: 'json', file: own.file, key: [...l.key] }
@@ -257,18 +257,18 @@ export function createBackup(ctx: BackupContext) {
     if (!ctx.present().includes(g.ai)) return { status: 'aiMissing' }
     // Every folder between the backup folder and the copy, too: a linked `claude` or `claude/skill` would bring files
     // from elsewhere on this computer into the library.
-    for (let i = 1; i < para.length; i++) {
-      const p = join(folder, ...para.slice(0, i))
-      if (!exists(p)) return refused(t().err.importMissing(para.join('/')))
-      if (lstatSync(p).isSymbolicLink()) return refused(t().err.importLink(para.slice(0, i).join('/')))
+    for (let i = 1; i < copyPath.length; i++) {
+      const p = join(folder, ...copyPath.slice(0, i))
+      if (!exists(p)) return refused(t().err.importMissing(copyPath.join('/')))
+      if (lstatSync(p).isSymbolicLink()) return refused(t().err.importLink(copyPath.slice(0, i).join('/')))
     }
-    const source = join(folder, ...para)
-    if (!exists(source)) return refused(t().err.importMissing(para.join('/')))
-    if (hasLink(source)) return refused(t().err.importLink(para.join('/')))
+    const source = join(folder, ...copyPath)
+    if (!exists(source)) return refused(t().err.importMissing(copyPath.join('/')))
+    if (hasLink(source)) return refused(t().err.importLink(copyPath.join('/')))
     let value: unknown
     if (lever.mode === 'json') {
       value = readJson<unknown>(source, undefined)
-      if (!isObj(value)) return refused(t().err.importNotJson(para.join('/')))
+      if (!isObj(value)) return refused(t().err.importNotJson(copyPath.join('/')))
     }
     // Already here: the same item in the local library (or earlier in this backup), or its way back is taken.
     const destination = destinationOf(lever)
@@ -288,9 +288,9 @@ export function createBackup(ctx: BackupContext) {
   }
 
   /**
-   * Receives a backup into the library. The manifest must be an object of `versao` 1. Each item is checked on its own
+   * Receives a backup into the library. The manifest must be an object of `version` 1. Each item is checked on its own
    * (see `check`); the ones that pass are recorded and copied whole, and the others are listed with their status. Then
-   * the router is ensured in each AI that got items, and `perfis.json` is written only where there is none. With
+   * the router is ensured in each AI that got items, and `profiles.json` is written only where there is none. With
    * `simulate`, nothing changes and the statuses are the same.
    */
   function importLibrary(input: LibraryImport, { simulate = false, noRouter = false }: ImportOptions = {}): ImportResult {
@@ -299,7 +299,7 @@ export function createBackup(ctx: BackupContext) {
     // A simulation too: an unreadable local manifest would make the plan say `imported` where the real run stops.
     lib.check()
     const items: ImportedItem[] = []
-    for (const o of parsed.opaque) items.push({ id: isObj(o) && typeof o.id === 'string' ? o.id : '', ai: isObj(o) && typeof o.ia === 'string' ? o.ia : '', status: 'refused', error: t().err.importUnknown })
+    for (const o of parsed.opaque) items.push({ id: isObj(o) && typeof o.id === 'string' ? o.id : '', ai: isObj(o) && typeof o.ai === 'string' ? o.ai : '', status: 'refused', error: t().err.importUnknown })
     // What is already here, read once: the local library's items and places, then each item this backup brings.
     const known = new Set<string>()
     for (const x of lib.read().stored) {
@@ -355,7 +355,7 @@ export function createBackup(ctx: BackupContext) {
         }
       }
     }
-    // The items are already in the library: a perfis.json that cannot be read or written is reported, not thrown.
+    // The items are already in the library: a profiles.json that cannot be read or written is reported, not thrown.
     let profiles: ImportResult['profiles']
     let profilesError: string | undefined
     try {
@@ -367,7 +367,7 @@ export function createBackup(ctx: BackupContext) {
     return { items, profiles, ...(profilesError ? { profilesError } : {}), router, ...(routerError ? { routerError } : {}), simulated: simulate }
   }
 
-  /** The backup's perfis.json goes in only where there is none, as it is, and only if it reads as a JSON object. */
+  /** The backup's profiles.json goes in only where there is none, as it is, and only if it reads as a JSON object. */
   function receiveProfiles(text: string | null | undefined, simulate: boolean): ImportResult['profiles'] {
     if (typeof text !== 'string') return 'none'
     if (readTextStrict(ctx.profilesFile) !== null) return 'kept'

@@ -29,34 +29,34 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
     for (const id of [
       'claude:skill:remotion-video',
       'claude:skill:frontend-ui',
-      'claude:agente:game-designer',
-      'claude:comando:deploy',
+      'claude:agent:game-designer',
+      'claude:command:deploy',
       'claude:plugin:vid@mkt',
       'claude:plugin:hooky@mkt',
       'claude:mcp:playwright',
       'claude:mcp:postgres',
-      'claude:instrucoes:CLAUDE.md',
-      'claude:projeto:skill:proj-skill',
-      'claude:projeto:mcp:local1',
-      'claude:projeto:mcp:shared',
+      'claude:instructions:CLAUDE.md',
+      'claude:project:skill:proj-skill',
+      'claude:project:mcp:local1',
+      'claude:project:mcp:shared',
     ])
       expect(items[id], id).toBeTruthy()
-    expect(items['claude:agente:game-designer']!.kind).toBe('agent')
+    expect(items['claude:agent:game-designer']!.kind).toBe('agent')
     expect(items['claude:skill:remotion-video']!.manageable).toBe(true)
-    expect(items['claude:projeto:skill:proj-skill']!.manageable).toBe(false)
-    expect(items['claude:instrucoes:CLAUDE.md']!.manageable).toBe(false)
+    expect(items['claude:project:skill:proj-skill']!.manageable).toBe(false)
+    expect(items['claude:instructions:CLAUDE.md']!.manageable).toBe(false)
   })
 
   it('cost: the skill description, zero for a manual skill, the whole CLAUDE.md', () => {
     const s = items['claude:skill:frontend-ui']!
     expect(s.tokens).toBe(listingCost('frontend-ui', 'Build web pages and UI components with React and Tailwind.'))
     expect(items['claude:skill:manual-only']!.tokens).toBe(0)
-    expect(items['claude:instrucoes:CLAUDE.md']!.tokens).toBe(estimateTokens('# Rules\n\nAnswer in English.\n'))
+    expect(items['claude:instructions:CLAUDE.md']!.tokens).toBe(estimateTokens('# Rules\n\nAnswer in English.\n'))
   })
 
   it('a plugin adds up its parts and marks hooks; turning it off goes through enabledPlugins', () => {
     const vid = items['claude:plugin:vid@mkt']!
-    expect(vid.parts!.map((p) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agente:vid:editor'])
+    expect(vid.parts!.map((p) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agent:vid:editor'])
     expect(vid.tokens).toBe(listingCost('vid:subtitles', 'Add subtitles and captions to video files with ffmpeg.') + listingCost('vid:editor', 'Edits video timelines.'))
     expect(vid.hasHooks).toBe(false)
     expect(items['claude:plugin:hooky@mkt']!.hasHooks).toBe(true)
@@ -93,7 +93,7 @@ describe('Claude Code adapter', { timeout: 30000 }, () => {
   it(".mcp.json servers load only once approved (enableAllProjectMcpServers, enabledMcpjsonServers), never if in disabledMcpjsonServers", () => {
     const h = makeHome()
     const full = UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool
-    const shared = () => byId(createClaudeAdapter({ home: h.home, project: h.project, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:projeto:mcp:shared']!
+    const shared = () => byId(createClaudeAdapter({ home: h.home, project: h.project, env: { ENABLE_TOOL_SEARCH: 'false' }, os: 'linux' }).inventory({}))['claude:project:mcp:shared']!
     // Not approved yet: it does not load, and the reason says so.
     expect(shared()).toMatchObject({ enabled: false, tokens: 0, pendingApproval: true, reason: expect.stringMatching(/approval/) })
     // Approved by name in the project's settings.local.json.
@@ -180,17 +180,17 @@ describe('Cursor adapter', { timeout: 30000 }, () => {
   })
 
   it('rules: always applied costs the text, applied by the AI costs the description, by file costs nothing', () => {
-    expect(items['cursor:projeto:regra:always']!.tokens).toBeGreaterThan(100)
-    expect(items['cursor:projeto:regra:by-ai']!.tokens).toBe(listingCost('by-ai', 'Database rules'))
-    expect(items['cursor:projeto:regra:by-file']!.tokens).toBe(0)
+    expect(items['cursor:project:rule:always']!.tokens).toBeGreaterThan(100)
+    expect(items['cursor:project:rule:by-ai']!.tokens).toBe(listingCost('by-ai', 'Database rules'))
+    expect(items['cursor:project:rule:by-file']!.tokens).toBe(0)
     expect(ruleCost('x', '', {}, 'body')).toBe(0)
   })
 
   it('a remote server (figma) stays on the estimate; the project one is not manageable', () => {
     expect(items['cursor:mcp:figma']!.estimated).toBe(true)
     expect(items['cursor:mcp:figma']!.tokens).toBe(UNMEASURED_MCP.tools * UNMEASURED_MCP.perTool)
-    expect(items['cursor:instrucoes:AGENTS.md']).toBeUndefined()
-    expect(items['cursor:projeto:instrucoes:AGENTS.md']!.tokens).toBeGreaterThan(0)
+    expect(items['cursor:instructions:AGENTS.md']).toBeUndefined()
+    expect(items['cursor:project:instructions:AGENTS.md']!.tokens).toBeGreaterThan(0)
   })
 
   it('router: a user skill, or a project .mdc rule with --project', () => {
@@ -230,10 +230,10 @@ describe('Codex adapter', { timeout: 30000 }, () => {
   })
 
   it('AGENTS.md of CODEX_HOME (the override wins) and of the project', () => {
-    expect(items['codex:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens('# Codex\n\nAlways run the tests.\n'))
-    expect(items['codex:projeto:instrucoes:AGENTS.md']).toBeTruthy()
+    expect(items['codex:instructions:AGENTS.md']!.tokens).toBe(estimateTokens('# Codex\n\nAlways run the tests.\n'))
+    expect(items['codex:project:instructions:AGENTS.md']).toBeTruthy()
     write(join(home.home, '.codex', 'AGENTS.override.md'), 'override')
-    expect(byId(codex.inventory({}))['codex:instrucoes:AGENTS.override.md']!.tokens).toBe(estimateTokens('override'))
+    expect(byId(codex.inventory({}))['codex:instructions:AGENTS.override.md']!.tokens).toBe(estimateTokens('override'))
   })
 
   it('the AGENTS files from the repository root down to the open folder share 32,768 bytes; the user one has its own', () => {
@@ -250,14 +250,14 @@ describe('Codex adapter', { timeout: 30000 }, () => {
     write(join(h.project, 'AGENTS.md'), rootText)
     const nested = byId(createCodexAdapter({ home: h.home, project: sub, env: {}, os: 'linux' }).inventory({}))
     // Root, then packages (an empty override does not count), then the open folder with what is left of the budget.
-    expect(Object.keys(nested).filter((id) => id.startsWith('codex:projeto:instrucoes'))).toEqual(['codex:projeto:instrucoes:AGENTS.md', 'codex:projeto:instrucoes:packages:AGENTS.md', 'codex:projeto:instrucoes:packages:app:AGENTS.md'])
-    expect(nested['codex:projeto:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens(rootText))
-    expect(nested['codex:projeto:instrucoes:packages:AGENTS.md']!.tokens).toBe(estimateTokens('Packages.\n'))
+    expect(Object.keys(nested).filter((id) => id.startsWith('codex:project:instructions'))).toEqual(['codex:project:instructions:AGENTS.md', 'codex:project:instructions:packages:AGENTS.md', 'codex:project:instructions:packages:app:AGENTS.md'])
+    expect(nested['codex:project:instructions:AGENTS.md']!.tokens).toBe(estimateTokens(rootText))
+    expect(nested['codex:project:instructions:packages:AGENTS.md']!.tokens).toBe(estimateTokens('Packages.\n'))
     const left = 32768 - Buffer.byteLength(rootText) - Buffer.byteLength('Packages.\n')
-    expect(nested['codex:projeto:instrucoes:packages:app:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(Math.floor(left / 2))))
-    expect(nested['codex:projeto:instrucoes:packages:app:AGENTS.md']!.name).toBe('packages/app/AGENTS.md')
+    expect(nested['codex:project:instructions:packages:app:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(Math.floor(left / 2))))
+    expect(nested['codex:project:instructions:packages:app:AGENTS.md']!.name).toBe('packages/app/AGENTS.md')
     // The user file (CODEX_HOME) has its own 32 KiB.
-    expect(nested['codex:instrucoes:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(16384)))
+    expect(nested['codex:instructions:AGENTS.md']!.tokens).toBe(estimateTokens('ç'.repeat(16384)))
   })
 
   it('CODEX_HOME changes the folder; the router in ~/.agents/skills and a table in config.toml', () => {

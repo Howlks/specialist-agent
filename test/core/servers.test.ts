@@ -39,7 +39,7 @@ function fresh({ project = true }: { project?: boolean } = {}) {
 }
 
 describe('register: a server of the person, only its key', { timeout: 30000 }, () => {
-  it('Cursor: creates mcp.json, then never touches an existing key; not recorded in criados', () => {
+  it('Cursor: creates mcp.json, then never touches an existing key; not recorded in created', () => {
     const { home, ctl } = fresh()
     rmSync(join(home.home, '.cursor'), { recursive: true, force: true })
     const file = join(home.home, '.cursor', 'mcp.json')
@@ -129,7 +129,7 @@ describe('register: a server of the person, only its key', { timeout: 30000 }, (
 })
 
 describe('removeConnector: a copy first, then only that key', { timeout: 30000 }, () => {
-  it('Cursor: the copy goes to removidos/<ai>/mcp/<name>-<date>.json with mode 600, and only the key leaves mcp.json', () => {
+  it('Cursor: the copy goes to removed/<ai>/mcp/<name>-<date>.json with mode 600, and only the key leaves mcp.json', () => {
     const { home, ctl, removed } = fresh()
     const file = join(home.home, '.cursor', 'mcp.json')
     write(file, { mcpServers: { figma: { url: 'https://mcp.figma.com/mcp' }, keep: { command: 'npx', args: ['keep'] } }, other: true })
@@ -272,7 +272,7 @@ describe('Codex [[skills.config]] of the project', { timeout: 30000 }, () => {
     expect(items['codex:skill:codex-data']).toMatchObject({ enabled: false, tokens: 0 })
     // The user turned skill-off off; the project turns it back on.
     expect(items['codex:skill:skill-off']!.enabled).toBe(true)
-    expect(items['codex:projeto:skill:proj']!.enabled).toBe(false)
+    expect(items['codex:project:skill:proj']!.enabled).toBe(false)
     // Without the open project, only the user's entries count.
     expect(codex(null)['codex:skill:codex-data']!.enabled).toBe(true)
     expect(codex(null)['codex:skill:skill-off']!.enabled).toBe(false)
@@ -286,7 +286,7 @@ describe('Codex [[skills.config]] of the project', { timeout: 30000 }, () => {
     const codex = () => Object.fromEntries(createCodexAdapter({ home: home.home, project: home.project, env: {}, os: 'linux' }).inventory({}).map((i) => [i.id, i]))
     write(join(home.project, '.codex', 'config.toml'), '[[skills.config]]\nname = "codex-data"\nenabled = false\n\n[mcp_servers.projcodex]\ncommand = "node"\nargs = ["c.js"]\n')
     expect(codex()['codex:skill:codex-data']!.enabled).toBe(true)
-    expect(codex()['codex:projeto:mcp:projcodex']).toMatchObject({ enabled: false, tokens: 0 })
+    expect(codex()['codex:project:mcp:projcodex']).toMatchObject({ enabled: false, tokens: 0 })
     // trust_level = "untrusted" is not trusted either.
     const file = join(home.home, '.codex', 'config.toml')
     const base = read(file)
@@ -295,7 +295,7 @@ describe('Codex [[skills.config]] of the project', { timeout: 30000 }, () => {
     writeFileSync(file, base)
     trustProject(home)
     expect(codex()['codex:skill:codex-data']!.enabled).toBe(false)
-    expect(codex()['codex:projeto:mcp:projcodex']!.enabled).toBe(true)
+    expect(codex()['codex:project:mcp:projcodex']!.enabled).toBe(true)
   })
 })
 
@@ -392,10 +392,10 @@ describe('--measure: what is started', { timeout: 30000 }, () => {
       ['one@mkt', 3, undefined],
       ['two@mkt', 3, undefined],
     ])
-    const saved = json(join(home.home, '.specialist-agent', 'mcp-medidas.json'))
+    const saved = json(join(home.home, '.specialist-agent', 'mcp-measurements.json'))
     const config = { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/dist/index.js'] }
-    expect(saved[measurementKey(config, { pluginRoot: join(home.cache, 'one') })].ferramentas.map((x: { name: string }) => x.name)).toEqual(['o0', 'n1', 'e2'])
-    expect(saved[measurementKey(config, { pluginRoot: join(home.cache, 'two') })].ferramentas.map((x: { name: string }) => x.name)).toEqual(['t0', 'w1', 'o2'])
+    expect(saved[measurementKey(config, { pluginRoot: join(home.cache, 'one') })].tools.map((x: { name: string }) => x.name)).toEqual(['o0', 'n1', 'e2'])
+    expect(saved[measurementKey(config, { pluginRoot: join(home.cache, 'two') })].tools.map((x: { name: string }) => x.name)).toEqual(['t0', 'w1', 'o2'])
     const plugin = (id: string) => ctl.items('claude').find((i) => i.id === `claude:plugin:${id}`)!
     expect(plugin('one@mkt').estimated).toBeFalsy()
     expect(plugin('two@mkt').estimated).toBeFalsy()
@@ -422,8 +422,8 @@ describe('--measure: what is started', { timeout: 30000 }, () => {
     write(join(home.project, '.claude', 'settings.json'), { enabledMcpjsonServers: ['shared'] })
     const results = await ctl.measure(['claude', 'codex'], { measure })
     expect(results.find((r) => r.name === 'shared')).toEqual({ name: 'shared', tools: 1 })
-    const saved = json(join(home.home, '.specialist-agent', 'mcp-medidas.json'))
-    expect(saved[fingerprint({ command: 'uvx', args: ['blender-mcp'] })]).toMatchObject({ ferramentas: [{ name: 't' }], instrucoes: INSTRUCTIONS })
+    const saved = json(join(home.home, '.specialist-agent', 'mcp-measurements.json'))
+    expect(saved[fingerprint({ command: 'uvx', args: ['blender-mcp'] })]).toMatchObject({ tools: [{ name: 't' }], instructions: INSTRUCTIONS })
     const codexBlender = ctl.items('codex').find((i) => i.id === 'codex:mcp:blender')!
     expect(codexBlender.tokens).toBe(fullMcpCost(TOOLS) + estimateTokens(INSTRUCTIONS))
     const playwright = ctl.items('claude').find((i) => i.id === 'claude:mcp:playwright')!
@@ -441,20 +441,20 @@ describe('--measure: what is started', { timeout: 30000 }, () => {
     write(join(root, '.mcp.json'), { mcpServers: { live: { command: process.execPath, args: ['${CLAUDE_PLUGIN_ROOT}/server.mjs'] } } })
     write(join(home.home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'live@mkt': [{ scope: 'user', installPath: root }] } })
     expect(await ctl.measure(['claude'])).toEqual([{ name: 'live', plugin: 'live@mkt', tools: 1 }])
-    const saved = Object.values(json(join(home.home, '.specialist-agent', 'mcp-medidas.json')))[0] as { ferramentas: { name: string }[]; instrucoes: string }
-    expect(saved.ferramentas.map((x) => x.name)).toEqual(['rooted'])
-    expect(saved.instrucoes).toBe('Call rooted first.')
+    const saved = Object.values(json(join(home.home, '.specialist-agent', 'mcp-measurements.json')))[0] as { tools: { name: string }[]; instructions: string }
+    expect(saved.tools.map((x) => x.name)).toEqual(['rooted'])
+    expect(saved.instructions).toBe('Call rooted first.')
     // The configuration (with the plugin path) is never written.
-    expect(read(join(home.home, '.specialist-agent', 'mcp-medidas.json'))).not.toContain('server.mjs')
+    expect(read(join(home.home, '.specialist-agent', 'mcp-measurements.json'))).not.toContain('server.mjs')
     const plugin = ctl.items('claude').find((i) => i.id === 'claude:plugin:live@mkt')!
     expect(plugin.estimated).toBeFalsy()
     expect(plugin.tokens).toBe(mcpNamesCost('live', [{ name: 'rooted' }]) + estimateTokens('Call rooted first.'))
   })
 
-  it('mcp-medidas.json keeps instrucoes only when there is a text, and reads the files written before it', () => {
-    const m = measurementsFromDisk({ a: { ferramentas: [{ name: 'x' }], em: 'd' }, b: { ferramentas: [], em: 'd', instrucoes: 'Hi' }, c: { ferramentas: [], instrucoes: '' } })
+  it('mcp-measurements.json keeps instructions only when there is a text, and reads the files written before it', () => {
+    const m = measurementsFromDisk({ a: { tools: [{ name: 'x' }], at: 'd' }, b: { tools: [], at: 'd', instructions: 'Hi' }, c: { tools: [], instructions: '' } })
     expect(m).toEqual({ a: { tools: [{ name: 'x' }], at: 'd' }, b: { tools: [], at: 'd', instructions: 'Hi' }, c: { tools: [], at: '' } })
-    expect(measurementsToDisk(m)).toEqual({ a: { ferramentas: [{ name: 'x' }], em: 'd' }, b: { ferramentas: [], em: 'd', instrucoes: 'Hi' }, c: { ferramentas: [], em: '' } })
+    expect(measurementsToDisk(m)).toEqual({ a: { tools: [{ name: 'x' }], at: 'd' }, b: { tools: [], at: 'd', instructions: 'Hi' }, c: { tools: [], at: '' } })
   })
 })
 

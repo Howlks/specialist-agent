@@ -41,7 +41,6 @@ export async function hook(env: Environment, rest: string[], flags: Flags): Prom
   const file = tilde(s.file)
   if (action === 'status') {
     say(`  ${s.on ? c.green(g.on(file)) : g.notOn(file)}`)
-    if (s.legacy) say(c.yellow(`  ${g.legacy(CLI)}`))
     if (s.plugin) say(c.dim(`  ${g.plugin}`))
     if (s.on) say(c.dim(`  ${g.needsPackage}`))
     return 0
@@ -51,7 +50,7 @@ export async function hook(env: Environment, rest: string[], flags: Flags): Prom
       say(c.dim(`  ${g.plugin}`))
       return 0
     }
-    if (s.on && !s.legacy) {
+    if (s.on) {
       say(c.dim(`  ${g.alreadyOn(file)}`))
       return 0
     }
@@ -61,7 +60,7 @@ export async function hook(env: Environment, rest: string[], flags: Flags): Prom
     say(c.dim(`  ${g.needsPackage}`))
     return 0
   }
-  if (!s.on && !s.legacy) {
+  if (!s.on) {
     say(c.dim(`  ${g.notOn(file)}`))
     return 0
   }

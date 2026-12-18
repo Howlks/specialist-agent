@@ -1,11 +1,10 @@
-// The library (~/.specialist-agent/biblioteca): what leaves the context comes here, never to the trash. The manifest
+// The library (~/.specialist-agent/library): what leaves the context comes here, never to the trash. The manifest
 // keeps each item's way back, what the controller created (router and connector) and the state before the first
 // profile, for restoring. Folder and file names are shared with the manager's controller.
 import { rmdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
-import { ownLegacyEntries } from '../../controller/legacy.ts'
-import { LEGACY_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
+import { MANAGER_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { type TomlInput, appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
@@ -81,8 +80,8 @@ const empty = (): Manifest => ({ version: 1, stored: [], created: [], profiles: 
 export type ManifestState = { state: 'missing' | 'ok'; manifest: Manifest } | { state: 'unreadable' | 'otherVersion'; manifest: null; error: string }
 
 /** The library folder and the manifest file, inside the controller's home folder. Names shared with the manager. */
-export const LIBRARY_FOLDER = 'biblioteca'
-export const MANIFEST_FILE = 'manifesto.json'
+export const LIBRARY_FOLDER = 'library'
+export const MANIFEST_FILE = 'manifest.json'
 
 /** Where a lever points to, for messages. */
 const whereOf = (l: Lever) => (l.mode === 'file' ? l.path : `${l.file} (${'key' in l ? l.key.join('.') : l.table.join('.')})`)
@@ -146,17 +145,27 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   // A server description written before with the whole line (which could carry a secret) is replaced on reading.
   const clean = (m: Manifest): Manifest => ({ ...m, stored: m.stored.map((g) => (g.kind === 'mcp' ? { ...g, description: descriptionWithoutSecrets(g.description) } : g)) })
 
+  /**
+   * A manifest object without `version`: an older format (or another program's file). It reads as an empty library
+   * and the next change writes the current format over it. A `version` other than 1 is another version's: kept as is.
+   */
+  const unversioned = (raw: Obj) => !Object.hasOwn(raw, 'version')
+
   /** For reading and showing: a manifest that cannot be read counts as empty. */
   function read(): Manifest {
     const raw = readJson<unknown>(file, null)
-    return !isObj(raw) || raw.versao !== MANIFEST_VERSION ? empty() : clean(manifestFromDisk(raw))
+    return !isObj(raw) || raw.version !== MANIFEST_VERSION ? empty() : clean(manifestFromDisk(raw))
   }
 
-  /** For changing: an unreadable manifest, or one of another version, stops with the path in the error instead of being rewritten empty. */
+  /**
+   * For changing: an unreadable manifest, or one of another version, stops with the path in the error instead of being
+   * rewritten empty. One without `version` is empty.
+   */
   function readStrict(): Manifest {
     if (!existsStrict(file)) return empty()
     const raw = readConfigJson(file)
-    if (raw.versao !== MANIFEST_VERSION) throw new FileError(t().err.manifestOtherVersion(file))
+    if (unversioned(raw)) return empty()
+    if (raw.version !== MANIFEST_VERSION) throw new FileError(t().err.manifestOtherVersion(file))
     return clean(manifestFromDisk(raw))
   }
 
@@ -170,7 +179,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     } catch (e) {
       return { state: 'unreadable', manifest: null, error: (e as Error).message }
     }
-    if (raw.versao !== MANIFEST_VERSION) return { state: 'otherVersion', manifest: null, error: t().err.manifestOtherVersion(file) }
+    if (unversioned(raw)) return { state: 'ok', manifest: empty() }
+    if (raw.version !== MANIFEST_VERSION) return { state: 'otherVersion', manifest: null, error: t().err.manifestOtherVersion(file) }
     return { state: 'ok', manifest: clean(manifestFromDisk(raw)) }
   }
   // The key order of an object (mcpServers) before the first removal: the way back leaves the file the same.
@@ -498,7 +508,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       if (readText(l.path) !== String(c.value)) return false
       if (simulate) return true
       remove(l.path)
-      if ([ROUTER_NAME, LEGACY_ROUTER_NAME].includes(basename(dirname(l.path)))) {
+      if ([ROUTER_NAME, MANAGER_ROUTER_NAME].includes(basename(dirname(l.path)))) {
         try {
           rmdirSync(dirname(l.path))
         } catch {
@@ -551,23 +561,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   }
 
   /**
-   * Removes, in every AI at once, the router and connector entries an older build of this controller created under
-   * the old names (see legacy.ts), so the current ones can take their place. Only entries still exactly as created
-   * leave the disk; their records go either way. Entries the manager created stay. Every file is checked before
-   * anything changes. With `simulate`, nothing changes and `removed` says what would leave the disk.
-   */
-  function removeLegacy({ simulate = false } = {}): { ai: Ai; lever: Lever; where: string; removed: boolean }[] {
-    const legacy = ownLegacyEntries(readStrict().created)
-    if (!legacy.length) return []
-    checkReadable(legacy)
-    const out = legacy.map((c) => ({ ai: c.ai, lever: c.lever, where: whereOf(c.lever), removed: removeEntry(c, { simulate }) }))
-    if (!simulate) change((m) => (m.created = m.created.filter((x) => !legacy.some((c) => same(c, x)))))
-    return out
-  }
-
-  /**
    * Receives an item from a backup (already checked by the caller): first it records it in the manifest, then it copies
-   * `source` to `biblioteca/<ai>/<kind>/<name>` (`-2`, `-3` when taken), whole or not at all. A `json` copy is the server
+   * `source` to `library/<ai>/<kind>/<name>` (`-2`, `-3` when taken), whole or not at all. A `json` copy is the server
    * configuration, written owner-only. `instructionsInCopy` is the instructions file's path inside the copy ('' = the
    * copy itself). If the copy fails, the record goes and the error goes up. Returns the record.
    */
@@ -590,7 +585,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return record
   }
 
-  /** Adds key orders (`ordens`) the manifest does not have yet; the ones it has stay. */
+  /** Adds key orders (`keyOrders`) the manifest does not have yet; the ones it has stay. */
   function addOrders(orders: Record<string, string[]>): void {
     const fresh = Object.entries(orders).filter(([k]) => !read().keyOrders?.[k])
     if (!fresh.length) return
@@ -637,9 +632,6 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     removeServer: (lever: Lever, backup: string) => operation(() => removeServer(lever, backup)),
     checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
     removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
-    removeLegacy: () => operation(() => removeLegacy()),
-    /** What `removeLegacy` would do, reading only. */
-    previewLegacy: () => removeLegacy({ simulate: true }),
     updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
     /** Whether `updateServer` would update the registration, reading only. */
     wouldUpdateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => updateServer(ai, registration, { simulate: true }),

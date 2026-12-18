@@ -115,7 +115,7 @@ describe('hooks and permissions: the read', { timeout: 30000 }, () => {
         ['claude:skill:hooked', './scripts/check.sh'],
       ]),
     )
-    expect(by('agent')).toEqual([expect.objectContaining({ item: 'claude:agente:team:reviewer', event: 'Stop', stashable: false, run: { type: 'prompt', prompt: 'Did the review end?\n' } })])
+    expect(by('agent')).toEqual([expect.objectContaining({ item: 'claude:agent:team:reviewer', event: 'Stop', stashable: false, run: { type: 'prompt', prompt: 'Did the review end?\n' } })])
 
     // Permissions: each rule with its source and list, and each defaultMode.
     expect(r.permissions.map((p) => [p.source, p.list, p.rule])).toEqual([
@@ -223,10 +223,10 @@ describe('hooks and permissions: stash and restore', { timeout: 30000 }, () => {
       for (const k of c.kept) expect(after).toContain(k)
       expect(() => JSON.parse(after)).not.toThrow()
       expect(after.startsWith('{\r\n\t"theme": "dark",\r\n')).toBe(true)
-      // The note is in the stash, owner-only, with the Portuguese keys of the shared format.
+      // The note is in the stash, owner-only, with the keys of the shared format.
       const note = JSON.parse(read(stash))
-      expect(note.versao).toBe(1)
-      expect(note.guardados.at(-1)).toMatchObject({ id, fonte: 'user', arquivo: settings })
+      expect(note.version).toBe(1)
+      expect(note.stashed.at(-1)).toMatchObject({ id, source: 'user', file: settings })
       // The .sa-bak copy has the text before.
       expect(read(settings + '.sa-bak')).toBe(layout)
       expect(ctl.stashedSettings().map((s) => s.id)).toEqual([id])
@@ -302,31 +302,31 @@ describe('hooks and permissions: stash and restore', { timeout: 30000 }, () => {
     mkdirSync(settings + '.sa-bak')
     expect(() => ctl.stashSetting(id)).toThrow()
     expect(read(settings)).toBe(layout)
-    expect(JSON.parse(read(stash)).guardados).toEqual([])
+    expect(JSON.parse(read(stash)).stashed).toEqual([])
     expect(ctl.stashedSettings()).toEqual([])
   })
 
   it('a note this version cannot read, and unknown keys, survive a stash and a restore', () => {
     const { ctl, settings, stash } = fresh()
     writeFileSync(settings, layout)
-    const future = { id: 'hook:future:1', tipo: 'futuro', arquivo: '/x/settings.json', valor: '{}', novidade: [1, 2] }
-    write(stash, { versao: 1, guardados: [future], outraChave: { a: 1 } })
+    const future = { id: 'hook:future:1', kind: 'future', file: '/x/settings.json', value: '{}', novelty: [1, 2] }
+    write(stash, { version: 1, stashed: [future], otherKey: { a: 1 } })
     const id = idOf(ctl, (r) => r.hooks.find((h) => h.run.command === 'b'))
     ctl.stashSetting(id)
     const mid = JSON.parse(read(stash))
-    expect(mid.outraChave).toEqual({ a: 1 })
-    expect(mid.guardados).toEqual([expect.objectContaining({ id }), future])
+    expect(mid.otherKey).toEqual({ a: 1 })
+    expect(mid.stashed).toEqual([expect.objectContaining({ id }), future])
     // An unknown key on a note this version reads goes back as it was too.
-    mid.guardados[0].marca = 'x'
+    mid.stashed[0].mark = 'x'
     writeFileSync(stash, JSON.stringify(mid))
     expect(ctl.stashedSettings().map((s) => s.id)).toEqual([id])
     const other = idOf(ctl, (r) => r.hooks.find((h) => h.run.command === 'd'))
     ctl.stashSetting(other)
-    expect(JSON.parse(read(stash)).guardados).toEqual([expect.objectContaining({ id, marca: 'x' }), expect.objectContaining({ id: other }), future])
+    expect(JSON.parse(read(stash)).stashed).toEqual([expect.objectContaining({ id, mark: 'x' }), expect.objectContaining({ id: other }), future])
     ctl.restoreSetting(other)
     ctl.restoreSetting(id)
     expect(read(settings)).toBe(layout)
-    expect(JSON.parse(read(stash))).toEqual({ versao: 1, guardados: [future], outraChave: { a: 1 } })
+    expect(JSON.parse(read(stash))).toEqual({ version: 1, stashed: [future], otherKey: { a: 1 } })
   })
 
   it('never a managed, plugin, skill or agent entry; never an unreadable file; a stale id is not found', () => {

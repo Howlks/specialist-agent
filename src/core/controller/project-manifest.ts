@@ -4,7 +4,7 @@
 // the disk (folders, commits) and passes what it found.
 import type { Catalog, CatalogItem } from '../types.ts'
 import { t } from '../texts.ts'
-import { LEGACY_ROUTER_NAME, LEGACY_SERVER_NAME, ROUTER_NAME, SERVER_NAME } from './router.ts'
+import { MANAGER_ROUTER_NAME, MANAGER_SERVER_NAME, ROUTER_NAME, SERVER_NAME } from './router.ts'
 import { catalogLookup, itemSeal } from './share.ts'
 import { AIS, type Ai, type ContextItem, type Profile } from './types.ts'
 
@@ -13,12 +13,12 @@ export const PROJECT_MANIFEST_FILE = 'specialist.json'
 export const PROJECT_MANIFEST_VERSION = 1
 /** The catalog kinds the manifest takes. */
 export const PROJECT_KINDS: readonly string[] = Object.freeze(['skill', 'plugin', 'mod', 'mcp'])
-/** The id of the manifest's profile: it never goes to perfis.json. */
-export const PROJECT_PROFILE_ID = 'projeto'
+/** The id of the manifest's profile: it never goes to profiles.json. */
+export const PROJECT_PROFILE_ID = 'project'
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const COMMIT = /^[0-9a-f]{40}$/
-const PROFILE_KEYS = ['incluir', 'excluir', 'categorias'] as const
+const PROFILE_KEYS = ['include', 'exclude', 'categories'] as const
 
 /** An item of the manifest: a catalog id and, for an item installed from a repository, the full commit. */
 export interface ProjectEntry {
@@ -26,14 +26,14 @@ export interface ProjectEntry {
   commit?: string
 }
 
-/** The manifest's profile: lists as in a profile of perfis.json. */
+/** The manifest's profile: lists as in a profile of profiles.json. */
 export interface ProjectProfile {
   include: string[]
   exclude: string[]
   categories: string[]
 }
 
-/** specialist.json in the code. On disk: `{ versao, itens: ["<id>" | "<id>@<commit>"], perfil?, orcamento? }`. */
+/** specialist.json in the code. On disk: `{ version, items: ["<id>" | "<id>@<commit>"], profile?, budget? }`. */
 export interface ProjectManifest {
   version: 1
   items: ProjectEntry[]
@@ -95,13 +95,13 @@ function read(raw: unknown, catalog: Catalog | null | undefined) {
     add('notObject', t().project.notObject(PROJECT_MANIFEST_FILE))
     return { entries, problems }
   }
-  if (raw.versao !== PROJECT_MANIFEST_VERSION) add('version', t().project.version(raw.versao === undefined ? '—' : JSON.stringify(raw.versao)))
+  if (raw.version !== PROJECT_MANIFEST_VERSION) add('version', t().project.version(raw.version === undefined ? '—' : JSON.stringify(raw.version)))
 
   const find = catalogLookup(catalog)
-  if (!Array.isArray(raw.itens)) add('itemsNotList', t().project.itemsNotList)
+  if (!Array.isArray(raw.items)) add('itemsNotList', t().project.itemsNotList)
   else {
     const seen = new Set<string>()
-    raw.itens.forEach((value, n) => {
+    raw.items.forEach((value, n) => {
       if (typeof value !== 'string') return add('itemNotText', t().project.itemNotText(n + 1))
       const at = value.indexOf('@')
       const id = at < 0 ? value : value.slice(0, at)
@@ -124,14 +124,14 @@ function read(raw: unknown, catalog: Catalog | null | undefined) {
   }
 
   let profile: ProjectProfile | undefined
-  if (raw.perfil !== undefined) {
-    if (!isObject(raw.perfil)) add('profileNotObject', t().project.profileNotObject, 'perfil')
+  if (raw.profile !== undefined) {
+    if (!isObject(raw.profile)) add('profileNotObject', t().project.profileNotObject, 'profile')
     else {
-      const p = raw.perfil
+      const p = raw.profile
       let ok = true
       for (const key of Object.keys(p)) {
         if (!(PROFILE_KEYS as readonly string[]).includes(key)) {
-          add('profileKey', t().project.profileKey(key), `perfil.${key}`)
+          add('profileKey', t().project.profileKey(key), `profile.${key}`)
           ok = false
         }
       }
@@ -139,29 +139,29 @@ function read(raw: unknown, catalog: Catalog | null | undefined) {
         const v = p[key]
         if (v === undefined) return []
         if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) {
-          add('profileList', t().project.profileList(key), `perfil.${key}`)
+          add('profileList', t().project.profileList(key), `profile.${key}`)
           ok = false
           return []
         }
         return [...(v as string[])]
       }
-      const value = { include: list('incluir'), exclude: list('excluir'), categories: list('categorias') }
+      const value = { include: list('include'), exclude: list('exclude'), categories: list('categories') }
       if (ok) profile = value
     }
   }
 
   let budget: Partial<Record<Ai, number>> | undefined
-  if (raw.orcamento !== undefined) {
-    if (!isObject(raw.orcamento)) add('budgetNotObject', t().project.budgetNotObject, 'orcamento')
+  if (raw.budget !== undefined) {
+    if (!isObject(raw.budget)) add('budgetNotObject', t().project.budgetNotObject, 'budget')
     else {
       const out: Partial<Record<Ai, number>> = {}
       let ok = true
-      for (const [key, v] of Object.entries(raw.orcamento)) {
+      for (const [key, v] of Object.entries(raw.budget)) {
         if (!(AIS as readonly string[]).includes(key)) {
-          add('budgetKey', t().project.budgetKey(key, AIS.join(', ')), `orcamento.${key}`)
+          add('budgetKey', t().project.budgetKey(key, AIS.join(', ')), `budget.${key}`)
           ok = false
         } else if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0) {
-          add('budgetValue', t().project.budgetValue(key), `orcamento.${key}`)
+          add('budgetValue', t().project.budgetValue(key), `budget.${key}`)
           ok = false
         } else out[key as Ai] = v
       }
@@ -196,7 +196,7 @@ export function parseProjectManifest(text: string | null | undefined, catalog: C
   }
 }
 
-/** How a manifest item's commit stands against the one the catalog analyzed (`seg.commit`). */
+/** How a manifest item's commit stands against the one the catalog analyzed (`security.commit`). */
 export interface AnalyzedCommit {
   /** match: the manifest's commit starts with the analyzed one; differs; unanalyzed: no analyzed commit; none: the item has no commit. */
   state: 'match' | 'differs' | 'unanalyzed' | 'none'
@@ -208,8 +208,8 @@ export interface AnalyzedCommit {
 }
 
 /** The analyzed commit of a catalog item: 7 to 40 hex, lowercased; anything else is none. */
-const segCommit = (item: CatalogItem | undefined): string | null => {
-  const c = item?.seg?.commit
+const securityCommit = (item: CatalogItem | undefined): string | null => {
+  const c = item?.security?.commit
   return typeof c === 'string' && /^[0-9a-f]{7,40}$/i.test(c) ? c.toLowerCase() : null
 }
 
@@ -217,16 +217,16 @@ const segCommit = (item: CatalogItem | undefined): string | null => {
 export function analyzedCommit(entry: ProjectEntry, catalog: Catalog | null | undefined): AnalyzedCommit {
   if (!entry.commit) return { state: 'none' }
   const asked = entry.commit.slice(0, 7)
-  const seg = segCommit(catalogLookup(catalog)(entry.id))
-  if (!seg) return { state: 'unanalyzed', asked, note: t().project.unanalyzed }
-  const analyzed = seg.slice(0, 7)
-  if (entry.commit.startsWith(seg)) return { state: 'match', asked, analyzed }
+  const checked = securityCommit(catalogLookup(catalog)(entry.id))
+  if (!checked) return { state: 'unanalyzed', asked, note: t().project.unanalyzed }
+  const analyzed = checked.slice(0, 7)
+  if (entry.commit.startsWith(checked)) return { state: 'match', asked, analyzed }
   return { state: 'differs', asked, analyzed, note: t().project.otherCommit(asked, analyzed) }
 }
 
 /**
  * `project --check`: only the file, without reading the machine. Problems: those of `parseProjectManifest`, then each
- * valid item with the `risco` seal, then each item whose commit differs from the analyzed one. An item with a commit and
+ * valid item with the `risk` seal, then each item whose commit differs from the analyzed one. An item with a commit and
  * no analyzed commit is a warning.
  */
 export function checkProjectManifest(text: string | null | undefined, catalog: Catalog | null | undefined): { manifest: ProjectManifest | null; problems: ProjectProblem[]; warnings: ProjectProblem[] } {
@@ -236,7 +236,7 @@ export function checkProjectManifest(text: string | null | undefined, catalog: C
   const find = catalogLookup(catalog)
   const problems = [...r.problems]
   const warnings: ProjectProblem[] = []
-  for (const e of r.entries) if (itemSeal(find(e.id)) === 'risco') problems.push({ code: 'risk', item: e.id, message: t().project.risk(e.id) })
+  for (const e of r.entries) if (itemSeal(find(e.id)) === 'risk') problems.push({ code: 'risk', item: e.id, message: t().project.risk(e.id) })
   for (const e of r.entries) {
     const a = analyzedCommit(e, catalog)
     if (a.state === 'differs') problems.push({ code: 'otherCommit', item: e.id, message: `${e.id}: ${a.note}` })
@@ -273,10 +273,10 @@ export interface ProjectDiff {
   unlinked: number
 }
 
-/** The controller's own router and connector, which never come from the catalog. */
+/** The controller's own router and connector (and the manager's), which never come from the catalog. */
 const isOwn = (i: ContextItem) =>
-  ((i.kind === 'skill' || i.kind === 'rule') && (i.name === ROUTER_NAME || i.name === LEGACY_ROUTER_NAME)) ||
-  ((i.kind === 'mcp' || i.kind === 'plugin') && [SERVER_NAME, LEGACY_SERVER_NAME].includes(i.kind === 'plugin' ? i.name.split('@')[0]! : i.name))
+  ((i.kind === 'skill' || i.kind === 'rule') && (i.name === ROUTER_NAME || i.name === MANAGER_ROUTER_NAME)) ||
+  ((i.kind === 'mcp' || i.kind === 'plugin') && [SERVER_NAME, MANAGER_SERVER_NAME].includes(i.kind === 'plugin' ? i.name.split('@')[0]! : i.name))
 
 const lower = (s: string | undefined) => (s || '').toLowerCase()
 
@@ -358,15 +358,15 @@ export function projectEntriesFromItems(state: InstalledState, catalog: Catalog 
 /** The manifest as it goes to disk. */
 export function projectManifestToDisk(manifest: ProjectManifest): Record<string, unknown> {
   return {
-    versao: PROJECT_MANIFEST_VERSION,
-    itens: manifest.items.map((e) => (e.commit ? `${e.id}@${e.commit}` : e.id)),
-    ...(manifest.profile ? { perfil: { incluir: [...manifest.profile.include], excluir: [...manifest.profile.exclude], categorias: [...manifest.profile.categories] } } : {}),
-    ...(manifest.budget ? { orcamento: { ...manifest.budget } } : {}),
+    version: PROJECT_MANIFEST_VERSION,
+    items: manifest.items.map((e) => (e.commit ? `${e.id}@${e.commit}` : e.id)),
+    ...(manifest.profile ? { profile: { include: [...manifest.profile.include], exclude: [...manifest.profile.exclude], categories: [...manifest.profile.categories] } } : {}),
+    ...(manifest.budget ? { budget: { ...manifest.budget } } : {}),
   }
 }
 
 /**
- * The text to write for the entries: `versao` 1 and `itens`, keeping `perfil`, `orcamento` and every other key of the
+ * The text to write for the entries: `version` 1 and `items`, keeping `profile`, `budget` and every other key of the
  * previous file (its text; null when there is none), in its order. A previous file that is not a JSON object throws:
  * it is not rewritten.
  */
@@ -382,16 +382,16 @@ export function projectManifestText(entries: readonly ProjectEntry[], previous: 
     if (!isObject(raw)) throw Object.assign(new Error(t().project.notRewritten(PROJECT_MANIFEST_FILE)), { userInput: true })
     base = raw
   }
-  const itens = entries.map((e) => (e.commit ? `${e.id}@${e.commit}` : e.id))
-  const out: Record<string, unknown> = 'versao' in base ? {} : { versao: PROJECT_MANIFEST_VERSION }
-  for (const [k, v] of Object.entries(base)) out[k] = k === 'versao' ? PROJECT_MANIFEST_VERSION : k === 'itens' ? itens : v
-  if (!('itens' in out)) out.itens = itens
+  const items = entries.map((e) => (e.commit ? `${e.id}@${e.commit}` : e.id))
+  const out: Record<string, unknown> = 'version' in base ? {} : { version: PROJECT_MANIFEST_VERSION }
+  for (const [k, v] of Object.entries(base)) out[k] = k === 'version' ? PROJECT_MANIFEST_VERSION : k === 'items' ? items : v
+  if (!('items' in out)) out.items = items
   return JSON.stringify(out, null, 2) + '\n'
 }
 
 /**
- * The manifest's profile, or null without `perfil`: id `projeto`, `catalogItems` the ids of the items, and the lists
- * of `perfil`. Pass it as a Profile object to `profilePlan` and `applyProfile`; it never goes to perfis.json.
+ * The manifest's profile, or null without `profile`: id `project`, `catalogItems` the ids of the items, and the lists
+ * of `profile`. Pass it as a Profile object to `profilePlan` and `applyProfile`; it never goes to profiles.json.
  */
 export function projectProfile(manifest: ProjectManifest): Profile | null {
   if (!manifest.profile) return null

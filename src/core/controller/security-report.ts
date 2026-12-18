@@ -8,7 +8,7 @@ import { type Seal, catalogLookup, itemSeal } from './share.ts'
 import { type HookSource, type HooksAndPermissions, type PermissionList, type SettingsSource, hookTarget, isBroadAllow } from './hooks-and-permissions.ts'
 import { isPlainSecretEntry, maskSecrets } from './secrets.ts'
 import { splitCommand } from './mcp-description.ts'
-import { LEGACY_ROUTER_NAME, LEGACY_SERVER_NAME, ROUTER_NAME, SERVER_NAME } from './router.ts'
+import { MANAGER_ROUTER_NAME, MANAGER_SERVER_NAME, ROUTER_NAME, SERVER_NAME } from './router.ts'
 import { t } from '../texts.ts'
 
 /** An MCP server as an AI keeps it, with the file it is written in. */
@@ -51,9 +51,9 @@ export interface ReportItem {
   catalogId?: string
   /** The effective seal (`none` outside the catalog). */
   seal: Seal
-  /** `seg.verificadoEm`, when the catalog gives it. */
+  /** `security.checkedAt`, when the catalog gives it. */
   checkedAt?: string
-  /** How many findings (`seg.achados`) per level. */
+  /** How many findings (`security.findings`) per level. */
   findings: Record<string, number>
 }
 
@@ -143,20 +143,20 @@ export function pathMasker(home: string, projects: readonly string[] = []): (s: 
   return (s) => rules.reduce((acc, r) => acc.replace(r.re, () => r.label), String(s ?? ''))
 }
 
-/** The controller's own router and connector (and their old names): left out of the lists and the signals. */
+/** The controller's own router and connector (and the manager's): left out of the lists and the signals. */
 const isOwn = (kind: ItemKind, name: string) =>
-  ((kind === 'skill' || kind === 'rule') && (name === ROUTER_NAME || name === LEGACY_ROUTER_NAME)) || ((kind === 'mcp' || kind === 'plugin') && [SERVER_NAME, LEGACY_SERVER_NAME].includes(name.split('@')[0]!))
+  ((kind === 'skill' || kind === 'rule') && (name === ROUTER_NAME || name === MANAGER_ROUTER_NAME)) || ((kind === 'mcp' || kind === 'plugin') && [SERVER_NAME, MANAGER_SERVER_NAME].includes(name.split('@')[0]!))
 
-/** Findings per level from `seg.achados`: a list of findings with `nivel`, or counts by level. */
-function findingCounts(achados: unknown): Record<string, number> {
+/** Findings per level from `security.findings`: a list of findings with `level`, or counts by level. */
+function findingCounts(findings: unknown): Record<string, number> {
   const out: Record<string, number> = {}
-  if (Array.isArray(achados)) {
-    for (const a of achados) {
-      const level = isObj(a) && typeof a.nivel === 'string' ? a.nivel : 'info'
+  if (Array.isArray(findings)) {
+    for (const a of findings) {
+      const level = isObj(a) && typeof a.level === 'string' ? a.level : 'info'
       out[level] = (out[level] || 0) + 1
     }
-  } else if (isObj(achados)) {
-    for (const [k, v] of Object.entries(achados)) if (typeof v === 'number' && v > 0) out[k] = v
+  } else if (isObj(findings)) {
+    for (const [k, v] of Object.entries(findings)) if (typeof v === 'number' && v > 0) out[k] = v
   }
   return out
 }
@@ -232,13 +232,13 @@ export function buildSecurityReport(input: SecurityReportInput): SecurityReport 
       outside.push({ ...base, seal: 'none', findings: {} })
       continue
     }
-    const seg = isObj(m.seg) ? m.seg : {}
+    const security = isObj(m.security) ? m.security : {}
     fromCatalog.push({
       ...base,
       catalogId: m.id,
       seal: itemSeal(m),
-      ...(typeof seg.verificadoEm === 'string' ? { checkedAt: seg.verificadoEm } : {}),
-      findings: findingCounts(seg.achados),
+      ...(typeof security.checkedAt === 'string' ? { checkedAt: security.checkedAt } : {}),
+      findings: findingCounts(security.findings),
     })
   }
 
@@ -285,7 +285,7 @@ export function buildSecurityReport(input: SecurityReportInput): SecurityReport 
     version: input.version,
     catalogDate: input.catalogDate,
     fromCatalog,
-    atRisk: fromCatalog.filter((i) => i.seal === 'risco'),
+    atRisk: fromCatalog.filter((i) => i.seal === 'risk'),
     outside,
     signals,
     hooks,

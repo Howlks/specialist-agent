@@ -45,7 +45,7 @@ export {
   type Profile,
   type ProfilesConfig,
 } from './core/controller/types.ts'
-export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck } from './core/types.ts'
+export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck, SecurityFinding, SealLevel } from './core/types.ts'
 
 // --- the AI adapters
 export {
@@ -153,7 +153,6 @@ export {
   profileScore,
   isProfileId,
   cleanTools,
-  PROFILE_ALIASES,
   DEFAULT_PROFILE_IDS,
   RESERVED_PROFILE_IDS,
   AUTO_MIN_SCORE,
@@ -240,9 +239,8 @@ export {
   type McpTool,
 } from './core/controller/tokens.ts'
 
-// --- the router, the connector names and the old names
-export { ROUTER_NAME, SERVER_NAME, SERVER_ARGS, LEGACY_ROUTER_NAME, LEGACY_SERVER_NAME, ROUTER_DESCRIPTION, routerSkill, routerRule } from './core/controller/router.ts'
-export { LEGACY_ROUTER_MARKER, isLegacyRouterEntry, isLegacyServerEntry, isOwnLegacyRouter, ownLegacyEntries } from './core/controller/legacy.ts'
+// --- the router, the connector names and the manager's names
+export { ROUTER_NAME, SERVER_NAME, SERVER_ARGS, MANAGER_ROUTER_NAME, MANAGER_SERVER_NAME, ROUTER_DESCRIPTION, routerSkill, routerRule } from './core/controller/router.ts'
 
 // --- the per-message hook
 export {

@@ -70,7 +70,7 @@ describe('owner-only files', { timeout: 30000 }, () => {
   it("a stored server's copy and the copy of a removed one are owner-only", () => {
     const { h, ctl, item } = controllerHome()
     ctl.library.store(item('claude:mcp:playwright'))
-    expectOwnerOnly(join(h.home, '.specialist-agent', 'biblioteca', 'claude', 'mcp', 'playwright.json'))
+    expectOwnerOnly(join(h.home, '.specialist-agent', 'library', 'claude', 'mcp', 'playwright.json'))
     const { backup } = ctl.removeConnector('claude', 'postgres')
     expectOwnerOnly(backup)
   })
@@ -88,7 +88,7 @@ describe("Claude Code's lock on .claude.json", { timeout: 30000 }, () => {
     expect(readFileSync(join(h.home, '.claude.json'), 'utf8')).toBe(config)
     expect(existsSync(join(h.home, '.claude.json.sa-bak'))).toBe(false)
     expect(ctl.library.read().stored).toEqual([])
-    expect(existsSync(join(h.home, '.specialist-agent', 'biblioteca', 'claude', 'mcp', 'playwright.json'))).toBe(false)
+    expect(existsSync(join(h.home, '.specialist-agent', 'library', 'claude', 'mcp', 'playwright.json'))).toBe(false)
     // The lock is Claude Code's: it stays.
     expect(existsSync(lock)).toBe(true)
   })

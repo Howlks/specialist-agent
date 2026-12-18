@@ -179,7 +179,7 @@ describe('moving to another disk', () => {
     mkdirSync(join(from, 'rules ç'), { recursive: true })
     writeFileSync(join(from, 'SKILL.md'), 'whole')
     writeFileSync(join(from, 'rules ç', 'á.md'), 'rule')
-    const to = join(root, '.specialist-agent', 'biblioteca', 'claude', 'skill', 'my skill')
+    const to = join(root, '.specialist-agent', 'library', 'claude', 'skill', 'my skill')
     move(from, to, { rename: otherDisk })
     expect(readFileSync(join(to, 'rules ç', 'á.md'), 'utf8')).toBe('rule')
     expect(existsSync(from)).toBe(false)
@@ -408,7 +408,7 @@ describe("another tool's file that changed between reading and writing", { timeo
     expect(read(s.target)).toBe(s.written())
     expect(JSON.parse(read(s.target)).mcpServers.playwright).toBeDefined()
     expect(s.ctl.library.read().stored).toEqual([])
-    expect(existsSync(join(s.home.home, '.specialist-agent', 'biblioteca', 'claude', 'mcp', 'playwright.json'))).toBe(false)
+    expect(existsSync(join(s.home.home, '.specialist-agent', 'library', 'claude', 'mcp', 'playwright.json'))).toBe(false)
     // With no one in the middle, the next attempt works and keeps the other program's change.
     s.ctl.library.store(s.item('claude:mcp:playwright'))
     const after = JSON.parse(read(s.target))

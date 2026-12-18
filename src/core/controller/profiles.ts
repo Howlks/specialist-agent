@@ -1,5 +1,5 @@
 // Profiles: item sets per task (video, web, data, games...). The defaults come from the catalog themes; the person
-// changes them or creates others in ~/.specialist-agent/perfis.json.
+// changes them or creates others in ~/.specialist-agent/profiles.json.
 import type { Catalog } from '../types.ts'
 import { t } from '../texts.ts'
 import { createIndex, search, terms } from './ranking.ts'
@@ -11,15 +11,15 @@ interface Base {
   keywords: string
 }
 
-// Catalog theme → profile. The ids are part of the shared state (perfis.json, the manifest) and stay as they are.
-// "dados" has no catalog theme and comes in by its keywords. Keywords are in Portuguese and English on purpose.
+// Catalog theme → profile. The ids are part of the shared state (profiles.json, the manifest).
+// "data" has no catalog theme and comes in by its keywords. Keywords are in Portuguese and English on purpose.
 // One keyword in an item's name or tags is worth 2 points, which already reaches the 2-point rule: so the keywords are
 // only precise words. Generic ones (code, test, web, data, model, image, git, token, edit, design...) would pull in
 // items of every area; the categories and the catalog link still use them.
 const BASE: Record<string, Base> = {
   video: {
-    theme: 'midia',
-    categories: 'video anim img voz dub legenda avatar musica youtube',
+    theme: 'media',
+    categories: 'video anim img voice dub captions avatar music youtube',
     keywords: 'video animacao animation remotion ffmpeg voz voice tts legenda subtitle caption musica music youtube shorts',
   },
   web: {
@@ -27,18 +27,18 @@ const BASE: Record<string, Base> = {
     categories: 'design sites',
     keywords: 'website frontend react nextjs vue svelte css tailwind html figma landing navegador browser playwright',
   },
-  dados: {
+  data: {
     categories: 'docs',
     keywords: 'sql database postgres mysql sqlite supabase csv excel xlsx planilha spreadsheet pandas analytics grafico dashboard bigquery etl jupyter',
   },
-  jogos: {
-    theme: 'jogos',
-    categories: 'jogos pixel',
+  games: {
+    theme: 'games',
+    categories: 'games pixel',
     keywords: 'jogo game gamedev godot unity unreal roblox sprite tilemap blender',
   },
   dev: {
     theme: 'dev',
-    categories: 'codigo',
+    categories: 'code',
     keywords: 'programacao refactor github typescript python deploy commit lint',
   },
   terminal: {
@@ -51,15 +51,12 @@ const BASE: Record<string, Base> = {
     categories: 'local auto',
     keywords: 'ollama llm gpu n8n',
   },
-  reversa: {
-    theme: 'reversa',
+  reverse: {
+    theme: 'reverse',
     categories: '',
     keywords: 'reversa ghidra ida disassembler decompiler apk frida firmware ctf malware exploit',
   },
 }
-
-/** English names that also find a default profile whose id is in Portuguese. A profile with that very id wins. */
-export const PROFILE_ALIASES: Record<string, string> = { data: 'dados', games: 'jogos', reverse: 'reversa' }
 
 /** The default profile ids, in their fixed order (the catalog themes may reorder `defaultProfiles`). */
 export const DEFAULT_PROFILE_IDS: readonly string[] = Object.freeze(Object.keys(BASE))
@@ -74,12 +71,12 @@ const list = (s: string) => s.split(/\s+/).filter(Boolean)
 
 /** The default profiles, in the order of the catalog themes, with the items of each theme's packs. */
 export function defaultProfiles(catalog?: Catalog | null): Profile[] {
-  const themes = Object.keys(catalog?.temas || {})
+  const themes = Object.keys(catalog?.themes || {})
   const order = [...themes.map((th) => Object.keys(BASE).find((id) => BASE[id]!.theme === th)).filter((x): x is string => !!x)]
   for (const id of Object.keys(BASE)) if (!order.includes(id)) order.push(id)
   return order.map((id) => {
     const b = BASE[id]!
-    const packs = (catalog?.pacotes || []).filter((p) => b.theme && p.tema === b.theme)
+    const packs = (Array.isArray(catalog?.packs) ? catalog.packs : []).filter((p) => b.theme && p.theme === b.theme && Array.isArray(p.mods))
     const text = t().profiles[id]
     return {
       id,
@@ -133,10 +130,10 @@ export function mergeProfiles(defaults: readonly Profile[], config: Partial<Prof
   return [...out.values()]
 }
 
-/** The profile a name points to: its id, or an English alias of a default id. Null if none. */
+/** The profile a name points to (its id, without case), or null. */
 export function findProfile(profiles: readonly Profile[], name: string): Profile | null {
   const n = String(name || '').trim().toLowerCase()
-  return profiles.find((p) => p.id === n) || profiles.find((p) => p.id === PROFILE_ALIASES[n]) || null
+  return profiles.find((p) => p.id === n) || null
 }
 
 export interface ProfileCandidate {

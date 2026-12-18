@@ -164,10 +164,10 @@ describe('load_skill of a plugin or server that is off', { timeout: 30000 }, () 
     const load = async (id: string) => JSON.parse(((await handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'load_skill', arguments: { id } } }, tools, 'v1', { compact: true })) as any).result.content[0].text)
     const plugin = await load('claude:plugin:vid@mkt')
     expect(plugin.enabled).toBe(false)
-    expect(plugin.parts.map((p: any) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agente:vid:editor'])
+    expect(plugin.parts.map((p: any) => p.id)).toEqual(['claude:skill:vid:subtitles', 'claude:agent:vid:editor'])
     expect(plugin.howToEnable).toContain('claude plugin enable vid@mkt')
     expect((await load('claude:mcp:playwright')).howToEnable).toMatch(/specialist-context library return claude:mcp:playwright/)
-    expect((await load('claude:projeto:mcp:shared')).howToEnable).toMatch(/\/mcp/)
+    expect((await load('claude:project:mcp:shared')).howToEnable).toMatch(/\/mcp/)
     // On: nothing to turn on.
     expect((await load('claude:plugin:hooky@mkt')).howToEnable).toBeUndefined()
     ai = 'codex'
@@ -234,16 +234,16 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     writeFileSync(join(home.home, '.claude', 'commands', 'frontend-ui.md'), '---\ndescription: Opens the UI\n---\n\nOpen.\n')
     const ambiguous = run(home, 'library', 'store', 'remotion-video', 'frontend-ui')
     expect(ambiguous.code).toBe(1)
-    expect(ambiguous.out + ambiguous.err).toContain('claude:comando:frontend-ui, claude:skill:frontend-ui')
+    expect(ambiguous.out + ambiguous.err).toContain('claude:command:frontend-ui, claude:skill:frontend-ui')
     expect(existsSync(join(home.home, '.claude', 'skills', 'remotion-video', 'SKILL.md'))).toBe(true)
     // A target that exists in one AI only counts there.
     expect(run(home, 'library', 'add', 'cursor-web', 'blender').code).toBe(0)
     expect(existsSync(join(home.home, '.cursor', 'skills', 'cursor-web'))).toBe(false)
   })
 
-  it('an unreadable perfis.json stops pin and unpin with the path, and the file stays the same', () => {
+  it('an unreadable profiles.json stops pin and unpin with the path, and the file stays the same', () => {
     const home = makeHome()
-    const file = join(home.home, '.specialist-agent', 'perfis.json')
+    const file = join(home.home, '.specialist-agent', 'profiles.json')
     write(file, '{ bad')
     for (const args of [['profile', 'pin', 'caveman'], ['profile', 'unpin', 'caveman']]) {
       const r = run(home, ...args)

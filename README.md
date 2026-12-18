@@ -74,12 +74,12 @@ In Claude Code, a `UserPromptSubmit` hook runs `specialist-context suggest --hoo
 
 ## Automatic mode
 
-Off by default: the hook only suggests. `specialist-context auto on` asks you to confirm (`--yes` is the confirmation in advance) and writes `{"automatico": true, "desde": ...}` to `~/.specialist-agent/controlador.json`. From then on, when the hook is highly confident about a profile that is not the active one, it applies it the way `profile` does (stores what goes out, brings back what comes in) and tells the AI which profile was turned on, that it takes full effect in the next conversation, and to use `load_skill` for what it needs.
+Off by default: the hook only suggests. `specialist-context auto on` asks you to confirm (`--yes` is the confirmation in advance) and writes `{"enabled": true, "since": ...}` to `~/.specialist-agent/controller.json`. From then on, when the hook is highly confident about a profile that is not the active one, it applies it the way `profile` does (stores what goes out, brings back what comes in) and tells the AI which profile was turned on, that it takes full effect in the next conversation, and to use `load_skill` for what it needs.
 
 - High confidence: the profile scores at least 2 points on the task (2 for a word in its id, name or categories, 1 for a word in its keywords or description), matches at least 2 distinct words of the task (one generic word such as "docs" is not enough) and is at least 2 points ahead of the runner-up. When in doubt, it only suggests.
 - It never touches pinned items, plugins with hooks or project items, and switches profile at most once every 10 minutes (a failed attempt counts too).
 - If applying fails halfway, it undoes what it did and does not say the profile was turned on.
-- To undo: `specialist-context profile --restore`. To turn it off: `specialist-context auto off`. An unreadable `controlador.json` counts as off.
+- To undo: `specialist-context profile --restore`. To turn it off: `specialist-context auto off`. An unreadable `controller.json` counts as off.
 - The MCP tool `activate_profile` follows the same switch: off, it only simulates; on, it really applies the profile the AI picks (Claude Code, Cursor or Codex), without the confidence threshold, with the other limits, and says how to undo (for Cursor and Codex: `specialist-context profile --restore --ai <ai>`). Two switches at the same time are serialized by a lock file, so the 10-minute rule holds across processes.
 
 ## Supported AIs
@@ -114,7 +114,7 @@ ctl.store(['playwright'], { ai: 'claude' }) // take an item out of the context (
 | `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `register`, `removeConnector`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`, `projectStatus`, `projectEntries`. `store` and `unstore` take `noRouter`. `measure` takes `listSkipped` and `trustProject`. `cli` is the command name its messages show; `baseFolder` is where `repo` catalog items are cloned (default `~/SpecialistAgent`). |
 | `parseProjectManifest`, `checkProjectManifest`, `diffProjectManifest`, `projectEntriesFromItems`, `projectManifestText`, `projectProfile`, `readProjectManifest`, `gitHead` | The project manifest (`specialist.json`): read and check it, compare it with what an AI has installed, build it from that, turn its profile into a `Profile`, and read a git folder's commit without running git. |
 | `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers` (the user's), `allServers` (every server, for measuring), `router`). |
-| `createLibrary` | The library and its manifest in `~/.specialist-agent/biblioteca`. |
+| `createLibrary` | The library and its manifest in `~/.specialist-agent/library`. |
 | `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile` | Profiles. |
 | `measureServer`, `inspectServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers (tools and instructions text) and estimating token cost. |
 | `routerSkill`, `routerRule`, `ROUTER_NAME`, `SERVER_NAME`, `SERVER_ARGS` | The router and the connector registration. |

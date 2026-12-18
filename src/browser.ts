@@ -4,7 +4,7 @@
 
 // --- types
 export { AIS, AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, itemId, type Ai, type ItemKind, type Scope, type Lever, type ContextItem, type Profile, type ProfilesConfig } from './core/controller/types.ts'
-export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck } from './core/types.ts'
+export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck, SecurityFinding, SealLevel } from './core/types.ts'
 
 // --- profiles
 export {
@@ -16,7 +16,6 @@ export {
   confidentProfile,
   profileScore,
   isProfileId,
-  PROFILE_ALIASES,
   DEFAULT_PROFILE_IDS,
   RESERVED_PROFILE_IDS,
   type ProfileCandidate,

@@ -33,9 +33,9 @@ export { LibraryError }
 /** The controller's home folder name, inside the user's home. Shared with the manager's controller. */
 export const HOME_FOLDER = '.specialist-agent'
 /** The person's profiles file, inside the home folder. Shared with the manager. */
-export const PROFILES_FILE = 'perfis.json'
+export const PROFILES_FILE = 'profiles.json'
 /** Where `removeConnector` keeps the copy of a removed server, inside the home folder. Shared with the manager. */
-export const REMOVED_FOLDER = 'removidos'
+export const REMOVED_FOLDER = 'removed'
 
 export interface ControllerOptions {
   home?: string
@@ -157,7 +157,7 @@ function profileObject(p: Profile): Profile {
     catalogItems: list(p.catalogItems),
     include: list(p.include),
     exclude: list(p.exclude),
-    // undefined keeps what perfis.json has; an empty object removes it on save.
+    // undefined keeps what profiles.json has; an empty object removes it on save.
     ...(p.tools !== undefined ? { tools: cleanTools(p.tools) ?? {} } : {}),
   }
 }
@@ -282,7 +282,7 @@ export function createController(op: ControllerOptions = {}) {
       const server = r.items.find((i) => i.kind === 'mcp' && i.name === SERVER_NAME && i.enabled)
       const config = server ? adapters[r.ai].servers().find((c) => c.name === SERVER_NAME)?.config : undefined
       const line = config ? [config.command, ...(config.args || [])].filter(Boolean).join(' ') : ''
-      if (server && !/--compact(o)?\b/.test(line) && new RegExp(`${SERVER_NAME}\\b.*\\bmcp\\b`).test(line)) out.push({ ai: r.ai, text: t().rec.notCompact, command: undefined, savings: 0 })
+      if (server && !/--compact\b/.test(line) && new RegExp(`${SERVER_NAME}\\b.*\\bmcp\\b`).test(line)) out.push({ ai: r.ai, text: t().rec.notCompact, command: undefined, savings: 0 })
       // The same reading as the cost: the environment, or the env of Claude Code's settings.json.
       const toolSearch = r.ai === 'claude' ? (environment.env.ENABLE_TOOL_SEARCH ?? readJson<{ env?: Record<string, string> }>(claudePaths(environment).settings, {}).env?.ENABLE_TOOL_SEARCH) : undefined
       if (r.ai === 'claude' && toolSearch && toolSearch !== 'true' && toolSearch !== '1' && r.items.some((i) => i.kind === 'mcp' && i.enabled)) {
@@ -321,62 +321,12 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * Makes sure the router (and the connector registration) is in the AI. Returns what it created. With `simulate`, it
-   * changes nothing and returns the lines the real run would: the old-name entries it would remove, the routers and
-   * connectors it would create and the registrations it would update.
+   * changes nothing and returns the lines the real run would: the router and connector it would create and the
+   * registration it would update.
    */
   function ensureRouter(ai: Ai, { project = false, simulate = false }: { project?: boolean; simulate?: boolean } = {}): string[] {
-    if (simulate) return simulateRouter(ai, { project })
-    return lib.operation(() => ensureRouterNow(ai, { project }))
-  }
-
-  function ensureRouterNow(ai: Ai, { project }: { project: boolean }): string[] {
-    return [...replaceLegacy(), ...createCurrent(ai, { project })]
-  }
-
-  /**
-   * The same steps as `ensureRouterNow`, reading only. A line the real run would print once per AI (the router of the
-   * legacy step is already there when the AI's own step comes) is listed once.
-   */
-  function simulateRouter(ai: Ai, { project }: { project: boolean }): string[] {
-    const done = lib.previewLegacy()
-    const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
-    const steps = legacyTargets(done)
-    if (!steps.some((s) => s.ai === ai && s.project === project)) steps.push({ ai, project })
-    const seen = new Set<string>()
-    for (const s of steps) {
-      for (const line of createCurrent(s.ai, { project: s.project, simulate: true })) {
-        if (seen.has(`${s.ai}\n${line}`)) continue
-        seen.add(`${s.ai}\n${line}`)
-        lines.push(line)
-      }
-    }
-    return lines
-  }
-
-  /**
-   * The AIs that get the current router after the old-name entries go: present, with something stored (or an active
-   * profile), and whether theirs was a Cursor project rule of the open project.
-   */
-  function legacyTargets(done: readonly { ai: Ai; lever: Lever }[]): { ai: Ai; project: boolean }[] {
-    if (!done.length) return []
-    const manifest = lib.read()
-    const proj = environment.project
-    return [...new Set(done.map((d) => d.ai))]
-      .filter((ai) => adapters[ai].present() && (manifest.stored.some((g) => g.ai === ai) || !!manifest.profiles[ai]))
-      .map((ai) => ({ ai, project: !!proj && done.some((d) => d.ai === ai && d.lever.mode === 'file' && d.lever.path.endsWith('.mdc') && d.lever.path.startsWith(proj)) }))
-  }
-
-  /**
-   * What an older build of this controller created under the old names (specialist-roteador, specialist-agent) goes,
-   * in every AI at once, and each present AI that had it and still has something stored (or an active profile) gets
-   * the current router and connector in its place (a Cursor project rule stays a project rule). Entries the manager
-   * created under the same names stay.
-   */
-  function replaceLegacy(): string[] {
-    const done = lib.removeLegacy()
-    const lines = done.filter((d) => d.removed).map((d) => `- ${d.where}`)
-    for (const s of legacyTargets(done)) lines.push(...createCurrent(s.ai, { project: s.project }))
-    return lines
+    if (simulate) return createCurrent(ai, { project, simulate: true })
+    return lib.operation(() => createCurrent(ai, { project }))
   }
 
   /** Creates the current router and connector of the AI. With `simulate`, it only reads and returns what it would do. */
@@ -506,8 +456,8 @@ export function createController(op: ControllerOptions = {}) {
    * goes out, brings back what comes in, user items only, without touching pinned ones). It does not switch if the
    * profile is already active or if the last switch (or failure) was less than 10 minutes ago. If any item fails, it
    * undoes what it did, puts the profile state back and returns `failed`: it never stays half done nor says it applied.
-   * A lock between processes (controlador.lock) allows one switch at a time; whoever does not get the lock returns
-   * `busy` and does not switch. The checks are redone with the lock held, and controlador.json is read again after
+   * A lock between processes (controller.lock) allows one switch at a time; whoever does not get the lock returns
+   * `busy` and does not switch. The checks are redone with the lock held, and controller.json is read again after
    * applying: if the person turned it off in the middle, what was done is undone and nothing is noted over their choice.
    */
   function applyAuto(name: string, ai: Ai): AutoResult {
@@ -756,7 +706,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /**
-   * Rewrites the pinned list of perfis.json, keeping every other key. The file is the person's: one that cannot be
+   * Rewrites the pinned list of profiles.json, keeping every other key. The file is the person's: one that cannot be
    * read (bad JSON, not an object, a read error) stops with the path in the error and stays as it is.
    */
   function changePinned(ids: readonly string[], pin: boolean): string[] {
@@ -768,7 +718,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /**
-   * Every change of perfis.json: reads it strictly (an unreadable file stops with its path and stays as it is), lets
+   * Every change of profiles.json: reads it strictly (an unreadable file stops with its path and stays as it is), lets
    * `fn` build the new content from it, and writes only if the file still has the text that was read (another program,
    * such as the manager's window, may have written to it in between). `data: null` writes nothing.
    */
@@ -782,7 +732,7 @@ export function createController(op: ControllerOptions = {}) {
   const isObject = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
 
   /**
-   * Takes the person's entry of the profile out of perfis.json: a profile of their own disappears (`removed`), a changed
+   * Takes the person's entry of the profile out of profiles.json: a profile of their own disappears (`removed`), a changed
    * default goes back to the default (`reset`). Refuses an invalid id, an unchanged default, an unknown id and a profile
    * active in some AI. The file stays as it is when it cannot be read.
    */
@@ -794,29 +744,29 @@ export function createController(op: ControllerOptions = {}) {
     if (active.length) throw USER_ERROR(t().err.profileActive(id, active.map((ai) => AI_NAME[ai]).join(', ')))
     const isDefault = (DEFAULT_PROFILE_IDS as readonly string[]).includes(id)
     return editProfiles((raw) => {
-      if (raw.perfis !== undefined && !isObject(raw.perfis)) throw new FileError(t().err.profilesNotObject(profilesFile))
-      if (!isObject(raw.perfis) || !Object.hasOwn(raw.perfis as object, id)) throw USER_ERROR(isDefault ? t().err.defaultUnchanged(id) : t().err.profileNotFound(id))
+      if (raw.profiles !== undefined && !isObject(raw.profiles)) throw new FileError(t().err.profilesNotObject(profilesFile))
+      if (!isObject(raw.profiles) || !Object.hasOwn(raw.profiles as object, id)) throw USER_ERROR(isDefault ? t().err.defaultUnchanged(id) : t().err.profileNotFound(id))
       return { data: withoutProfile(raw, id), result: { file: profilesFile, result: isDefault ? ('reset' as const) : ('removed' as const) } }
     })
   }
 
   /**
-   * Writes the always-on limit of the AI (`orcamento.<ai>`): a whole number greater than 0, or null to remove it. Any
-   * other value, an unknown AI and an `orcamento` that is not an object are refused, with nothing written.
+   * Writes the always-on limit of the AI (`budget.<ai>`): a whole number greater than 0, or null to remove it. Any
+   * other value, an unknown AI and a `budget` that is not an object are refused, with nothing written.
    */
   function setBudget(ai: Ai, tokens: number | null): { file: string; budget: Partial<Record<Ai, number>> } {
     if (!(AIS as readonly string[]).includes(ai)) throw USER_ERROR(t().err.unknownAi(String(ai), AIS.join(', ')))
     if (tokens !== null && !(typeof tokens === 'number' && Number.isInteger(tokens) && tokens > 0)) throw USER_ERROR(t().err.invalidBudget(String(tokens)))
     return editProfiles((raw) => {
-      if (raw.orcamento !== undefined && !isObject(raw.orcamento)) throw new FileError(t().err.budgetNotObject(profilesFile))
-      const unchanged = tokens === null && !(isObject(raw.orcamento) && Object.hasOwn(raw.orcamento as object, ai))
+      if (raw.budget !== undefined && !isObject(raw.budget)) throw new FileError(t().err.budgetNotObject(profilesFile))
+      const unchanged = tokens === null && !(isObject(raw.budget) && Object.hasOwn(raw.budget as object, ai))
       const data = unchanged ? null : withBudget(raw, ai, tokens)
       return { data, result: { file: profilesFile, budget: profilesConfigFromDisk(data ?? raw).budget ?? {} } }
     })
   }
 
   /**
-   * Writes the profile in perfis.json under its id, keeping every other key and profile. Refuses an invalid id, a
+   * Writes the profile in profiles.json under its id, keeping every other key and profile. Refuses an invalid id, a
    * reserved word, and, without `replace`, an id that is already a default profile or one of the person's. The file is
    * the person's: one that cannot be read stops with the path in the error and stays as it is.
    */
@@ -824,8 +774,8 @@ export function createController(op: ControllerOptions = {}) {
     const clean = profileObject(p)
     if (RESERVED_PROFILE_IDS.includes(clean.id)) throw USER_ERROR(t().err.reservedProfileId(clean.id))
     return editProfiles((raw) => {
-      // A `perfis` that is not an object would be replaced by one: the person's content would go without a word.
-      if (raw.perfis !== undefined && !isObject(raw.perfis)) throw new FileError(t().err.profilesNotObject(profilesFile))
+      // A `profiles` that is not an object would be replaced by one: the person's content would go without a word.
+      if (raw.profiles !== undefined && !isObject(raw.profiles)) throw new FileError(t().err.profilesNotObject(profilesFile))
       const taken = new Set([...DEFAULT_PROFILE_IDS, ...Object.keys(profilesConfigFromDisk(raw).profiles)])
       if (!replace && taken.has(clean.id)) throw USER_ERROR(t().err.profileExists(clean.id))
       // Over a default, only what differs is written: the default's name and description keep following the language.
@@ -885,7 +835,7 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /**
-   * Removes a user server of the AI, writing its configuration to `~/.specialist-agent/removidos/<ai>/mcp/` first.
+   * Removes a user server of the AI, writing its configuration to `~/.specialist-agent/removed/<ai>/mcp/` first.
    * Refuses (nothing changes) a server that is not there, one in the library, a project one, the controller's own
    * connector and a Codex server written as an inline table or with dotted keys. The copy is never restored here.
    */
@@ -1024,9 +974,9 @@ export function createController(op: ControllerOptions = {}) {
     saveProfile,
     deleteProfile,
     setBudget,
-    /** What a backup sends: the library (portable manifest, items and their files) and perfis.json. Reads only. */
+    /** What a backup sends: the library (portable manifest, items and their files) and profiles.json. Reads only. */
     exportLibrary: backup.exportLibrary,
-    /** Receives a backup into the library, checking every item; perfis.json only where there is none. */
+    /** Receives a backup into the library, checking every item; profiles.json only where there is none. */
     importLibrary: backup.importLibrary,
     autoState,
     enableAuto,

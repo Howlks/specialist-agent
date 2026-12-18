@@ -1,4 +1,4 @@
-// Automatic mode: the state lives in ~/.specialist-agent/controlador.json. Off is the default, and a file that cannot
+// Automatic mode: the state lives in ~/.specialist-agent/controller.json. Off is the default, and a file that cannot
 // be read counts as off: when in doubt, the controller only suggests and never changes anything by itself.
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,8 +10,8 @@ import { type AutoState, autoStateFromDisk, autoStateToDisk } from './store-form
 export type { AutoState }
 
 /** The state file and the lock file, inside the controller's home folder. Names shared with the manager. */
-export const AUTO_FILE = 'controlador.json'
-export const LOCK_FILE = 'controlador.lock'
+export const AUTO_FILE = 'controller.json'
+export const LOCK_FILE = 'controller.lock'
 
 /** Read only. Absent, unreadable or with a field out of format: off. Only `true` turns it on. */
 export function readAutoState(root: string): AutoState {
@@ -39,7 +39,7 @@ const STALE_LOCK_MS = 2 * 60_000
 
 /**
  * Lock between processes for the automatic switch (two hooks, or the hook and the MCP connector, at the same time):
- * creates ~/.specialist-agent/controlador.lock only if it does not exist. Returns null if another process is switching
+ * creates ~/.specialist-agent/controller.lock only if it does not exist. Returns null if another process is switching
  * now (the caller does not switch: the 10-minute cooldown holds for both). It does not wait: the hook must not hang.
  */
 export function withLock<T>(root: string, fn: () => T): { done: T } | null {

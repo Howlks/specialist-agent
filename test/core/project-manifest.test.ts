@@ -37,18 +37,18 @@ const C = 'c'.repeat(40)
 const D = 'd'.repeat(40)
 
 const catalog: Catalog = {
-  itens: [
-    { id: 'emil', kind: 'skill', i: { t: 'skilldir', dir: 'emil-design-eng', url: 'https://github.com/x/emil' }, seg: { nivel: 'ok', commit: A } },
-    { id: 'frontend-design', kind: 'plugin', i: { t: 'cmd', c: ['claude plugin install frontend-design@claude-plugins-official'] }, seg: { nivel: 'ok', commit: B.slice(0, 12) } },
+  items: [
+    { id: 'emil', kind: 'skill', i: { t: 'skilldir', dir: 'emil-design-eng', url: 'https://github.com/x/emil' }, security: { level: 'ok', commit: A } },
+    { id: 'frontend-design', kind: 'plugin', i: { t: 'cmd', c: ['claude plugin install frontend-design@claude-plugins-official'] }, security: { level: 'ok', commit: B.slice(0, 12) } },
     { id: 'blender', kind: 'mcp', i: { t: 'cmd', c: ['claude mcp add --scope user blender -- uvx blender-mcp'] } },
     { id: 'comfy', kind: 'mod', i: { t: 'repo', dir: 'ComfyUI', url: 'https://github.com/x/comfy' } },
-    { id: 'danger', kind: 'skill', i: { t: 'skilldir', dir: 'danger' }, seg: { nivel: 'ok', commit: A, revisado: { nivel: 'risco' } } },
+    { id: 'danger', kind: 'skill', i: { t: 'skilldir', dir: 'danger' }, security: { level: 'ok', commit: A, reviewed: { level: 'risk' } } },
     { id: 'notes', kind: 'skill', i: { t: 'info', msg: 'Read the notes.' } },
     { id: 'studio', kind: 'app', i: { t: 'one', win: 'winget install studio' } },
     { id: 'caveman', kind: 'skill', i: { t: 'cmd', c: ['npx skills add caveman'] } },
     { id: 'nogit', kind: 'skill', i: { t: 'skilldir', dir: 'nogit-skill' } },
   ],
-  pacotes: [],
+  packs: [],
 }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -56,7 +56,7 @@ const codes = (text: string | null) => parseProjectManifest(text, catalog).probl
 
 describe('needsCommit: items installed from a repository', () => {
   it('repo, skilldir and claude plugin install need a commit; the rest do not', () => {
-    const find = (id: string) => catalog.itens.find((m) => m.id === id)!
+    const find = (id: string) => catalog.items.find((m) => m.id === id)!
     expect(['emil', 'frontend-design', 'comfy', 'danger', 'nogit'].map((id) => needsCommit(find(id)))).toEqual([true, true, true, true, true])
     expect(['blender', 'notes', 'caveman'].map((id) => needsCommit(find(id)))).toEqual([false, false, false])
     expect(needsCommit(null)).toBe(false)
@@ -65,7 +65,7 @@ describe('needsCommit: items installed from a repository', () => {
 
 describe('parseProjectManifest: R7, the format', () => {
   it('reads a valid manifest item by item, with the profile and the budget; an unknown top-level key is ignored', () => {
-    const text = '﻿' + json({ versao: 1, itens: [`emil@${A}`, `frontend-design@${B}`, 'blender', 'notes'], perfil: { incluir: ['caveman'], categorias: ['video'] }, orcamento: { claude: 5000, codex: 1200 }, outro: true })
+    const text = '﻿' + json({ version: 1, items: [`emil@${A}`, `frontend-design@${B}`, 'blender', 'notes'], profile: { include: ['caveman'], categories: ['video'] }, budget: { claude: 5000, codex: 1200 }, other: true })
     const r = parseProjectManifest(text, catalog)
     expect(r.problems).toEqual([])
     expect(r.manifest).toEqual<ProjectManifest>({
@@ -75,31 +75,31 @@ describe('parseProjectManifest: R7, the format', () => {
       budget: { claude: 5000, codex: 1200 },
     })
     expect(projectManifestToDisk(r.manifest!)).toEqual({
-      versao: 1,
-      itens: [`emil@${A}`, `frontend-design@${B}`, 'blender', 'notes'],
-      perfil: { incluir: ['caveman'], excluir: [], categorias: ['video'] },
-      orcamento: { claude: 5000, codex: 1200 },
+      version: 1,
+      items: [`emil@${A}`, `frontend-design@${B}`, 'blender', 'notes'],
+      profile: { include: ['caveman'], exclude: [], categories: ['video'] },
+      budget: { claude: 5000, codex: 1200 },
     })
   })
 
-  it('without perfil and orcamento, the manifest has neither', () => {
-    expect(parseProjectManifest(json({ versao: 1, itens: [] }), catalog).manifest).toEqual({ version: 1, items: [] })
+  it('without profile and budget, the manifest has neither', () => {
+    expect(parseProjectManifest(json({ version: 1, items: [] }), catalog).manifest).toEqual({ version: 1, items: [] })
   })
 })
 
 describe('parseProjectManifest: R18, every problem', () => {
-  const one = (itens: unknown, more: Record<string, unknown> = {}) => codes(json({ versao: 1, itens, ...more }))
+  const one = (items: unknown, more: Record<string, unknown> = {}) => codes(json({ version: 1, items, ...more }))
   it('the file: missing, not JSON, not an object', () => {
     expect(codes(null)).toEqual(['missingFile'])
-    expect(codes('{ "versao": 1,')).toEqual(['notJson'])
+    expect(codes('{ "version": 1,')).toEqual(['notJson'])
     expect(codes('[]')).toEqual(['notObject'])
     expect(parseProjectManifest(null, catalog).problems[0]!.message).toContain('specialist.json')
   })
-  it('versao other than 1, also a higher one', () => {
-    expect(codes(json({ versao: 2, itens: [] }))).toEqual(['version'])
-    expect(codes(json({ itens: [] }))).toEqual(['version'])
+  it('version other than 1, also a higher one', () => {
+    expect(codes(json({ version: 2, items: [] }))).toEqual(['version'])
+    expect(codes(json({ items: [] }))).toEqual(['version'])
   })
-  it('itens that is not a list, and an item that is not text', () => {
+  it('items that is not a list, and an item that is not text', () => {
     expect(one('emil')).toEqual(['itemsNotList'])
     expect(one([5])).toEqual(['itemNotText'])
   })
@@ -109,17 +109,17 @@ describe('parseProjectManifest: R18, every problem', () => {
     expect(one(['x'.repeat(65)])).toEqual(['badId'])
     expect(one(['blender', 'blender'])).toEqual(['repeated'])
     expect(one(['nope'])).toEqual(['notInCatalog'])
-    expect(parseProjectManifest(json({ versao: 1, itens: ['nope'] }), catalog).problems[0]!.message).toContain('--update')
-    expect(codes(json({ versao: 1, itens: ['blender'] }))).toEqual([])
-    expect(parseProjectManifest(json({ versao: 1, itens: ['blender'] }), null).problems.map((p) => p.code)).toEqual(['notInCatalog'])
+    expect(parseProjectManifest(json({ version: 1, items: ['nope'] }), catalog).problems[0]!.message).toContain('--update')
+    expect(codes(json({ version: 1, items: ['blender'] }))).toEqual([])
+    expect(parseProjectManifest(json({ version: 1, items: ['blender'] }), null).problems.map((p) => p.code)).toEqual(['notInCatalog'])
     expect(one(['studio'])).toEqual(['otherKind'])
   })
   it('the English messages: the first character of an id, the kind without an article, a known AI', () => {
     process.env.SPECIALIST_LANG = 'en'
-    const message = (itens: unknown, more: Record<string, unknown> = {}) => parseProjectManifest(json({ versao: 1, itens, ...more }), catalog).problems[0]!.message
+    const message = (items: unknown, more: Record<string, unknown> = {}) => parseProjectManifest(json({ version: 1, items, ...more }), catalog).problems[0]!.message
     expect(message(['-x'])).toContain('starting with a lowercase letter or digit')
-    expect(message(['studio'])).toBe('"studio" has kind app: "itens" takes only skills, plugins, mods and MCP servers.')
-    expect(message([], { orcamento: { chatgpt: 100 } })).toBe('"orcamento" has "chatgpt", which is not a known AI: use claude, cursor, codex.')
+    expect(message(['studio'])).toBe('"studio" has kind app: "items" takes only skills, plugins, mods and MCP servers.')
+    expect(message([], { budget: { chatgpt: 100 } })).toBe('"budget" has "chatgpt", which is not a known AI: use claude, cursor, codex.')
   })
   it('a skilldir without a commit, a commit with 39 hex or an uppercase letter, an @ on an info item', () => {
     expect(one(['emil'])).toEqual(['commitMissing'])
@@ -129,22 +129,22 @@ describe('parseProjectManifest: R18, every problem', () => {
     expect(one([`notes@${A}`])).toEqual(['commitNotAllowed'])
     expect(one(['blender@'])).toEqual(['commitNotAllowed'])
   })
-  it('perfil not an object, with an odd key or a list that is not of texts', () => {
-    expect(one([], { perfil: [] })).toEqual(['profileNotObject'])
-    expect(one([], { perfil: { incluir: [], odd: [] } })).toEqual(['profileKey'])
-    expect(one([], { perfil: { incluir: [1] } })).toEqual(['profileList'])
-    expect(one([], { perfil: { categorias: 'video' } })).toEqual(['profileList'])
+  it('profile not an object, with an odd key or a list that is not of texts', () => {
+    expect(one([], { profile: [] })).toEqual(['profileNotObject'])
+    expect(one([], { profile: { include: [], odd: [] } })).toEqual(['profileKey'])
+    expect(one([], { profile: { include: [1] } })).toEqual(['profileList'])
+    expect(one([], { profile: { categories: 'video' } })).toEqual(['profileList'])
   })
-  it('orcamento not an object, with chatgpt, with 0 or a fraction', () => {
-    expect(one([], { orcamento: 5 })).toEqual(['budgetNotObject'])
-    expect(one([], { orcamento: { chatgpt: 100 } })).toEqual(['budgetKey'])
-    expect(one([], { orcamento: { claude: 0 } })).toEqual(['budgetValue'])
-    expect(one([], { orcamento: { claude: 1.5 } })).toEqual(['budgetValue'])
-    expect(one([], { orcamento: { claude: '100' } })).toEqual(['budgetValue'])
+  it('budget not an object, with chatgpt, with 0 or a fraction', () => {
+    expect(one([], { budget: 5 })).toEqual(['budgetNotObject'])
+    expect(one([], { budget: { chatgpt: 100 } })).toEqual(['budgetKey'])
+    expect(one([], { budget: { claude: 0 } })).toEqual(['budgetValue'])
+    expect(one([], { budget: { claude: 1.5 } })).toEqual(['budgetValue'])
+    expect(one([], { budget: { claude: '100' } })).toEqual(['budgetValue'])
   })
   it('all together, in a single list, with no manifest', () => {
     const r = parseProjectManifest(
-      json({ versao: 2, itens: [5, 'Emil', 'blender', 'blender', 'nope', 'studio', 'emil', `notes@${A}`, `comfy@${A.slice(1)}`], perfil: { odd: [] }, orcamento: { chatgpt: 1, claude: 0 } }),
+      json({ version: 2, items: [5, 'Emil', 'blender', 'blender', 'nope', 'studio', 'emil', `notes@${A}`, `comfy@${A.slice(1)}`], profile: { odd: [] }, budget: { chatgpt: 1, claude: 0 } }),
       catalog,
     )
     expect(r.manifest).toBeNull()
@@ -153,7 +153,7 @@ describe('parseProjectManifest: R18, every problem', () => {
   })
   it('the messages exist in Portuguese', () => {
     process.env.SPECIALIST_LANG = 'pt'
-    const r = parseProjectManifest(json({ versao: 1, itens: ['nope', 'emil'] }), catalog)
+    const r = parseProjectManifest(json({ version: 1, items: ['nope', 'emil'] }), catalog)
     expect(r.problems.map((p) => p.message)).toEqual([
       '"nope" não está no catálogo. Se for novo, atualize o catálogo com --update.',
       '"emil" é instalado de um repositório: escreva emil@<commit>, com o commit inteiro (40 caracteres hexadecimais).',
@@ -162,8 +162,8 @@ describe('parseProjectManifest: R18, every problem', () => {
 })
 
 describe('checkProjectManifest: R9, R10 and R21 without reading the machine', () => {
-  it('the risco seal and a commit other than the analyzed one are problems; no analyzed commit is a warning', () => {
-    const r = checkProjectManifest(json({ versao: 1, itens: [`danger@${A}`, `frontend-design@${C}`, `comfy@${D}`, `emil@${A}`, 'blender'] }), catalog)
+  it('the risk seal and a commit other than the analyzed one are problems; no analyzed commit is a warning', () => {
+    const r = checkProjectManifest(json({ version: 1, items: [`danger@${A}`, `frontend-design@${C}`, `comfy@${D}`, `emil@${A}`, 'blender'] }), catalog)
     expect(r.manifest).toBeNull()
     expect(r.problems.map((p) => [p.code, p.item])).toEqual([
       ['risk', 'danger'],
@@ -174,12 +174,12 @@ describe('checkProjectManifest: R9, R10 and R21 without reading the machine', ()
     expect(r.warnings.map((p) => [p.code, p.item])).toEqual([['unanalyzed', 'comfy']])
   })
   it('the problems of the file come first, and the valid items are still checked', () => {
-    const r = checkProjectManifest(json({ versao: 1, itens: ['nope', `danger@${A}`] }), catalog)
+    const r = checkProjectManifest(json({ version: 1, items: ['nope', `danger@${A}`] }), catalog)
     expect(r.problems.map((p) => p.code)).toEqual(['notInCatalog', 'risk'])
     expect(checkProjectManifest(null, catalog).problems.map((p) => p.code)).toEqual(['missingFile'])
   })
   it('with no problem, the manifest comes back', () => {
-    const r = checkProjectManifest(json({ versao: 1, itens: [`emil@${A}`, `frontend-design@${B}`] }), catalog)
+    const r = checkProjectManifest(json({ version: 1, items: [`emil@${A}`, `frontend-design@${B}`] }), catalog)
     expect(r.problems).toEqual([])
     expect(r.manifest?.items).toEqual([{ id: 'emil', commit: A }, { id: 'frontend-design', commit: B }])
   })
@@ -239,7 +239,7 @@ describe('gitHead: the commit read from the files', () => {
 describe('projectFolder: where a catalog item is installed', () => {
   it('repo in the base folder, skilldir in ~/.claude/skills, nothing else; an odd dir is refused', () => {
     const home = join(tmpdir(), 'h')
-    const find = (id: string) => catalog.itens.find((m) => m.id === id)!
+    const find = (id: string) => catalog.items.find((m) => m.id === id)!
     expect(projectFolder(find('comfy'), { home })).toBe(join(home, 'SpecialistAgent', 'ComfyUI'))
     expect(projectFolder(find('comfy'), { home, baseFolder: join(home, 'base') })).toBe(join(home, 'base', 'ComfyUI'))
     expect(projectFolder(find('emil'), { home })).toBe(join(home, '.claude', 'skills', 'emil-design-eng'))
@@ -286,7 +286,7 @@ describe('projectStatus: R8, the manifest against Claude Code', () => {
     const { ctl, home } = projectHome()
     write(join(home, 'SpecialistAgent', 'ComfyUI', '.git', 'HEAD'), 'ref: refs/heads/master\n')
     write(join(home, 'SpecialistAgent', 'ComfyUI', '.git', 'packed-refs'), `${D} refs/heads/master\n`)
-    const manifest = parseProjectManifest(json({ versao: 1, itens: [`emil@${A}`, `frontend-design@${B}`, `comfy@${D}`, 'notes', 'blender', `nogit@${A}`] }), catalog).manifest!
+    const manifest = parseProjectManifest(json({ version: 1, items: [`emil@${A}`, `frontend-design@${B}`, `comfy@${D}`, 'notes', 'blender', `nogit@${A}`] }), catalog).manifest!
     const diff = ctl.projectStatus(manifest)
     expect(diff.missing).toEqual([{ id: 'notes' }, { id: 'blender' }])
     expect(diff.extra.map((e) => [e.id, e.items.map((i) => i.name)])).toEqual([['caveman', ['caveman']]])
@@ -363,15 +363,15 @@ describe('projectEntries and projectManifestText: R24, --write', () => {
     expect(projectEntriesFromItems({ items: [one('b', 'emil'), one('a', 'emil', B), one('c', 'blender'), one('d', 'studio')] }, catalog)).toEqual({ entries: [{ id: 'blender' }, { id: 'emil', commit: B }], leftOut: [] })
   })
 
-  it('a new file has versao and itens; an existing one keeps perfil, orcamento and every other key, in its order', () => {
+  it('a new file has version and items; an existing one keeps profile, budget and every other key, in its order', () => {
     const entries = [{ id: 'blender' }, { id: 'emil', commit: A }]
-    expect(JSON.parse(projectManifestText(entries, null))).toEqual({ versao: 1, itens: ['blender', `emil@${A}`] })
+    expect(JSON.parse(projectManifestText(entries, null))).toEqual({ version: 1, items: ['blender', `emil@${A}`] })
     expect(projectManifestText(entries, null).endsWith('}\n')).toBe(true)
-    const previous = json({ nota: 'mine', perfil: { incluir: ['x'] }, versao: 1, itens: ['old'], orcamento: { claude: 9000 } })
+    const previous = json({ note: 'mine', profile: { include: ['x'] }, version: 1, items: ['old'], budget: { claude: 9000 } })
     const text = projectManifestText(entries, previous)
-    expect(Object.keys(JSON.parse(text))).toEqual(['nota', 'perfil', 'versao', 'itens', 'orcamento'])
-    expect(JSON.parse(text)).toEqual({ nota: 'mine', perfil: { incluir: ['x'] }, versao: 1, itens: ['blender', `emil@${A}`], orcamento: { claude: 9000 } })
-    expect(JSON.parse(projectManifestText(entries, json({ perfil: {} })))).toEqual({ versao: 1, perfil: {}, itens: ['blender', `emil@${A}`] })
+    expect(Object.keys(JSON.parse(text))).toEqual(['note', 'profile', 'version', 'items', 'budget'])
+    expect(JSON.parse(text)).toEqual({ note: 'mine', profile: { include: ['x'] }, version: 1, items: ['blender', `emil@${A}`], budget: { claude: 9000 } })
+    expect(JSON.parse(projectManifestText(entries, json({ profile: {} })))).toEqual({ version: 1, profile: {}, items: ['blender', `emil@${A}`] })
   })
 
   it('a previous file that is not a JSON object is not rewritten', () => {
@@ -381,17 +381,17 @@ describe('projectEntries and projectManifestText: R24, --write', () => {
 })
 
 describe('projectProfile: R23, the manifest profile', () => {
-  it('id projeto, catalogItems from itens, the lists of perfil; null without perfil', () => {
-    const m = parseProjectManifest(json({ versao: 1, itens: ['blender', `emil@${A}`], perfil: { incluir: ['caveman'], excluir: ['vid'], categorias: ['3d'] } }), catalog).manifest!
-    expect(projectProfile(m)).toEqual({ id: 'projeto', name: 'Project', description: '', keywords: [], categories: ['3d'], catalogItems: ['blender', 'emil'], include: ['caveman'], exclude: ['vid'] })
+  it('id project, catalogItems from items, the lists of profile; null without profile', () => {
+    const m = parseProjectManifest(json({ version: 1, items: ['blender', `emil@${A}`], profile: { include: ['caveman'], exclude: ['vid'], categories: ['3d'] } }), catalog).manifest!
+    expect(projectProfile(m)).toEqual({ id: 'project', name: 'Project', description: '', keywords: [], categories: ['3d'], catalogItems: ['blender', 'emil'], include: ['caveman'], exclude: ['vid'] })
     expect(projectProfile({ version: 1, items: [] })).toBeNull()
   })
 
-  it('the controller plans it as a profile object, without writing perfis.json', () => {
+  it('the controller plans it as a profile object, without writing profiles.json', () => {
     const { ctl } = projectHome()
-    const profiles = join(ctl.root, 'perfis.json')
+    const profiles = join(ctl.root, 'profiles.json')
     const before = existsSync(profiles) ? readFileSync(profiles, 'utf8') : null
-    const m = parseProjectManifest(json({ versao: 1, itens: ['caveman'], perfil: { categorias: [] } }), catalog).manifest!
+    const m = parseProjectManifest(json({ version: 1, items: ['caveman'], profile: { categories: [] } }), catalog).manifest!
     const plan = ctl.profilePlan(projectProfile(m)!, 'claude')
     expect(plan.store.some((i) => i.name === 'caveman')).toBe(false)
     expect(plan.store.length).toBeGreaterThan(0)
@@ -403,7 +403,7 @@ describe('projectProfile: R23, the manifest profile', () => {
 describe('readProjectManifest: the file in a folder', () => {
   it('reads specialist.json from the folder', () => {
     const { project } = projectHome()
-    write(join(project, 'specialist.json'), { versao: 1, itens: ['blender'] })
+    write(join(project, 'specialist.json'), { version: 1, items: ['blender'] })
     expect(readProjectManifest(project, catalog)).toEqual({ manifest: { version: 1, items: [{ id: 'blender' }] }, problems: [] })
   })
 })
