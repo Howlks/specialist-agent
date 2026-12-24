@@ -493,7 +493,7 @@ describe('configuration: never lose it and always have a way back (R1, R2)', { t
     const { home, ctl } = fresh()
     const it = item(ctl, 'claude:plugin:vid@mkt')
     const target = join(home.home, '.claude', 'settings.json')
-    for (const bad of ['{\n  // comment\n  "theme": "dark"\n}', '{"theme":"dark",}', '[1, 2]', '"text"', '']) {
+    for (const bad of ['{\n  // comment\n  "theme": dark\n}', '{"theme":"dark",,}', '[1, 2]', '"text"', '']) {
       writeFileSync(target, bad)
       expect(() => ctl.library.store(it), bad).toThrow(target)
       expect(read(target)).toBe(bad)
@@ -505,7 +505,7 @@ describe('configuration: never lose it and always have a way back (R1, R2)', { t
     const { home, ctl } = fresh()
     const it = item(ctl, 'claude:mcp:playwright')
     const target = join(home.home, '.claude.json')
-    const bad = '{ "mcpServers": { "playwright": {}, },\n}'
+    const bad = '{ "mcpServers": { "playwright": {}, \n}'
     writeFileSync(target, bad)
     expect(() => ctl.library.store(it)).toThrow(target)
     expect(read(target)).toBe(bad)
@@ -530,7 +530,7 @@ describe('configuration: never lose it and always have a way back (R1, R2)', { t
     const settings = join(home.home, '.claude', 'settings.json')
     const list = ctl.library.read().stored
     for (const [file, id] of [[claudeJson, 'claude:mcp:playwright'], [settings, 'claude:plugin:vid@mkt']] as const) {
-      const bad = '{ // x\n}'
+      const bad = '{ // x }'
       writeFileSync(file, bad)
       expect(() => ctl.library.unstore(list.find((g) => g.id === id)!), id).toThrow(file)
       expect(read(file)).toBe(bad)
@@ -542,9 +542,9 @@ describe('configuration: never lose it and always have a way back (R1, R2)', { t
   it('create (json and toml) with the file unreadable does not write the router and notes nothing', () => {
     const { home, ctl } = fresh()
     const mcp = join(home.home, '.cursor', 'mcp.json')
-    writeFileSync(mcp, '{ "mcpServers": // x\n }')
+    writeFileSync(mcp, '{ "mcpServers": // x }')
     expect(() => ctl.library.create({ ai: 'cursor', lever: { mode: 'json', file: mcp, key: ['mcpServers', 'specialist-context'] }, value: { command: 'npx' } })).toThrow(mcp)
-    expect(read(mcp)).toBe('{ "mcpServers": // x\n }')
+    expect(read(mcp)).toBe('{ "mcpServers": // x }')
     const toml = join(home.home, '.codex', 'config.toml')
     rmSync(toml)
     mkdirSync(toml)
@@ -571,8 +571,11 @@ describe('configuration: never lose it and always have a way back (R1, R2)', { t
     const target = join(home.home, '.claude', 'settings.json')
     writeFileSync(target, String.fromCharCode(0xfeff) + read(target))
     ctl.store(['vid@mkt'], { ai: 'claude' })
-    expect(json(target).enabledPlugins['vid@mkt']).toBe(false)
-    expect(json(target).theme).toBe('dark')
+    // The rest of the file stays byte for byte, the BOM included.
+    expect(read(target).charCodeAt(0)).toBe(0xfeff)
+    const data = JSON.parse(read(target).slice(1))
+    expect(data.enabledPlugins['vid@mkt']).toBe(false)
+    expect(data.theme).toBe('dark')
   })
 
   it('.sa-bak keeps the previous content, one per operation, and the next operation replaces the copy', () => {

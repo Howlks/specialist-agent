@@ -5,7 +5,7 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { AIS, KIND_SEGMENT, type Ai, type ItemKind, type Lever, type StoredItem } from '../../controller/types.ts'
 import { t } from '../../texts.ts'
-import { FileError, exists, existsStrict, readConfigJson, readJson, readTextStrict, writeText } from './files.ts'
+import { FileError, exists, existsStrict, readConfigJsonc, readJson, readTextStrict, writeText } from './files.ts'
 import type { Library } from './library.ts'
 import { backupManifestFromDisk, backupManifestToDisk } from './store-format.ts'
 
@@ -248,10 +248,10 @@ export function createBackup(ctx: BackupContext) {
       lever = { mode: 'file', path: target }
     } else {
       // A server name the object model treats as special (`__proto__`, `constructor`) could never come back cleanly.
-      const name = l.key[1]
+      const name = l.key[l.key.length - 1]
       if (typeof name !== 'string' || !SERVER_NAME.test(name) || UNSAFE_KEYS.has(name)) return refused(t().err.importPath('key', String(name)))
-      const own = l.key.length === 2 && l.key[0] === 'mcpServers' && g.kind === 'mcp' ? ctx.serverLever(g.ai, name) : null
-      if (!own || own.mode !== 'json' || !samePath(own.file, target)) return refused(t().err.importPlace(leverRaw))
+      const own = g.kind === 'mcp' ? ctx.serverLever(g.ai, name) : null
+      if (!own || own.mode !== 'json' || JSON.stringify(own.key) !== JSON.stringify(l.key) || !samePath(own.file, target)) return refused(t().err.importPlace(leverRaw))
       lever = { mode: 'json', file: own.file, key: [...l.key] }
     }
     if (!ctx.present().includes(g.ai)) return { status: 'aiMissing' }
@@ -277,7 +277,7 @@ export function createBackup(ctx: BackupContext) {
       if (exists(lever.path)) return { status: 'exists' }
     } else {
       try {
-        if (getAt(readConfigJson(lever.file), lever.key) !== undefined) return { status: 'exists' }
+        if (getAt(readConfigJsonc(lever.file), lever.key) !== undefined) return { status: 'exists' }
       } catch (e) {
         return { status: 'failed', error: (e as Error).message }
       }

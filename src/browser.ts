@@ -3,7 +3,7 @@
 // the language comes from the Intl locale. Everything here is also exported by the main entry.
 
 // --- types
-export { AIS, AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, itemId, type Ai, type ItemKind, type Scope, type Lever, type ContextItem, type Profile, type ProfilesConfig } from './core/controller/types.ts'
+export { AIS, AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, CLIENT_NAMES, aiOfClientName, itemId, type Ai, type ItemKind, type Scope, type Lever, type ContextItem, type Profile, type ProfilesConfig } from './core/controller/types.ts'
 export type { Catalog, CatalogItem, Pack, InstallSpec, OS, SecurityCheck, SecurityFinding, SealLevel } from './core/types.ts'
 
 // --- profiles

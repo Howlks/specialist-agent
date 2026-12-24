@@ -1,4 +1,4 @@
-// The interface of each AI (Claude Code, Cursor, Codex) and the readings they share: skill folders, .md files with
+// The interface of each AI and the readings they share: skill folders, .md files with
 // front matter and MCP servers in JSON. A new adapter only needs to list what it loads, say how to turn each item off
 // and where the router lives.
 import { createHash } from 'node:crypto'
@@ -96,7 +96,7 @@ export const serverCommand = (os: OS): { command: string; args: string[] } => (o
 /** An MCP server the AI sees, for measuring. */
 export interface ServerEntry {
   name: string
-  /** The configuration as written. */
+  /** The configuration as written; in an AI with its own shape (`table-adapter.ts`), with `command`, `args`, `env` and `url` filled in. */
   config: McpConfig
   /** Where it is registered: the user's files (default) or the open project's. */
   scope?: Scope
@@ -128,6 +128,15 @@ export interface Adapter {
   /** Every MCP server the AI sees, for measuring: the user's, then the open project's and the plugins', on or not. Without it, `servers()`. */
   allServers?(): ServerEntry[]
   router(options?: { project?: boolean }): RouterPlan
+  /** Where a new user server goes. Without it: `mcpServers` of Claude Code or Cursor, `mcp_servers` of Codex. */
+  serverLever?(name: string): Lever
+  /** A server in this AI's own shape, from the common one (`command` and `args`, or `url`; `type: 'sse'` for the old transport). Without it: as is. */
+  serverValue?(config: McpConfig): Record<string, unknown>
+  /**
+   * The folders items of that kind live in: the user's, or the open project's. The first one is where a new item goes.
+   * Without it, the user's are `skills`, `agents`, `commands` and `rules` of `folder`, and ~/.agents/skills.
+   */
+  itemFolders?(kind: ItemKind, scope?: Scope): string[]
 }
 
 /** A server is off by its own configuration: `enabled = false` (Codex) or `disabled: true`. */

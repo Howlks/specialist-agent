@@ -29,6 +29,8 @@ export {
 export {
   AIS,
   AI_NAME,
+  CLIENT_NAMES,
+  aiOfClientName,
   KIND_SEGMENT,
   PROJECT_SEGMENT,
   itemId,
@@ -75,6 +77,7 @@ export {
 export { createClaudeAdapter, claudePaths } from './core/node/controller/claude.ts'
 export { createCursorAdapter, cursorPaths, ruleCost } from './core/node/controller/cursor.ts'
 export { createCodexAdapter, codexPaths } from './core/node/controller/codex.ts'
+export { TABLE_AIS, createTableAdapter, sharedSkillsOwner, triggerCost, type TableAi } from './core/node/controller/table-adapter.ts'
 
 // --- the library and the shared home-folder format
 export { createLibrary, writeJsonLike, LIBRARY_FOLDER, MANIFEST_FILE, type Library, type ManifestState } from './core/node/controller/library.ts'
@@ -127,6 +130,7 @@ export {
   OWNER_LOCK_STALE_MS,
   OWNER_LOCK_WAIT_MS,
   readConfigJson,
+  readConfigJsonc,
   readJson,
   readText,
   readTextStrict,

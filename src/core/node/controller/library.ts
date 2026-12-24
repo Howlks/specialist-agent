@@ -3,12 +3,13 @@
 // profile, for restoring. Folder and file names are shared with the manager's controller.
 import { rmdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { type SetMemberOptions, memberText, removeMember, setMember } from '../../controller/json-edit.ts'
 import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
 import { MANAGER_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { type TomlInput, appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
-import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, existsStrict, freePath, move, readConfigJson, readJson, readText, readTextStrict, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
+import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, existsStrict, freePath, move, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
 import { remove } from './remove.ts'
 import { MANIFEST_VERSION, manifestFromDisk, manifestToDisk } from './store-format.ts'
 
@@ -29,19 +30,6 @@ function setAt(o: Obj, key: readonly string[], value: unknown): void {
     x = x[k] as Obj
   }
   x[key[key.length - 1]!] = value
-}
-
-/** Puts the keys in the previous order; the ones the person created later go at the end, in their order. */
-function reorder(o: unknown, order: readonly string[]): void {
-  if (!isObj(o)) return
-  const pairs = [...order.filter((k) => k in o).map((k) => [k, o[k]] as const), ...Object.entries(o).filter(([k]) => !order.includes(k))]
-  for (const k of Object.keys(o)) delete o[k]
-  for (const [k, v] of pairs) o[k] = v
-}
-
-function removeAt(o: Obj, key: readonly string[]): void {
-  const parent = getAt(o, key.slice(0, -1))
-  if (isObj(parent)) delete parent[key[key.length - 1]!]
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -113,7 +101,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return text
   }
   function readConfig(f: string): Obj {
-    return readConfigJson(f, readTextOf(f))
+    return readConfigJsonc(f, readTextOf(f))
   }
   /** Writes the configuration file, with the .sa-bak copy, only if it still has the text that was read. */
   function writeCfg(f: string, text: string): void {
@@ -128,9 +116,17 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     })
     readTexts.set(f, null)
   }
-  /** The same, for JSON: keeps the indentation, line break and end of file it had when it was read. */
-  function writeCfgJson(f: string, data: unknown): void {
-    writeCfg(f, jsonLike(readTexts.has(f) ? readTexts.get(f)! : readText(f), data))
+  /** Writes `value` at the key of a JSON file read with `readConfig`; everything else in it stays byte for byte. */
+  function writeKey(f: string, key: readonly string[], value: unknown, options?: SetMemberOptions): void {
+    const text = readTexts.get(f) ?? null
+    if (text !== null) return writeCfg(f, setMember(text, key, value, options))
+    const data: Obj = {}
+    setAt(data, key, value)
+    writeCfg(f, jsonLike(null, data))
+  }
+  /** Takes the key out of a JSON file read with `readConfig`; everything else in it stays byte for byte. */
+  function removeKey(f: string, key: readonly string[]): void {
+    writeCfg(f, removeMember(readTexts.get(f) ?? '{}', key))
   }
   /** Runs `fn`; if it fails, undoes what came before and lets the error go up. */
   function orUndo(fn: () => void, undo: () => void): void {
@@ -222,11 +218,13 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         storedPath = target
         const parent = l.key.slice(0, -1)
         order = { key: orderKey(l.file, parent), current: Object.keys((getAt(data, parent) as Obj) || {}) }
+        // The copy keeps the value as it was written, so that the way back gives the same bytes.
+        const raw = memberText(readTexts.get(l.file) || '{}', l.key)
         act = () => {
-          writeJson(target, value, { ownerOnly: true })
-          removeAt(data, l.key)
+          if (raw !== null) writeText(target, raw + '\n', { ownerOnly: true })
+          else writeJson(target, value, { ownerOnly: true })
           // If the configuration cannot be written (another program changed it), the library copy goes too.
-          orUndo(() => writeCfgJson(l.file, data), () => remove(target))
+          orUndo(() => removeKey(l.file, l.key), () => remove(target))
         }
         break
       }
@@ -242,10 +240,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       case 'flag': {
         const data = readConfig(l.file)
         previous = getAt(data, l.key) ?? null
-        act = () => {
-          setAt(data, l.key, false)
-          writeCfgJson(l.file, data)
-        }
+        act = () => writeKey(l.file, l.key, false)
         break
       }
     }
@@ -311,10 +306,10 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         if (getAt(data, l.key) !== undefined) throw new LibraryError(t().err.keyExists(l.key.join('.'), l.file, String(g.storedPath)))
         const value = g.storedPath ? readJson<unknown>(g.storedPath, undefined) : undefined
         if (value === undefined) throw new LibraryError(t().err.goneFromLibrary(String(g.storedPath)))
-        setAt(data, l.key, value)
+        const copy = (readText(g.storedPath!) || '').trim()
         const order = read().keyOrders?.[orderKey(l.file, l.key.slice(0, -1))]
-        if (order) reorder(getAt(data, l.key.slice(0, -1)), order)
-        writeCfgJson(l.file, data)
+        // A copy in our own layout (a backup, an earlier version) is laid out like the file; any other goes in as written.
+        writeKey(l.file, l.key, value, { raw: copy === JSON.stringify(value, null, 2) ? null : copy, ...(order ? { order } : {}) })
         // The copy belongs to the controller: after putting it back, it goes.
         remove(g.storedPath!)
         break
@@ -329,9 +324,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       }
       case 'flag': {
         const data = readConfig(l.file)
-        if (g.previous === null || g.previous === undefined) removeAt(data, l.key)
-        else setAt(data, l.key, g.previous)
-        writeCfgJson(l.file, data)
+        if (g.previous !== null && g.previous !== undefined) writeKey(l.file, l.key, g.previous)
+        else if (getAt(data, l.key) !== undefined) removeKey(l.file, l.key)
         break
       }
     }
@@ -361,8 +355,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         const data = readConfig(l.file)
         if (getAt(data, l.key) !== undefined) return false
         entry.newlyCreated = { file: !exists(l.file), parent: getAt(data, l.key.slice(0, -1)) === undefined }
-        setAt(data, l.key, c.value)
-        writeCfgJson(l.file, data)
+        writeKey(l.file, l.key, c.value)
         break
       }
       case 'toml': {
@@ -391,11 +384,10 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     const c = m.created.find((x) => x.ai === ai && x.lever.mode === l.mode && ('key' in l ? 'key' in x.lever && same(x.lever.key, l.key) && x.lever.file === l.file : 'table' in l && 'table' in x.lever && same(x.lever.table, l.table) && x.lever.file === l.file))
     if (!c || same(c.value, registration.value)) return false
     if (l.mode === 'json') {
-      const data = simulate ? readConfigJson(l.file) : readConfig(l.file)
+      const data = simulate ? readConfigJsonc(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
       if (simulate) return true
-      setAt(data, l.key, registration.value)
-      writeCfgJson(l.file, data)
+      writeKey(l.file, l.key, registration.value)
     } else if (l.mode === 'toml') {
       const text = simulate ? readTextStrict(l.file) : readTextOf(l.file)
       const table = text === null ? undefined : tableByPath(parseToml(text), l.table)
@@ -423,8 +415,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     if (l.mode === 'json') {
       const data = readConfig(l.file)
       if (getAt(data, l.key) !== undefined) return false
-      setAt(data, l.key, value)
-      writeCfgJson(l.file, data)
+      writeKey(l.file, l.key, value)
       return true
     }
     if (l.mode === 'toml') {
@@ -448,8 +439,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       const value = getAt(data, l.key)
       if (value === undefined) throw new LibraryError(t().err.keyNotFound(l.key.join('.'), l.file))
       writeJson(backup, value, { ownerOnly: true })
-      removeAt(data, l.key)
-      orUndo(() => writeCfgJson(l.file, data), () => remove(backup))
+      orUndo(() => removeKey(l.file, l.key), () => remove(backup))
       return
     }
     if (l.mode === 'toml') {
@@ -488,7 +478,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   /** Checks that every file in these created entries can be read. One that cannot throws, with nothing changed. */
   function checkReadable(entries: readonly CreatedEntry[]): void {
     for (const c of entries) {
-      if (c.lever.mode === 'json' || c.lever.mode === 'flag') readConfigJson(c.lever.file)
+      if (c.lever.mode === 'json' || c.lever.mode === 'flag') readConfigJsonc(c.lever.file)
       else if (c.lever.mode === 'toml') readTextStrict(c.lever.file)
     }
   }
@@ -518,14 +508,16 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       return true
     }
     if (l.mode === 'json') {
-      const data = simulate ? readConfigJson(l.file) : readConfig(l.file)
+      const data = simulate ? readConfigJsonc(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
       if (simulate) return true
-      removeAt(data, l.key)
-      const parent = l.key.slice(0, -1)
-      if (c.newlyCreated?.parent && parent.length && !Object.keys((getAt(data, parent) as Obj) || {}).length) removeAt(data, parent)
-      if (c.newlyCreated?.file && !Object.keys(data).length) removeCfg(l.file)
-      else writeCfgJson(l.file, data)
+      let next = removeMember(readTexts.get(l.file) ?? '{}', l.key)
+      // The parents go too when creating it made them and nothing else is in them (OpenCode: `mcp.servers`, then `mcp`).
+      // An object left with only a comment stays: the comment is the person's.
+      const emptied = (key: readonly string[]) => /^\{\s*\}$/.test(memberText(next, key) ?? '')
+      if (c.newlyCreated?.parent) for (let n = l.key.length - 1; n > 0 && emptied(l.key.slice(0, n)); n--) next = removeMember(next, l.key.slice(0, n))
+      if (c.newlyCreated?.file && /^\s*\{\s*\}\s*$/.test(next)) removeCfg(l.file)
+      else writeCfg(l.file, next)
       return true
     }
     if (l.mode === 'toml') {

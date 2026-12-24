@@ -1,4 +1,4 @@
-// The context controller: joins the adapters (Claude Code, Cursor, Codex), the library and the profiles.
+// The context controller: joins the adapters of the AIs, the library and the profiles.
 // The terminal (context, library, profile) and the MCP connector (find_skills, load_skill, activate_profile) use this.
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve as resolvePath } from 'node:path'
@@ -12,12 +12,13 @@ import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
 import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type ItemKind, type Lever, type PluginPart, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
-import { FileError, exists, freePath, listFiles, readConfigJson, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
+import { FileError, exists, freePath, listFiles, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
 import { LIBRARY_FOLDER, LibraryError, createLibrary } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
 import { codexPaths, createCodexAdapter } from './codex.ts'
 import { createCursorAdapter, cursorPaths } from './cursor.ts'
+import { TABLE_AIS, createTableAdapter } from './table-adapter.ts'
 import { MEASUREMENTS_FILE, type MeasureResult, type MeasureTarget, measureAll, readMeasurements } from './measure.ts'
 import { profilesConfigFromDisk, withBudget, withPinned, withProfile, withoutProfile } from './store-format.ts'
 import { createBackup } from './backup.ts'
@@ -184,7 +185,8 @@ export function createController(op: ControllerOptions = {}) {
   const home = op.home || homedir()
   const environment: Environment = { home, project: op.project === undefined ? process.cwd() : op.project, env: op.env || process.env, os: op.os || currentOS(process.platform) }
   const cli = op.cli || SERVER_NAME
-  const factories = { claude: createClaudeAdapter, cursor: createCursorAdapter, codex: createCodexAdapter, ...op.adapters }
+  const table = Object.fromEntries(TABLE_AIS.map((ai) => [ai, (env: Environment) => createTableAdapter(ai, env)])) as Record<(typeof TABLE_AIS)[number], (env: Environment) => Adapter>
+  const factories: Record<Ai, (env: Environment) => Adapter> = { claude: createClaudeAdapter, cursor: createCursorAdapter, codex: createCodexAdapter, ...table, ...op.adapters }
   const adapters = Object.fromEntries(AIS.map((ai) => [ai, factories[ai](environment)])) as Record<Ai, Adapter>
   const root = join(home, HOME_FOLDER)
   const now = op.now || (() => new Date())
@@ -662,7 +664,8 @@ export function createController(op: ControllerOptions = {}) {
   function howToEnableOff(item: ContextItem): string {
     const x = t().mcp.enableOff
     if (item.kind === 'plugin') return x.plugin(item.name)
-    return item.ai === 'codex' ? x.codex(item.name, item.path) : item.ai === 'cursor' ? x.cursor(item.name) : x.claude(item.name)
+    if (item.ai === 'claude') return x.claude(item.name)
+    return item.ai === 'codex' ? x.codex(item.name, item.path) : item.ai === 'cursor' ? x.cursor(item.name) : x.other(item.name, AI_NAME[item.ai], item.path)
   }
 
   /** An item's instructions, on demand. */
@@ -797,8 +800,10 @@ export function createController(op: ControllerOptions = {}) {
     }
   }
 
-  /** Where the AI keeps a user server registration: `mcpServers.<name>` in JSON, `[mcp_servers.<name>]` in the Codex config.toml. */
+  /** Where the AI keeps a user server registration: `mcpServers.<name>` in JSON, `[mcp_servers.<name>]` in the Codex config.toml, or the adapter's own place. */
   function serverLever(ai: Ai, name: string): Lever {
+    const own = adapters[ai].serverLever?.(name)
+    if (own) return own
     if (ai === 'codex') return { mode: 'toml', file: codexPaths(environment).config, table: ['mcp_servers', name] }
     return { mode: 'json', file: ai === 'cursor' ? cursorPaths(environment).mcp : claudePaths(environment).json, key: ['mcpServers', name] }
   }
@@ -806,8 +811,8 @@ export function createController(op: ControllerOptions = {}) {
   const leverFile = (l: Lever) => (l.mode === 'file' ? l.path : l.file)
 
   /**
-   * Registers a server of the person's in the AI's user configuration (the manager's install step). Writes only that
-   * key, creating the file when missing, and does not record it in `created`. A key that already exists is not touched
+   * Registers a server of the person's in the AI's user configuration (the manager's install step), in the shape that
+   * AI reads (`serverValue`). Writes only that key, creating the file when missing, and does not record it in `created`. A key that already exists is not touched
    * (`exists`), nor a server of that AI with the same name in the library (`stored`). Refuses an AI that is not on
    * this computer, the controller's own connector name and a configuration without a `command` or `url`.
    */
@@ -822,9 +827,13 @@ export function createController(op: ControllerOptions = {}) {
     if (!adapters[ai].present()) throw USER_ERROR(t().err.aiNotFound(AI_NAME[ai], adapters[ai].folder))
     const lever = serverLever(ai, n)
     const file = leverFile(lever)
+    const value = adapters[ai].serverValue?.(config) ?? config
     return lib.operation(() => {
       if (lib.read().stored.some((g) => g.ai === ai && g.kind === 'mcp' && g.name === n)) return { status: 'stored' as const, file }
-      return { status: lib.register(lever, config) ? ('created' as const) : ('exists' as const), file }
+      // Some AIs read a second file too (Windsurf's old folder, VS Code's profile): a name there is taken as well.
+      const elsewhere = adapters[ai].serverLever ? adapters[ai].servers().find((s) => s.name === n && s.file !== file) : undefined
+      if (elsewhere) return { status: 'exists' as const, file: elsewhere.file ?? file }
+      return { status: lib.register(lever, value) ? ('created' as const) : ('exists' as const), file }
     })
   }
 
@@ -844,7 +853,7 @@ export function createController(op: ControllerOptions = {}) {
       const n = String(name ?? '').trim()
       const lever = serverLever(ai, n)
       // An unreadable configuration file stops here with its path (the inventory would read it as empty).
-      if (lever.mode === 'json') readConfigJson(lever.file)
+      if (lever.mode === 'json') readConfigJsonc(lever.file)
       else readTextStrict(leverFile(lever))
       const item = items(ai).find((i) => i.kind === 'mcp' && i.scope === 'user' && i.name === n)
       if (!item) throw USER_ERROR(t().err.serverNotFound(n, leverFile(lever)))
@@ -919,6 +928,8 @@ export function createController(op: ControllerOptions = {}) {
     profilesFile,
     present,
     itemFolders: (ai, kind) => {
+      const own = adapters[ai].itemFolders?.(kind)
+      if (own) return own
       const f = KIND_FOLDER[kind]
       // ~/.agents/skills: the skills folder Codex and Cursor also read.
       return f ? [join(adapters[ai].folder, f), ...(kind === 'skill' ? [join(home, '.agents', 'skills')] : [])] : []

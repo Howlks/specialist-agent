@@ -34,7 +34,7 @@ scripts/build.mjs          builds dist
 
 ## How the parts connect
 
-- `createController` (`core/node/controller/controller.ts`) joins the three adapters (`claude.ts`, `cursor.ts`, `codex.ts`), which implement the same `Adapter` interface, the library (`~/.specialist-agent/library`) and the MCP server measurement.
+- `createController` (`core/node/controller/controller.ts`) joins the adapters (`claude.ts`, `cursor.ts`, `codex.ts`, and `table-adapter.ts` for the other AIs, one table row each), which implement the same `Adapter` interface, the library (`~/.specialist-agent/library`) and the MCP server measurement.
 - The terminal (`cli/commands`) and the MCP server (`cli/mcp`) only call the controller. Neither has rules of its own.
 - Automatic mode keeps its state in `~/.specialist-agent/controller.json` (`node/controller/auto.ts`); the controller decides and applies (`applyAuto`), and the hook and `activate_profile` only call it.
 - The files in `~/.specialist-agent` are shared with the manager's controller. Their names and keys are English, the same words as the type fields; `store-format.ts` is the only place that reads and writes them, and a file without `version` reads as empty.

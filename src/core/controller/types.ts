@@ -2,9 +2,44 @@
 // Runs in the browser and in Node (no node:* imports). Disk access lives in ../node/controller.
 
 /** The supported AIs. */
-export type Ai = 'claude' | 'cursor' | 'codex'
-export const AIS: readonly Ai[] = ['claude', 'cursor', 'codex']
-export const AI_NAME: Record<Ai, string> = { claude: 'Claude Code', cursor: 'Cursor', codex: 'Codex' }
+export type Ai = 'claude' | 'cursor' | 'codex' | 'antigravity' | 'vscode' | 'gemini-cli' | 'windsurf' | 'opencode'
+export const AIS: readonly Ai[] = ['claude', 'cursor', 'codex', 'antigravity', 'vscode', 'gemini-cli', 'windsurf', 'opencode']
+export const AI_NAME: Record<Ai, string> = {
+  claude: 'Claude Code',
+  cursor: 'Cursor',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  vscode: 'VS Code (Copilot)',
+  'gemini-cli': 'Gemini CLI',
+  windsurf: 'Windsurf (Devin Desktop)',
+  opencode: 'OpenCode',
+}
+
+/**
+ * Parts of the name an MCP client sends in initialize, and the AI each one means, in the order they are checked.
+ * `cursor-vscode` is Cursor, so `cursor` comes before VS Code. Gemini CLI sends `gemini-cli-mcp-client`, VS Code its
+ * product name (`Visual Studio Code`) and OpenCode `opencode`; the names of Antigravity, Windsurf and Copilot are not
+ * documented, so their product names are looked for.
+ */
+export const CLIENT_NAMES: readonly (readonly [part: string, ai: Ai])[] = [
+  ['claude-code', 'claude'],
+  ['cursor', 'cursor'],
+  ['codex', 'codex'],
+  ['antigravity', 'antigravity'],
+  ['gemini-cli', 'gemini-cli'],
+  ['opencode', 'opencode'],
+  ['windsurf', 'windsurf'],
+  ['devin', 'windsurf'],
+  ['visual studio code', 'vscode'],
+  ['vscode', 'vscode'],
+  ['copilot', 'vscode'],
+]
+
+/** The AI of an MCP client by the name it sends in initialize; null for no name or an unknown one (never a guess). */
+export function aiOfClientName(name: string | undefined): Ai | null {
+  const n = String(name || '').toLowerCase()
+  return CLIENT_NAMES.find(([part]) => n.includes(part))?.[1] ?? null
+}
 
 export type ItemKind = 'skill' | 'agent' | 'command' | 'plugin' | 'mcp' | 'rule' | 'instructions'
 export type Scope = 'user' | 'project'
@@ -73,6 +108,8 @@ export interface ContextItem {
   manageable: boolean
   /** Why it is not manageable, or why it always stays on. */
   reason?: string
+  /** It is in a folder another AI manages: that AI. */
+  otherAi?: Ai
   /** Stored in the library. */
   inLibrary?: boolean
   lever?: Lever

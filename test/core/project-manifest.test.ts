@@ -119,7 +119,7 @@ describe('parseProjectManifest: R18, every problem', () => {
     const message = (items: unknown, more: Record<string, unknown> = {}) => parseProjectManifest(json({ version: 1, items, ...more }), catalog).problems[0]!.message
     expect(message(['-x'])).toContain('starting with a lowercase letter or digit')
     expect(message(['studio'])).toBe('"studio" has kind app: "items" takes only skills, plugins, mods and MCP servers.')
-    expect(message([], { budget: { chatgpt: 100 } })).toBe('"budget" has "chatgpt", which is not a known AI: use claude, cursor, codex.')
+    expect(message([], { budget: { chatgpt: 100 } })).toBe('"budget" has "chatgpt", which is not a known AI: use claude, cursor, codex, antigravity, vscode, gemini-cli, windsurf, opencode.')
   })
   it('a skilldir without a commit, a commit with 39 hex or an uppercase letter, an @ on an info item', () => {
     expect(one(['emil'])).toEqual(['commitMissing'])

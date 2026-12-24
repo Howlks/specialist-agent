@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { ROUTER_NAME, SERVER_NAME, routerRule, routerSkill } from '../../controller/router.ts'
 import { estimateTokens, listingCost } from '../../controller/tokens.ts'
 import { t } from '../../texts.ts'
-import type { ContextItem } from '../../controller/types.ts'
+import { AI_NAME, type Ai, type ContextItem } from '../../controller/types.ts'
 import { type Adapter, type Environment, type McpConfig, type Measurements, type ServerEntry, instructionsIn, markdownsIn, mcpItemsFromJson, offInConfig, routerIn, serverCommand, skillsIn } from './adapter.ts'
 import { exists, readJson } from './files.ts'
 
@@ -34,13 +34,13 @@ export function createCursorAdapter(env: Environment): Adapter {
   const codexPresent = () => exists(env.env.CODEX_HOME || join(env.home, '.codex'))
 
   function inventory(measurements: Measurements): ContextItem[] {
-    const skills = (dir: string, manageable: boolean, reason?: string, scope: 'user' | 'project' = 'user') => skillsIn(dir, { ai: 'cursor', scope, manageable, reason })
+    const skills = (dir: string, manageable: boolean, reason?: string, scope: 'user' | 'project' = 'user', otherAi?: Ai) => skillsIn(dir, { ai: 'cursor', scope, manageable, reason }).map((i) => (otherAi ? { ...i, otherAi } : i))
     const agentsAreCursors = !codexPresent()
     return [
       ...skills(p.skills, true),
-      ...skills(p.agents, agentsAreCursors, agentsAreCursors ? undefined : t().reason.sharedFolder),
-      ...skills(p.claude, false, t().reason.claudeFolder),
-      ...skills(p.codex, false, t().reason.codexFolder),
+      ...skills(p.agents, agentsAreCursors, agentsAreCursors ? undefined : t().reason.sharedWith(AI_NAME.codex, 'codex'), 'user', agentsAreCursors ? undefined : 'codex'),
+      ...skills(p.claude, false, t().reason.folderOf(AI_NAME.claude, 'claude'), 'user', 'claude'),
+      ...skills(p.codex, false, t().reason.folderOf(AI_NAME.codex, 'codex'), 'user', 'codex'),
       ...mcpItemsFromJson(readJson<{ mcpServers?: Record<string, McpConfig> }>(p.mcp, {}).mcpServers, { ai: 'cursor', scope: 'user', file: p.mcp, manageable: true }, measurements),
       ...(proj
         ? [

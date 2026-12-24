@@ -1,6 +1,6 @@
 # Specialist Context
 
-**Take what the task does not use out of your AI's context.** A free, open-source context controller for Claude Code, Cursor and Codex.
+**Take what the task does not use out of your AI's context.** A free, open-source context controller for Claude Code, Cursor, Codex, Antigravity, VS Code (Copilot), Gemini CLI, Windsurf and OpenCode.
 
 MIT license
 
@@ -46,7 +46,7 @@ The terminal messages and the MCP tool descriptions come in English or Portugues
 | `specialist-context help [command]` | Help. |
 | `specialist-context version` | Version. |
 
-Use `--ai claude`, `--ai cursor`, `--ai codex` or `--ai all` to pick the AI. Examples:
+Use `--ai claude` (or `cursor`, `codex`, `antigravity`, `vscode`, `gemini-cli`, `windsurf`, `opencode`), or `--ai all`, to pick the AI. Examples:
 
 ```bash
 specialist-context context
@@ -80,7 +80,7 @@ Off by default: the hook only suggests. `specialist-context auto on` asks you to
 - It never touches pinned items, plugins with hooks or project items, and switches profile at most once every 10 minutes (a failed attempt counts too).
 - If applying fails halfway, it undoes what it did and does not say the profile was turned on.
 - To undo: `specialist-context profile --restore`. To turn it off: `specialist-context auto off`. An unreadable `controller.json` counts as off.
-- The MCP tool `activate_profile` follows the same switch: off, it only simulates; on, it really applies the profile the AI picks (Claude Code, Cursor or Codex), without the confidence threshold, with the other limits, and says how to undo (for Cursor and Codex: `specialist-context profile --restore --ai <ai>`). Two switches at the same time are serialized by a lock file, so the 10-minute rule holds across processes.
+- The MCP tool `activate_profile` follows the same switch: off, it only simulates; on, it really applies the profile the AI picks, without the confidence threshold, with the other limits, and says how to undo (for AIs other than Claude Code: `specialist-context profile --restore --ai <ai>`). Two switches at the same time are serialized by a lock file, so the 10-minute rule holds across processes.
 
 ## Supported AIs
 
@@ -89,6 +89,11 @@ Off by default: the hook only suggests. `specialist-context auto on` asks you to
 | Claude Code | skills, subagents, commands, plugins, MCP servers, `CLAUDE.md` | yes |
 | Cursor | skills, `mcp.json`, rules, `AGENTS.md` | yes |
 | Codex | skills, `config.toml`, `AGENTS.md` | yes |
+| Antigravity | skills, `mcp_config.json`, rules, `AGENTS.md` and `GEMINI.md` | yes |
+| VS Code (Copilot) | skills, `mcp-config.json` and the profile's `mcp.json`, `copilot-instructions.md`, `AGENTS.md` | yes |
+| Gemini CLI | skills, `settings.json`, `GEMINI.md` | yes |
+| Windsurf (Devin Desktop) | skills, `mcp_config.json`, rules, `AGENTS.md` | yes |
+| OpenCode | skills, `opencode.json` or `opencode.jsonc`, `AGENTS.md` | yes |
 
 ## Safety
 
@@ -113,7 +118,7 @@ ctl.store(['playwright'], { ai: 'claude' }) // take an item out of the context (
 |---|---|
 | `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `register`, `removeConnector`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`, `projectStatus`, `projectEntries`. `store` and `unstore` take `noRouter`. `measure` takes `listSkipped` and `trustProject`. `cli` is the command name its messages show; `baseFolder` is where `repo` catalog items are cloned (default `~/SpecialistAgent`). |
 | `parseProjectManifest`, `checkProjectManifest`, `diffProjectManifest`, `projectEntriesFromItems`, `projectManifestText`, `projectProfile`, `readProjectManifest`, `gitHead` | The project manifest (`specialist.json`): read and check it, compare it with what an AI has installed, build it from that, turn its profile into a `Profile`, and read a git folder's commit without running git. |
-| `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers` (the user's), `allServers` (every server, for measuring), `router`). |
+| `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter`, `createTableAdapter(ai, env)` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers` (the user's), `allServers` (every server, for measuring), `router`). |
 | `createLibrary` | The library and its manifest in `~/.specialist-agent/library`. |
 | `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile` | Profiles. |
 | `measureServer`, `inspectServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers (tools and instructions text) and estimating token cost. |
