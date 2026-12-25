@@ -219,6 +219,8 @@ export interface ProfilesConfig {
   profiles: Record<string, Partial<Profile>>
   /** The always-on limit per AI, in tokens: a whole number greater than 0. */
   budget?: Partial<Record<Ai, number>>
+  /** `false`: the router and the connector are never created, and unchanged ones leave at the next change. Absent: true. */
+  router?: boolean
 }
 
 /** The id of an item, with the contract segments for the kind and the project scope. */

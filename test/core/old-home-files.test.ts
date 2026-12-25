@@ -95,7 +95,7 @@ describe('old keys in a file of the new name read as empty', { timeout: 30000 },
     const { ctl, root } = fresh()
     const file = join(root, 'profiles.json')
     write(file, { versao: 1, fixos: ['caveman'], orcamento: { claude: 5000 }, perfis: { podcast: { nome: 'Podcast', palavras: ['podcast'] } } })
-    expect(ctl.profilesConfig()).toEqual({ version: 1, pinned: [], profiles: {}, budget: {} })
+    expect(ctl.profilesConfig()).toEqual({ version: 1, pinned: [], profiles: {}, budget: {}, router: true })
     expect(ctl.profiles().map((p) => p.id)).toEqual(defaultProfiles(catalog).map((p) => p.id))
     ctl.pin(['frontend-ui'])
     expect(json(file)).toMatchObject({ version: 1, pinned: ['frontend-ui'], versao: 1, fixos: ['caveman'] })

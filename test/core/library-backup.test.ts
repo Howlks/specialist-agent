@@ -176,13 +176,22 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     expect(back.flatMap((r) => r.errors)).toEqual([])
     expect(readFileSync(join(b.h.home, '.claude', 'skills', 'remotion-video', 'SKILL.md'), 'utf8')).toBe(readFileSync(join(a.library, 'claude', 'skill', 'remotion-video', 'SKILL.md'), 'utf8'))
     const servers = JSON.parse(readFileSync(join(b.h.home, '.claude.json'), 'utf8')).mcpServers
-    expect(Object.keys(servers)).toEqual(['playwright', 'postgres'])
+    expect(Object.keys(servers)).toEqual(['playwright', 'postgres', 'specialist-context'])
     expect(servers.playwright).toEqual({ type: 'stdio', command: 'npx', args: ['@playwright/mcp@latest'] })
 
     // Again: everything is already here, and the local profiles.json stays.
     const again = b.ctl.importLibrary(input)
     expect(again.items.map((i) => i.status)).toEqual(['exists', 'exists'])
     expect(again.profiles).toBe('kept')
+  })
+
+  it('a backup with the router turned off creates none', () => {
+    const { a, out } = exported()
+    const b = otherComputer()
+    const done = b.ctl.importLibrary({ manifest: out.manifest, folder: backupFolder(a, out), profiles: '{ "version": 1, "router": false }' })
+    expect(done).toMatchObject({ profiles: 'written', router: [] })
+    expect(done.items.some((i) => i.status === 'imported')).toBe(true)
+    expect(b.ctl.library.read().created).toEqual([])
   })
 
   it('refuses unsafe paths, places outside the AI, links, unknown entries and non-JSON copies, and writes nothing for them', () => {

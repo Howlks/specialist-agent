@@ -207,7 +207,7 @@ export function profilesConfigFromDisk(raw: unknown): ProfilesConfig {
   const c = isObj(raw) ? raw : {}
   const profiles: Record<string, Partial<Profile>> = {}
   if (isObj(c.profiles)) for (const [id, p] of Object.entries(c.profiles)) if (isObj(p)) profiles[id] = profileFromDisk(p)
-  return { version: 1, pinned: strings(c.pinned), profiles, budget: budgetFromDisk(c.budget) }
+  return { version: 1, pinned: strings(c.pinned), profiles, budget: budgetFromDisk(c.budget), router: c.router !== false }
 }
 
 /** The disk profiles.json with a new pinned list; everything else the file had stays as it was. */

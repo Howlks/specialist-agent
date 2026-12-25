@@ -13,7 +13,7 @@ import type { ContextItem, Profile } from '../../src/core/controller/types.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { remove } from '../../src/core/node/controller/remove.ts'
 import type { Catalog } from '../../src/core/types.ts'
-import { makeHome, skill, snapshot, write } from './fake-home.ts'
+import { makeHome, removeRouter, skill, snapshot, write } from './fake-home.ts'
 import { catalog as fakeCatalog } from './fake-catalog.ts'
 
 const NOW = () => new Date('2026-12-05T12:00:00Z')
@@ -217,6 +217,7 @@ describe('profilePlan and applyProfile with a profile object', { timeout: 30000 
     expect(done.profile).toBe('shared-x')
     expect(ctl.context(['claude'])[0]!.profile).toBe('shared-x')
     ctl.restore('claude')
+    removeRouter(ctl)
     expect(snapshot(h.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak'))).toEqual(before)
   })
   it('refuses an object with an invalid id and changes nothing', () => {

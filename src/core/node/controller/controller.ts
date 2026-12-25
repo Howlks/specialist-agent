@@ -335,8 +335,9 @@ export function createController(op: ControllerOptions = {}) {
     return lib.operation(() => createCurrent(ai, { project }))
   }
 
-  /** Creates the current router and connector of the AI. With `simulate`, it only reads and returns what it would do. */
+  /** Creates the current router and connector of the AI, unless profiles.json has `router: false`. With `simulate`, it only reads and returns what it would do. */
   function createCurrent(ai: Ai, { project, simulate = false }: { project: boolean; simulate?: boolean }): string[] {
+    if (profilesConfig().router === false) return []
     const plan = adapters[ai].router({ project })
     const created: string[] = []
     if (!plan.alreadyVisible && (simulate ? !exists(plan.file) : lib.create({ ai, lever: { mode: 'file', path: plan.file }, value: plan.text }))) created.push(plan.file)
@@ -347,16 +348,17 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /**
-   * The router of `ai` went: another AI that still uses the library may have relied on it (Cursor reads
-   * ~/.claude/skills and skips its own router when it sees Claude Code's). Each such AI gets what it now lacks, at user
-   * level: what it relied on was a user router, seen in every project. A Cursor project rule stays, but it covers only
-   * its own project, so it does not stand in for the user router.
+   * The router lines of a change. An AI that uses the library (something stored, or an active profile) gets the router and
+   * the connector, and they stay when it stops using it. With `router: false` in profiles.json, what was created before
+   * leaves ("- path"), and what the person changed stays ("= path").
    */
-  function routersOfOthers(ai: Ai): string[] {
+  function routerAfterChange(ai: Ai): string[] {
+    if (profilesConfig().router === false) {
+      const { removed, kept } = lib.removeCreated(ai)
+      return [...removed.map((x) => `- ${x}`), ...kept.map((x) => `= ${x}`)]
+    }
     const man = lib.read()
-    return present()
-      .filter((x) => x !== ai && (man.stored.some((g) => g.ai === x) || !!man.profiles[x]))
-      .flatMap((x) => createCurrent(x, { project: false }))
+    return man.profiles[ai] || man.stored.some((g) => g.ai === ai) ? ensureRouter(ai) : []
   }
 
   function execute(m: Change, { simulate = false, profile: profileName, noRouter = false }: { simulate?: boolean; profile?: string; noRouter?: boolean } = {}): ChangeResult {
@@ -388,17 +390,7 @@ export function createController(op: ControllerOptions = {}) {
     }
     const enabled = simulate ? m.enable : doneEnable
     const stored = simulate ? m.store : doneStore
-    let router: string[] = []
-    if (!simulate && !noRouter) {
-      const left = lib.read().stored.some((g) => g.ai === m.ai)
-      if (left) router = ensureRouter(m.ai)
-      else if (!lib.read().profiles[m.ai]) {
-        const files = new Set(lib.read().created.flatMap((c) => (c.ai === m.ai && c.lever.mode === 'file' ? [c.lever.path] : [])))
-        const removed = lib.removeCreated(m.ai).removed
-        router = removed.map((x) => `- ${x}`)
-        if (removed.some((x) => files.has(x))) router.push(...routersOfOthers(m.ai))
-      }
-    }
+    const router = simulate || noRouter ? [] : routerAfterChange(m.ai)
     return {
       ...m,
       enable: enabled,
@@ -551,6 +543,7 @@ export function createController(op: ControllerOptions = {}) {
     const profileBefore = lib.read().profiles[ai]
     const stateBefore = profileBefore ? { ...profileBefore, before: [...profileBefore.before] } : null
     const storedBefore = new Set(lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id))
+    const createdBefore = lib.read().created.filter((c) => c.ai === ai)
     let error = ''
     let done: ChangeResult | null = null
     let filterBefore: ReturnType<typeof filters.state> = null
@@ -566,7 +559,7 @@ export function createController(op: ControllerOptions = {}) {
     const turnedOff = !current.enabled
     if (!error && done && !turnedOff) return { applied: true, result: done }
     try {
-      undoAll([() => filters.release(ai), () => undoNow(ai, storedBefore, stateBefore), () => filters.reapply(ai, filterBefore)])
+      undoAll([() => filters.release(ai), () => undoNow(ai, storedBefore, stateBefore), () => void lib.removeCreated(ai, createdBefore), () => filters.reapply(ai, filterBefore)])
     } catch (e) {
       error += ` (${t().err.couldNotUndo(errorText(e))})`
     }

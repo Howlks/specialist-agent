@@ -11,7 +11,7 @@ import { context } from '../../src/cli/commands/context.ts'
 import type { MeasureOptions } from '../../src/core/node/controller/measure.ts'
 import { measurementsFromDisk, measurementsToDisk } from '../../src/core/node/controller/store-format.ts'
 import { estimateTokens, fullMcpCost, mcpNamesCost } from '../../src/core/controller/tokens.ts'
-import { makeHome, skill, snapshot, write } from './fake-home.ts'
+import { makeHome, removeRouter, skill, snapshot, write } from './fake-home.ts'
 
 // The real node:fs, with a spy on renameSync: a test makes one write fail to see the undo.
 vi.mock('node:fs', async (importOriginal) => {
@@ -54,11 +54,12 @@ describe('register: a server of the person, only its key', { timeout: 30000 }, (
     expect(ctl.register('cursor', 'new', { command: 'other' })).toEqual({ status: 'exists', file })
     expect(read(file)).toBe(text)
     expect(ctl.library.read().created).toEqual([])
-    // A change that empties the library removes what the controller created, never this registration.
+    // Taking out what the controller created never takes this registration.
     write(join(home.home, '.cursor', 'skills', 'cursor-web', 'SKILL.md'), skill('cursor-web', 'Tailwind landing pages.'))
     ctl.store(['cursor-web'], { ai: 'cursor' })
     expect(json(file).mcpServers['specialist-context']).toBeTruthy()
     ctl.unstore([], { ai: 'cursor', all: true })
+    removeRouter(ctl)
     expect(json(file).mcpServers).toEqual({ new: config })
   })
 

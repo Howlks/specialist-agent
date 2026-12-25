@@ -1,8 +1,9 @@
 // specialist-context library: stores items out of the context (~/.specialist-agent/library) and returns them on request.
 // Nothing is deleted: each item goes with its way back in the manifest.
+import { join } from 'node:path'
 import { formatTokens } from '../../core/controller/tokens.ts'
 import { AI_NAME, type Ai, type ContextItem } from '../../core/controller/types.ts'
-import type { ChangeResult, Controller } from '../../core/node/controller/controller.ts'
+import { PROFILES_FILE, type ChangeResult, type Controller } from '../../core/node/controller/controller.ts'
 import { t } from '../../core/texts.ts'
 import { UsageError, flagText, type Flags } from '../args.ts'
 import { openController, parseAi } from '../controller.ts'
@@ -40,7 +41,7 @@ export function showChange(r: ChangeResult): void {
   const tools = !!r.toolFilters && r.toolFilters.filtered.length + r.toolFilters.released.length > 0
   if (!r.enable.length && !r.store.length && !tools) say(c.dim(`    ${b.nothingToChange}`))
   for (const e of r.errors) say(c.yellow(`    ! ${e.id}: ${e.error}`))
-  for (const x of r.router) say(c.dim(`    ${b.router(x.startsWith('- ') ? b.removed(tilde(x.slice(2))) : tilde(x))}`))
+  for (const x of r.router) say(c.dim(`    ${b.router(x.startsWith('- ') ? b.removed(tilde(x.slice(2))) : x.startsWith('= ') ? b.keptChanged(tilde(x.slice(2))) : tilde(x))}`))
   if (r.savings) say(`    ${r.savings > 0 ? c.green(b.fewerTokens(formatTokens(r.savings))) : b.moreTokens(formatTokens(-r.savings))}${b.perConversation}`)
   if (r.restartNeeded && !r.simulated && (r.enable.length || r.store.length || tools)) say(c.dim(`    ${b.newSession(AI_NAME[r.ai])}`))
 }
@@ -82,6 +83,10 @@ export async function library(ctl: Controller, rest: string[], flags: Flags): Pr
   const ais = asked && asked !== 'all' ? [asked] : ctl.present()
   if (action === 'list') return list(ctl, ais)
   if (action === 'router') {
+    if (ctl.profilesConfig().router === false) {
+      say(c.dim(`  ${t().lib.routerOff(tilde(join(ctl.root, PROFILES_FILE)))}`))
+      return 0
+    }
     for (const ai of ais) {
       const created = ctl.ensureRouter(ai, { project: !!flags.project, simulate: !!flags.simulate })
       say(created.length ? `  ${AI_NAME[ai]}: ${created.map(tilde).join(', ')}` : c.dim(`  ${AI_NAME[ai]}: ${t().lib.routerAlreadyThere}`))

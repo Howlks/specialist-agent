@@ -11,7 +11,7 @@ import { type McpConfig, measurementKey } from '../../src/core/node/controller/a
 import { readConfigJsonc } from '../../src/core/node/controller/files.ts'
 import { type ControllerOptions, createController } from '../../src/core/node/controller/controller.ts'
 import { measurementsToDisk } from '../../src/core/node/controller/store-format.ts'
-import { makeHome, snapshot, write } from './fake-home.ts'
+import { makeHome, removeRouter, snapshot, write } from './fake-home.ts'
 
 const tool = (name: string): McpTool => ({ name, description: `Does ${name} in the browser, with every detail a model needs.`, inputSchema: { type: 'object', properties: { target: { type: 'string', description: 'What to act on' } } } })
 const BROWSER = ['browser_navigate', 'browser_click', 'browser_pdf_save'].map(tool)
@@ -25,7 +25,8 @@ type Tools = Record<string, string[]>
 function setUp({ tools = { playwright: ['browser_navigate', 'browser_click'], blender: ['get_scene'] }, measured = true, extra = {}, profiles = {} }: { tools?: Tools; measured?: boolean; extra?: object; profiles?: object } = {}) {
   const h = makeHome()
   const root = join(h.home, '.specialist-agent')
-  write(join(root, 'profiles.json'), { version: 1, ...extra, profiles: { shots: { name: 'Shots', keywords: ['zzz'], tools }, plain: { name: 'Plain', keywords: ['zzz'] }, ...profiles } })
+  // No router: it stays when the profile goes, and these tests compare the files byte by byte.
+  write(join(root, 'profiles.json'), { version: 1, router: false, ...extra, profiles: { shots: { name: 'Shots', keywords: ['zzz'], tools }, plain: { name: 'Plain', keywords: ['zzz'] }, ...profiles } })
   if (measured)
     write(
       join(root, 'mcp-measurements.json'),
@@ -485,7 +486,8 @@ describe.each(Object.keys(JSON_AIS) as (keyof typeof JSON_AIS)[])('%s', { timeou
 
   it('the others leave, the inventory and the savings follow, and going back gives the same bytes', () => {
     for (const own of ['', f.own]) {
-      const { h, ctl, enabled } = start(own)
+      // With the router's connector in the same file.
+      const { h, ctl, enabled } = start(own, { extra: { router: true } })
       const before = photo(h)
       const dry = ctl().applyProfile('shots', ai, { simulate: true })
       expect(photo(h)).toEqual(before)
@@ -498,6 +500,7 @@ describe.each(Object.keys(JSON_AIS) as (keyof typeof JSON_AIS)[])('%s', { timeou
       expect(enabled()).toEqual(own ? f.on : ['browser_navigate', 'browser_click'])
       expect([dry.savings, r.savings]).toEqual([weighed - total(), weighed - total()])
       expect(ctl().restore(ai)!.errors).toEqual([])
+      removeRouter(ctl())
       expect(photo(h)).toEqual(before)
     }
   })
@@ -523,6 +526,50 @@ describe.each(Object.keys(JSON_AIS) as (keyof typeof JSON_AIS)[])('%s', { timeou
     expect(enabled()).toEqual(['browser_navigate', 'browser_click'])
     ctl().restore(ai)
     expect(ctl().items(ai).find((i) => i.name === 'playwright')).toMatchObject({ inLibrary: true })
+  })
+})
+
+describe('the other AIs, more', { timeout: 60000 }, () => {
+  it('automatic mode: a switch that fails puts the last filter back, byte for byte', () => {
+    for (const ai of Object.keys(JSON_AIS) as (keyof typeof JSON_AIS)[]) {
+      const s = setUp({ extra: { router: true }, tools: { playwright: ['browser_click'] }, profiles: { other: { name: 'Other', keywords: ['zzz'], include: ['mine'], tools: { playwright: ['browser_pdf_save'] } } } })
+      const file = join(s.h.home, JSON_AIS[ai].file)
+      write(file, ai === 'opencode' ? { mcp: { playwright: { type: 'local', command: ['npx', '@playwright/mcp@latest'] } } } : { mcpServers: { playwright: PLAYWRIGHT } })
+      const folder = join(s.ctl().adapters[ai].itemFolders!('skill')[0]!, 'mine')
+      write(join(folder, 'SKILL.md'), '---\nname: mine\ndescription: Mine.\n---\n')
+      expect(s.ctl().applyProfile('shots', ai).errors, ai).toEqual([])
+      const on = read(file)
+      expect(existsSync(folder), ai).toBe(false)
+      // Something else took the place of the skill the next profile brings back.
+      write(join(folder, 'other.txt'), 'x')
+      s.ctl().enableAuto()
+      expect(s.ctl().applyAuto('other', ai), ai).toMatchObject({ applied: false, reason: 'failed' })
+      expect(read(file), ai).toBe(on)
+      expect(s.ctl().items(ai).find((i) => i.name === 'playwright'), ai).toMatchObject({ enabledTools: ['browser_click'] })
+    }
+  })
+
+  it('a stored remote server, written with the key of its AI, is recognized and comes back filtered', () => {
+    const { h, root, ctl } = setUp({ tools: { web: ['browser_click'] } })
+    const url = 'https://mcp.example.com/mcp'
+    write(join(root, 'mcp-measurements.json'), measurementsToDisk({ [measurementKey({ url })]: { at: '', tools: BROWSER } }) as object)
+    write(join(h.home, JSON_AIS.antigravity.file), { mcpServers: { web: { serverUrl: url } } })
+    ctl().store(['web'], { ai: 'antigravity' })
+    expect(ctl().applyProfile('shots', 'antigravity').toolFilters).toMatchObject({ whole: [], filtered: [{ connector: 'web', enabled: ['browser_click'], total: 3 }] })
+    expect(JSON.parse(read(join(h.home, JSON_AIS.antigravity.file))).mcpServers.web).toEqual({ serverUrl: url, enabledTools: ['browser_click'] })
+  })
+
+  it('Gemini CLI: a tool allowed with some arguments is on', () => {
+    const { h, ctl } = setUp()
+    write(join(h.home, JSON_AIS['gemini-cli'].file), { mcpServers: { playwright: { ...PLAYWRIGHT, includeTools: ['browser_click(x)', 'browser_navigate_back'] } } })
+    expect(ctl().items('gemini-cli').find((i) => i.name === 'playwright')).toMatchObject({ enabledTools: ['browser_click'] })
+  })
+
+  it('a comment the person wrote next to what the profile added stays', () => {
+    const list = '{\n  "mcpServers": {\n    "a": {\n      "command": "n",\n      // why\n      "tools": ["one"]\n    }\n  }\n}\n'
+    expect(restoreToolList(list, 'a', 'tools', '["one"]', null)).toBe('{\n  "mcpServers": {\n    "a": {\n      "command": "n"\n      // why\n    }\n  }\n}\n')
+    const permission = '{\n  "permission": {\n    "p_a": "deny",\n    // mine\n    "bash": "ask"\n  }\n}\n'
+    expect(removePermissions(permission, ['p_a'], false)).toBe('{\n  "permission": {\n    // mine\n    "bash": "ask"\n  }\n}\n')
   })
 })
 
@@ -606,7 +653,7 @@ describe('automatic mode', { timeout: 60000 }, () => {
 
   it('a switch that fails puts the last filter back, byte for byte', () => {
     for (const ai of ['claude', 'codex'] as const) {
-      const { h, root, ctl, settings } = setUp({ profiles: { other: { name: 'Other', keywords: ['zzz'], include: ['sql-helper', 'codex-data'], tools: { playwright: ['browser_pdf_save'], blender: ['render'] } } } })
+      const { h, root, ctl, settings } = setUp({ extra: { router: true }, profiles: { other: { name: 'Other', keywords: ['zzz'], include: ['sql-helper', 'codex-data'], tools: { playwright: ['browser_pdf_save'], blender: ['render'] } } } })
       ctl().applyProfile('shots', ai)
       // Something else took the place of the skill the next profile brings back: that item fails, so everything is undone.
       const back = ai === 'claude' ? join(h.home, '.claude', 'skills', 'sql-helper') : join(h.home, '.agents', 'skills', 'codex-data')
@@ -638,8 +685,8 @@ describe('automatic mode', { timeout: 60000 }, () => {
     expect(photo(h)).toEqual(before)
   })
 
-  it('a filter that cannot be written fails the switch, and nothing stays changed', () => {
-    const { h, ctl, settings, root } = setUp()
+  it('a filter that cannot be written fails the switch, and nothing stays changed, not even the router it created', () => {
+    const { h, ctl, settings, root } = setUp({ extra: { router: true } })
     withoutPlugins(h)
     write(settings, { permissions: ['not', 'an', 'object'] })
     const before = photo(h)

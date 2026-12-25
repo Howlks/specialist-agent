@@ -9,7 +9,7 @@ import { parseJsonc } from '../../src/core/controller/json-edit.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { sharedSkillsOwner, triggerCost } from '../../src/core/node/controller/table-adapter.ts'
 import type { OS } from '../../src/core/types.ts'
-import { AI_PARTS, makeAiHome, skill, snapshot, write } from './fake-home.ts'
+import { AI_PARTS, makeAiHome, removeRouter, skill, snapshot, write } from './fake-home.ts'
 
 const open = (h: { home: string; project: string }, os: OS = 'linux', project = true, env: Record<string, string> = {}) => createController({ home: h.home, project: project ? h.project : null, env, os })
 const state = (h: { root: string }) => snapshot(h.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak'))
@@ -56,11 +56,13 @@ describe.each(AIS.flatMap((ai) => (['linux', 'win'] as const).map((os) => [ai, o
       // The router and the connector are seen by the AI itself.
       expect(ctl.items(ai).filter((i) => ['specialist-context', 'specialist-context-router'].includes(i.name)).map((i) => i.kind).sort(), id).toEqual(['mcp', 'skill'])
       expect(ctl.unstore([id], { ai })[0]!.errors, id).toEqual([])
+      removeRouter(ctl)
       expect(state(h), id).toEqual(before)
     }
     const stored = ctl.store([], { ai, all: true })[0]!
     expect(stored.errors).toEqual([])
     expect(ctl.unstore([], { ai, all: true })[0]!.errors).toEqual([])
+    removeRouter(ctl)
     // An object emptied on the way no longer says whether its last member had a comma after it.
     const noTrailing = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.replace(/,(\s*[}\]])/g, '$1')]))
     expect(noTrailing(state(h))).toEqual(noTrailing(before))
@@ -169,6 +171,7 @@ describe('each new AI writes and reads its own shape', { timeout: 60000 }, () =>
     const off = (parseJsonc(readFileSync(file, 'utf8')) as Record<string, any>).mcp
     expect(Object.keys(off)).toEqual([SERVER_NAME])
     expect(ctl.unstore(['opencode:mcp:own'], { ai: 'opencode' })[0]!.errors).toEqual([])
+    removeRouter(ctl)
     expect(readFileSync(file, 'utf8')).toBe(before)
   })
 

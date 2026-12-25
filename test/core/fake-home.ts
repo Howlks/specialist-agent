@@ -3,8 +3,10 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { expect } from 'vitest'
 import type { Ai } from '../../src/core/controller/types.ts'
 import type { OS } from '../../src/core/types.ts'
+import type { Controller } from '../../src/core/node/controller/controller.ts'
 
 export function write(file: string, text: string | object): void {
   mkdirSync(dirname(file), { recursive: true })
@@ -27,6 +29,11 @@ export function snapshot(root: string, ignore: (rel: string) => boolean = () => 
   }
   walk(root)
   return out
+}
+
+/** Takes out the router and the connector, which stay when the library empties: what is left must be what was there before. */
+export function removeRouter(ctl: Pick<Controller, 'library'>): void {
+  for (const ai of new Set(ctl.library.read().created.map((c) => c.ai))) expect(ctl.library.removeCreated(ai).kept).toEqual([])
 }
 
 export function makeHome() {

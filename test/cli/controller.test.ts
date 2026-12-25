@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createController } from '../../src/core/node/controller/controller.ts'
-import { snapshot, makeHome, write } from '../core/fake-home.ts'
+import { snapshot, makeHome, removeRouter, write } from '../core/fake-home.ts'
 import type { Ai } from '../../src/core/controller/types.ts'
 import { checkFlags, parseArgs, UsageError, COMMANDS } from '../../src/cli/args.ts'
 import { aiOfClient, parseAi } from '../../src/cli/controller.ts'
@@ -23,6 +23,9 @@ function run(home: ReturnType<typeof makeHome>, ...args: string[]) {
   const p = spawnSync(process.execPath, [MAIN, ...args], { encoding: 'utf8', env, cwd: home.project, timeout: 60000 })
   return { code: p.status, out: p.stdout, err: p.stderr }
 }
+
+/** The router and the connector stay when the library empties: without them, the files are as before. */
+const takeRouterOut = (home: ReturnType<typeof makeHome>) => removeRouter(createController({ home: home.home, project: home.project, env: {} }))
 
 describe('arguments', () => {
   it('English commands and options only: the Portuguese names are unknown', () => {
@@ -218,6 +221,7 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(run(home, 'profile').out).toMatch(/active Claude Code: video/)
     const back = run(home, 'profile', '--restore')
     expect(back.out).toContain('Back to how it was before profiles')
+    takeRouterOut(home)
     expect(snap()).toEqual(before)
     expect(run(home, 'profile', 'xyz').code).toBe(1)
   })
@@ -268,12 +272,27 @@ describe('terminal: context, library and profile', { timeout: 120000 }, () => {
     expect(existsSync(join(home.home, '.cursor', 'skills', 'specialist-context-router'))).toBe(false)
   })
 
+  it('library router says when profiles.json turns it off, and creates nothing', () => {
+    const home = makeHome()
+    const file = join(home.home, '.specialist-agent', 'profiles.json')
+    write(file, { version: 1, router: false })
+    const before = snapshot(home.root)
+    for (const more of [[], ['--simulate']]) {
+      const r = run(home, 'library', 'router', ...more)
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('the router is off')
+      expect(r.out).toContain('profiles.json has "router": false')
+    }
+    expect(snapshot(home.root)).toEqual(before)
+  })
+
   it('library stores and returns by name, and pin holds for profiles', () => {
     const home = makeHome()
     const toml = readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')
     expect(run(home, 'library', 'store', 'blender', '--ai', 'codex').code).toBe(0)
     expect(readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')).toMatch(/\[mcp_servers\.blender\]\nenabled = false/)
     expect(run(home, 'library', 'return', 'blender', '--ai', 'codex').code).toBe(0)
+    takeRouterOut(home)
     expect(readFileSync(join(home.home, '.codex', 'config.toml'), 'utf8')).toBe(toml)
     expect(run(home, 'library', 'store').code).toBe(1)
     expect(run(home, 'library', 'play').code).toBe(1)

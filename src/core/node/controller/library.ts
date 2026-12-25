@@ -432,7 +432,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
 
   /**
    * Writes a server registration of the person's: only that key (JSON) or table (TOML), creating the file and folder
-   * when missing. It is not recorded in `created`, so emptying the library never removes it. Returns false, touching
+   * when missing. It is not recorded in `created`, so turning the router off never removes it. Returns false, touching
    * nothing, when the key already exists (in TOML, in any form).
    */
   function register(l: Lever, value: Record<string, unknown>): boolean {
@@ -564,13 +564,14 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return false
   }
 
-  /** Removes what the controller created for this AI. What the person changed afterwards stays. */
-  function removeCreated(ai: Ai): { removed: string[]; kept: string[] } {
+  /** Removes what the controller created for this AI, except the entries in `keep`. What the person changed afterwards stays. */
+  function removeCreated(ai: Ai, keep: readonly CreatedEntry[] = []): { removed: string[]; kept: string[] } {
     const removed: string[] = []
     const kept: string[] = []
+    const goes = (x: CreatedEntry) => x.ai === ai && !keep.some((k) => same(k.lever, x.lever))
     checkCreated(ai)
-    for (const c of readStrict().created.filter((x) => x.ai === ai)) (removeEntry(c) ? removed : kept).push(whereOf(c.lever))
-    change((m) => (m.created = m.created.filter((x) => x.ai !== ai)))
+    for (const c of readStrict().created.filter(goes)) (removeEntry(c) ? removed : kept).push(whereOf(c.lever))
+    change((m) => (m.created = m.created.filter((x) => !goes(x))))
     return { removed, kept }
   }
 
@@ -653,7 +654,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     /** Removes a server registration of the person's after writing its configuration to `backup`. */
     removeServer: (lever: Lever, backup: string) => operation(() => removeServer(lever, backup)),
     checkCreated: (ai: Ai) => operation(() => checkCreated(ai)),
-    removeCreated: (ai: Ai) => operation(() => removeCreated(ai)),
+    removeCreated: (ai: Ai, keep?: readonly CreatedEntry[]) => operation(() => removeCreated(ai, keep)),
     updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
     /** Whether `updateServer` would update the registration, reading only. */
     wouldUpdateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => updateServer(ai, registration, { simulate: true }),

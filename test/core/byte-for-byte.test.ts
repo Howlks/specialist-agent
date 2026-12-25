@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { appendTable, removeTable, setKey } from '../../src/core/controller/toml.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
-import { makeHome, write } from './fake-home.ts'
+import { makeHome, removeRouter, write } from './fake-home.ts'
 
 const NOW = () => new Date('2026-12-20T12:00:00Z')
 const read = (f: string) => readFileSync(f, 'utf8')
@@ -38,6 +38,7 @@ describe('Codex config.toml: the same bytes again', { timeout: 30000 }, () => {
     expect(out!.errors).toEqual([])
     expect(read(config)).toContain('[mcp_servers.specialist-context]')
     expect(ctl.unstore(['codex:mcp:blender'])[0]!.errors).toEqual([])
+    removeRouter(ctl)
     expect(read(config)).toBe(text)
   })
 
@@ -47,6 +48,7 @@ describe('Codex config.toml: the same bytes again', { timeout: 30000 }, () => {
     ctl.store(['codex:mcp:blender'])
     write(config, `${read(config)}\n[tools]\nweb = true\n\n`)
     ctl.unstore(['codex:mcp:blender'])
+    removeRouter(ctl)
     expect(read(config)).toBe(`${BLENDER}\n\n[tools]\nweb = true\n\n`)
   })
 

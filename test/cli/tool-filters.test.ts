@@ -18,7 +18,7 @@ function setUp() {
   const tools = ['browser_navigate', 'browser_click', 'browser_pdf_save'].map((name) => ({ name, description: `Does ${name}` }))
   // By hand, with no final line break and a rule of the person: --restore gives back these same bytes.
   write(join(h.home, '.claude', 'settings.json'), '{ "permissions": {"deny": [ "Read(./.env)" ]} }')
-  write(join(root, 'profiles.json'), { version: 1, profiles: { shots: { name: 'Shots', keywords: ['zzz'], tools: { playwright: ['browser_navigate', 'gone'], postgres: ['query'], figma: ['get'] } } } })
+  write(join(root, 'profiles.json'), { version: 1, router: false, profiles: { shots: { name: 'Shots', keywords: ['zzz'], tools: { playwright: ['browser_navigate', 'gone'], postgres: ['query'], figma: ['get'] } } } })
   write(join(root, 'mcp-measurements.json'), { [measurementKey(PLAYWRIGHT)]: { at: '2026-12-25T00:00:00.000Z', tools } })
   const ctl = () => createController({ home: h.home, project: h.project, env: {}, os: 'linux', catalog: null })
   /** Runs a command in a language; the output in one line of plain text. */
@@ -75,6 +75,16 @@ describe('a profile with tools in the terminal and in the connector', { timeout:
     expect(back.code).toBe(0)
     expect(back.out).toContain('Tools of playwright: every tool the profile had turned off comes back')
     expect(photo()).toEqual(before)
+  })
+
+  it('says why a connector stays whole in the other AIs, in both languages', async () => {
+    const { h, run } = setUp()
+    write(join(h.home, '.config', 'opencode', 'opencode.json'), { mcp: { playwright: { type: 'local', command: ['npx', '@playwright/mcp@latest'] } }, permission: { playwright_browser_click: 'ask' } })
+    write(join(h.home, '.config', 'Code', 'User', 'mcp.json'), { servers: { playwright: PLAYWRIGHT } })
+    expect((await run('en', profile, 'shots', '--ai', 'opencode')).out).toContain('the file of OpenCode already has permissions of yours for its tools')
+    expect((await run('pt', profile, 'shots', '--ai', 'opencode', '--simulate')).out).toContain('o arquivo do OpenCode já tem permissões suas para as ferramentas dele')
+    expect((await run('en', profile, 'shots', '--ai', 'vscode')).out).toContain('that does not filter tools')
+    expect((await run('pt', profile, 'shots', '--ai', 'vscode', '--simulate')).out).toContain('que não filtra ferramentas')
   })
 
   it('activate_profile returns filtered and unfiltered, simulated and applied; compact mode drops them when empty', async () => {
