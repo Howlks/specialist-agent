@@ -419,6 +419,7 @@ export function createTableAdapter(ai: TableAi, env: Environment): Adapter {
       return [...serversIn(r, 'user'), ...(proj ? serversIn(r, 'project') : [])]
     },
     serverLever: (name) => lever(row().servers[0]!, name),
+    serverLevers: (name) => row().servers.map((place) => lever(place, name)),
     serverValue: (config) => row().write(config),
     serverConfig: (value) => row().read(value),
     itemFolders(kind: ItemKind, scope: Scope = 'user') {

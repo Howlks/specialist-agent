@@ -199,6 +199,8 @@ describe('importLibrary: receiving a backup on another computer', { timeout: 300
     const folder = backupFolder(a, out)
     const b = otherComputer()
     remove(join(b.h.home, '.cursor'))
+    // The same configuration as the backup's copy, in use: already here.
+    write(join(b.h.home, '.claude.json'), { mcpServers: { postgres: { type: 'stdio', command: 'npx', args: ['@playwright/mcp@latest'] } } })
     const skillEntry = entries(out).find((g) => g.kind === 'skill')!
     const mcpEntry = entries(out).find((g) => g.kind === 'mcp')!
     const noInstructions = { ...skillEntry, instructionsFile: undefined }

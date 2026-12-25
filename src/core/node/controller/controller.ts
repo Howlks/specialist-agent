@@ -14,7 +14,7 @@ import { AIS, AI_NAME, KIND_SEGMENT, type Ai, type ContextItem, type ItemKind, t
 import { type Adapter, type Env, type Environment, type McpConfig, isProtected, measurementKey } from './adapter.ts'
 import { FileError, exists, freePath, listFiles, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, safeName, writeJson } from './files.ts'
 import { type AutoState, inCooldown, readAutoState, withLock, writeAutoState } from './auto.ts'
-import { LIBRARY_FOLDER, LibraryError, createLibrary } from './library.ts'
+import { LIBRARY_FOLDER, LibraryError, createLibrary, samePlace, staysInPlace, storedRef } from './library.ts'
 import { claudePaths, createClaudeAdapter } from './claude.ts'
 import { codexPaths, createCodexAdapter } from './codex.ts'
 import { createCursorAdapter, cursorPaths } from './cursor.ts'
@@ -133,6 +133,22 @@ export interface StoreOptions {
   simulate?: boolean
   /** Moves only the items: the router and the connector are neither created nor removed (a window that turns single items on and off). */
   noRouter?: boolean
+  /** See `ApprovedOptions`. Only for `unstore`. */
+  approved?: readonly string[]
+}
+
+/**
+ * `approved`: the `storedRef` of every item that may come back, taken from the simulation that was checked (a policy, the
+ * person's yes). If the library changed since then and anything else would come back, the change stops with nothing done.
+ */
+export interface ApprovedOptions {
+  approved?: readonly string[]
+}
+
+/** Which of the servers with one name `removeConnector` takes out: the file it is in, or its exact place (`ContextItem.lever`). */
+export interface RemoveConnectorOptions {
+  file?: string
+  lever?: Lever
 }
 
 /** Options of `measure`. */
@@ -153,6 +169,7 @@ export interface MeasureRunOptions {
 const costOf = (i: ContextItem) => i.cost ?? i.tokens
 const USER_ERROR = (msg: string) => Object.assign(new Error(msg), { userInput: true })
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const IS_REF = /^stored:[0-9a-f]{16}$/
 const baseId = (id: string) => id.replace(/#\d+$/, '')
 
 /** A profile object from a caller: a valid id, and every list as strings. */
@@ -242,6 +259,7 @@ export function createController(op: ControllerOptions = {}) {
     tags: g.tags,
     manageable: true,
     inLibrary: true,
+    storedRef: storedRef(g),
     lever: g.lever,
     instructionsFile: g.instructionsFile,
     catalogId: g.catalogId,
@@ -252,15 +270,19 @@ export function createController(op: ControllerOptions = {}) {
     const measurements = readMeasurements(measurementsFile)
     const inv = filters.weigh(ai, adapters[ai], adapters[ai].inventory(measurements), measurements).map(tag)
     const stored = lib.read().stored.filter((g) => g.ai === ai)
-    // toml and flag: the item stays in the file, turned off. file and json: it exists only in the library.
-    const inPlace = new Map(stored.filter((g) => g.lever.mode === 'toml' || g.lever.mode === 'flag').map((g) => [g.id, g]))
-    for (const it of inv) if (inPlace.has(it.id) && !it.enabled) it.inLibrary = true
-    const all = [...inv, ...stored.filter((g) => !inPlace.has(g.id)).map(fromStored)]
-    const seen = new Map<string, number>()
+    // In place, the item is told by its place in the file; the last record is the one that has its previous value.
+    const inPlace = stored.filter((g) => staysInPlace(g.lever))
+    for (const it of inv) {
+      const g = it.enabled ? undefined : inPlace.findLast((x) => samePlace(x.lever, it.lever))
+      if (g) Object.assign(it, { inLibrary: true, storedRef: storedRef(g) })
+    }
+    const all = [...inv, ...stored.filter((g) => !staysInPlace(g.lever)).map(fromStored)]
+    // Every id is of one item only: an entry stored as `x#2` is already taken when a second `x` comes.
+    const seen = new Set<string>()
     for (const it of all) {
-      const n = (seen.get(it.id) || 0) + 1
-      seen.set(it.id, n)
-      if (n > 1) it.id = `${it.id}#${n}`
+      const id = it.id
+      for (let n = 2; seen.has(it.id); n++) it.id = `${id}#${n}`
+      seen.add(it.id)
     }
     return all
   }
@@ -365,35 +387,40 @@ export function createController(op: ControllerOptions = {}) {
    * Moves the items. Each one moves whole or stays as it was, with its error in `errors` (`beforeStore` is part of the
    * item's move); an error outside the items goes up, and the operation puts everything back.
    */
-  function execute(m: Change, { simulate = false, profile: profileName, noRouter = false, beforeStore }: { simulate?: boolean; profile?: string; noRouter?: boolean; beforeStore?: (i: ContextItem) => void } = {}): ChangeResult {
+  function execute(m: Change, { simulate = false, profile: profileName, noRouter = false, beforeStore, onMoved, approved }: { simulate?: boolean; profile?: string; noRouter?: boolean; beforeStore?: (i: ContextItem) => void; onMoved?: (i: ContextItem, g: StoredItem) => void } & ApprovedOptions = {}): ChangeResult {
     const errors: ChangeResult['errors'] = []
+    const other = approved && m.enable.find((i) => !i.storedRef || !approved.includes(i.storedRef))
+    if (other) throw USER_ERROR(t().err.storedChanged(other.name))
     // A manifest that cannot be read: stop before touching any item.
     if (!simulate) lib.check()
     const doneEnable: ContextItem[] = []
     const doneStore: ContextItem[] = []
+    const moved: [ContextItem, StoredItem][] = []
     if (!simulate) {
-      const byId = new Map(lib.read().stored.filter((g) => g.ai === m.ai).map((g) => [g.id, g]))
       for (const i of m.enable) {
         try {
-          const g = byId.get(i.id) || byId.get(baseId(i.id))
-          if (!g) throw new LibraryError(t().err.notInLibrary)
+          if (!i.storedRef) throw new LibraryError(t().err.notInLibrary)
+          const g = lib.entryOf(i.storedRef, i.name)
           lib.unstore(g)
           doneEnable.push(i)
+          moved.push([i, g])
         } catch (e) {
           errors.push({ id: i.id, error: errorText(e) })
         }
       }
       for (const i of m.store) {
         try {
-          lib.operation(() => {
+          const g = lib.operation(() => {
             beforeStore?.(i)
-            lib.store(i)
+            return lib.store(i)
           })
           doneStore.push(i)
+          moved.push([i, g])
         } catch (e) {
           errors.push({ id: i.id, error: errorText(e) })
         }
       }
+      for (const [i, g] of moved) onMoved?.(i, g)
     }
     const enabled = simulate ? m.enable : doneEnable
     const stored = simulate ? m.store : doneStore
@@ -463,8 +490,8 @@ export function createController(op: ControllerOptions = {}) {
     }
   }
 
-  function applyProfile(name: string | Profile, ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
-    return lib.operation(() => applyProfileNow(name, ai, simulate))
+  function applyProfile(name: string | Profile, ai: Ai, { simulate = false, approved }: { simulate?: boolean } & ApprovedOptions = {}): ChangeResult {
+    return lib.operation(() => applyProfileNow(name, ai, simulate, approved))
   }
 
   /**
@@ -480,18 +507,19 @@ export function createController(op: ControllerOptions = {}) {
     if (known && (lists(known) !== lists(p) || (p.tools !== undefined && tools(known) !== tools(p)))) throw USER_ERROR(t().err.profileExists(p.id))
   }
 
-  function applyProfileNow(name: string | Profile, ai: Ai, simulate: boolean): ChangeResult {
+  function applyProfileNow(name: string | Profile, ai: Ai, simulate: boolean, approved?: readonly string[]): ChangeResult {
     if (!simulate) lib.check()
     const plan = profilePlan(name, ai)
     if (!simulate && typeof name !== 'string') checkUnsavedId(plan.profile)
     return withToolFilters(ai, toolPlan(plan, plan.profile), simulate, () => {
       if (!simulate) {
-        const current = lib.read().profiles[ai]
-        const before = current ? current.before : lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id)
-        lib.setProfile(ai, { active: plan.profile.id, before, at: now().toISOString() })
+        const { profiles: states, stored } = lib.read()
+        const mine = stored.filter((g) => g.ai === ai)
+        const { before, stored: entries } = states[ai] ?? { before: mine.map((g) => g.id), stored: mine.map((g) => ({ ref: storedRef(g), lever: g.lever })) }
+        lib.setProfile(ai, { active: plan.profile.id, before, ...(entries ? { stored: entries } : {}), at: now().toISOString() })
       }
       // Read again: with the last filter out, a connector that is stored notes what all of its tools cost.
-      return execute(simulate ? plan : profilePlan(name, ai), { simulate, profile: plan.profile.id })
+      return execute(simulate ? plan : profilePlan(name, ai), { simulate, profile: plan.profile.id, approved })
     })
   }
 
@@ -571,11 +599,34 @@ export function createController(op: ControllerOptions = {}) {
   }
 
   /** Goes back to the state before the first profile. */
-  function restore(ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult | null {
-    return lib.operation(() => restoreNow(ai, simulate))
+  function restore(ai: Ai, { simulate = false, approved }: { simulate?: boolean } & ApprovedOptions = {}): ChangeResult | null {
+    return lib.operation(() => restoreNow(ai, simulate, approved))
   }
 
-  function restoreNow(ai: Ai, simulate: boolean): ChangeResult | null {
+  /**
+   * The items that were stored before the first profile. By the entry itself; one that came back and was stored again is a
+   * new entry, told by its place, as an item that is on is. A state without that list (another version wrote it) has only
+   * the ids: a repeated id then counts for each of them, so what may have been stored by hand stays stored.
+   */
+  function storedBefore(state: ProfileState, list: readonly ContextItem[]): (i: ContextItem) => boolean {
+    if (!state.stored) {
+      const ids = new Set(state.before)
+      return (i) => ids.has(i.id) || ids.has(baseId(i.id))
+    }
+    const was = new Set<ContextItem>()
+    const gone = state.stored.filter((x) => {
+      const i = list.find((y) => y.storedRef === x.ref)
+      if (i) was.add(i)
+      return !i
+    })
+    for (const x of gone) {
+      const i = list.find((y) => !was.has(y) && samePlace(y.lever, x.lever))
+      if (i) was.add(i)
+    }
+    return (i) => was.has(i)
+  }
+
+  function restoreNow(ai: Ai, simulate: boolean, approved?: readonly string[]): ChangeResult | null {
     if (!simulate) lib.check()
     const state = lib.read().profiles[ai]
     const m: Change = { ai, enable: [], store: [], pinned: [] }
@@ -584,30 +635,31 @@ export function createController(op: ControllerOptions = {}) {
       const tools = toolPlan(m, null)
       return tools && withToolFilters(ai, tools, simulate, () => ({ ...m, errors: [], router: [], savings: 0, restartNeeded: false, simulated: simulate }))
     }
-    const before = new Set(state.before)
     const change = (): Change => {
       const m: Change = { ai, enable: [], store: [], pinned: [] }
-      for (const i of items(ai)) {
-        // A repeated item stored by hand is noted with its suffix (x#2): either form counts.
-        const was = before.has(i.id) || before.has(baseId(i.id))
-        if (i.inLibrary && !was) m.enable.push(i)
-        else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
+      const list = items(ai)
+      const was = storedBefore(state, list)
+      for (const i of list) {
+        if (i.inLibrary && !was(i)) m.enable.push(i)
+        else if (!i.inLibrary && i.enabled && i.manageable && was(i)) m.store.push(i)
       }
       return m
     }
     return withToolFilters(ai, toolPlan(change(), null), simulate, () => {
       if (!simulate) lib.setProfile(ai, null)
-      return execute(change(), { simulate })
+      return execute(change(), { simulate, approved })
     })
   }
 
   /** The items a target (whole id, name or end of the id) points to. */
   function candidates(target: string, list: readonly ContextItem[]): ContextItem[] {
     const a = String(target).trim().toLowerCase()
+    // A `storedRef` names one entry of the library, whatever its id is now.
+    if (IS_REF.test(a)) return list.filter((i) => i.storedRef === a)
     const exact = list.filter((i) => i.id.toLowerCase() === a)
     return exact.length ? exact : list.filter((i) => i.name.toLowerCase() === a || i.id.toLowerCase().endsWith(':' + a))
   }
-  const NOT_FOUND = (target: string) => USER_ERROR(t().err.notFound(target, cli))
+  const NOT_FOUND = (target: string) => USER_ERROR(IS_REF.test(target.trim().toLowerCase()) ? t().err.storedChanged(target) : t().err.notFound(target, cli))
   const AMBIGUOUS = (target: string, found: readonly ContextItem[]) => USER_ERROR(t().err.ambiguous(target, found.map((i) => i.id).sort().join(', ')))
 
   function resolve(targets: readonly string[], list: readonly ContextItem[]): ContextItem[] {
@@ -648,9 +700,7 @@ export function createController(op: ControllerOptions = {}) {
       const beforeStore = (i: ContextItem) => {
         if (i.kind === 'mcp') filters.releaseStored(x, [i])
       }
-      const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate, noRouter, beforeStore })
-      if (!simulate) for (const i of r.store) lib.updateBefore(x, i.id, true)
-      return [r]
+      return [execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate, noRouter, beforeStore, onMoved: (i, g) => lib.updateBefore(x, i.id, true, g) })]
     })
   }
 
@@ -686,15 +736,17 @@ export function createController(op: ControllerOptions = {}) {
     return lib.operation(() => unstoreNow(targets, options))
   }
 
-  function unstoreNow(targets: readonly string[], { ai, all = false, simulate = false, noRouter = false }: StoreOptions): ChangeResult[] {
+  function unstoreNow(targets: readonly string[], { ai, all = false, simulate = false, noRouter = false, approved }: StoreOptions): ChangeResult[] {
     const storedByAi = new Map(aisOf(ai).map((x) => [x, items(x).filter((i) => i.inLibrary)] as const))
     const chosen = all || !targets.length ? null : resolveAcross(targets, storedByAi, ai)
     return [...storedByAi].flatMap(([x, stored]) => {
       const picked = all ? stored : chosen?.get(x) || []
       if (!picked.length) return []
-      const r = execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate, noRouter })
-      if (!simulate) for (const i of r.enable) for (const id of new Set([i.id, baseId(i.id)])) lib.updateBefore(x, id, false)
-      return [r]
+      const onMoved = (i: ContextItem, g: StoredItem) => {
+        lib.updateBefore(x, i.id, false, g)
+        if (baseId(i.id) !== i.id) lib.updateBefore(x, baseId(i.id), false)
+      }
+      return [execute({ ai: x, enable: picked, store: [], pinned: [] }, { simulate, noRouter, onMoved, approved })]
     })
   }
 
@@ -875,6 +927,9 @@ export function createController(op: ControllerOptions = {}) {
     return { mode: 'json', file: ai === 'cursor' ? cursorPaths(environment).mcp : claudePaths(environment).json, key: ['mcpServers', name] }
   }
 
+  /** Every place the AI reads a user server of that name from. */
+  const serverLevers = (ai: Ai, name: string): Lever[] => adapters[ai].serverLevers?.(name) ?? [serverLever(ai, name)]
+
   const leverFile = (l: Lever) => (l.mode === 'file' ? l.path : l.file)
 
   /**
@@ -912,21 +967,29 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * Removes a user server of the AI, writing its configuration to `~/.specialist-agent/removed/<ai>/mcp/` first.
+   * `target` is its name or its id. Some AIs read two files, and one name may be in both: `file` or `lever` (from the
+   * listed item) says which one. Without them, such a name is refused with the list.
    * Refuses (nothing changes) a server that is not there, one in the library, a project one, the controller's own
    * connector and a Codex server written as an inline table or with dotted keys. The copy is never restored here.
    */
-  function removeConnector(ai: Ai, name: string): { file: string; backup: string } {
+  function removeConnector(ai: Ai, target: string, { file, lever: place }: RemoveConnectorOptions = {}): { file: string; backup: string } {
     return lib.operation(() => {
-      const n = String(name ?? '').trim()
-      const lever = serverLever(ai, n)
+      const asked = String(target ?? '').trim()
+      const inFile = (f: string) => (!file || relative(f, file) === '') && (!place || relative(f, leverFile(place)) === '')
+      const levers = serverLevers(ai, asked).filter((l) => inFile(leverFile(l)))
       // An unreadable configuration file stops here with its path (the inventory would read it as empty).
-      if (lever.mode === 'json') readConfigJsonc(lever.file)
-      else readTextStrict(leverFile(lever))
-      const item = items(ai).find((i) => i.kind === 'mcp' && i.scope === 'user' && i.name === n)
-      if (!item) throw USER_ERROR(t().err.serverNotFound(n, leverFile(lever)))
-      if (item.inLibrary) throw USER_ERROR(t().err.serverInLibrary(baseId(item.id), cli))
+      for (const l of levers) {
+        if (l.mode === 'json') readConfigJsonc(l.file)
+        else readTextStrict(leverFile(l))
+      }
+      const found = items(ai).filter((i) => i.kind === 'mcp' && i.scope === 'user' && (i.name === asked || i.id === asked) && inFile(i.lever ? leverFile(i.lever) : i.path) && (!place || samePlace(i.lever, place)))
+      const live = found.filter((i) => !i.inLibrary)
+      if (live.length > 1) throw USER_ERROR(t().err.serverInTwoPlaces(asked, live.map((i) => `${i.id} (${i.lever ? leverFile(i.lever) : i.path}${i.lever && 'key' in i.lever ? `, ${i.lever.key.join('.')}` : ''})`).join(', ')))
+      const item = live[0] ?? found[0]
+      if (!item) throw USER_ERROR(t().err.serverNotFound(asked, [...new Set(levers.map(leverFile))].join(', ') || leverFile(place ?? serverLever(ai, asked))))
+      if (item.inLibrary) throw USER_ERROR(t().err.serverInLibrary(item.id, cli))
       if (!item.manageable || !item.lever || item.lever.mode === 'file' || item.lever.mode === 'flag') throw USER_ERROR(t().err.cannotRemove(item.id, item.reason))
-      const backup = freePath(join(root, REMOVED_FOLDER, ai, KIND_SEGMENT.mcp, `${safeName(n)}-${stamp(now())}.json`))
+      const backup = freePath(join(root, REMOVED_FOLDER, ai, KIND_SEGMENT.mcp, `${safeName(item.name)}-${stamp(now())}.json`))
       lib.removeServer(item.lever, backup)
       return { file: leverFile(item.lever), backup }
     })
@@ -1002,6 +1065,7 @@ export function createController(op: ControllerOptions = {}) {
       return f ? [join(adapters[ai].folder, f), ...(kind === 'skill' ? [join(home, '.agents', 'skills')] : [])] : []
     },
     serverLever,
+    serverLevers,
     ensureRouter: (ai) => ensureRouter(ai),
   })
 

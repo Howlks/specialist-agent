@@ -1,8 +1,9 @@
 // The library (~/.specialist-agent/library): what leaves the context comes here, never to the trash. The manifest
 // keeps each item's way back, what the controller created (router and connector) and the state before the first
 // profile, for restoring. Folder and file names are shared with the manager's controller.
+import { createHash } from 'node:crypto'
 import { rmdirSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { type SetMemberOptions, memberText, removeMember, setMember } from '../../controller/json-edit.ts'
 import { descriptionWithoutSecrets } from '../../controller/mcp-description.ts'
 import { MANAGER_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
@@ -54,6 +55,28 @@ export function jsonLike(before: string | null, data: unknown): string {
 export function writeJsonLike(file: string, data: unknown, backups: OperationBackups, { expected }: { expected?: string | null } = {}): void {
   writeConfig(file, jsonLike(expected !== undefined ? expected : readText(file), data), backups, expected !== undefined ? { expected } : {})
 }
+
+/**
+ * The identity of a stored item: `stored:` and a fingerprint of what never changes while it is stored (when it was stored,
+ * where it goes back to and its copy). The id does not tell two entries apart: the person may store `docs`, write another
+ * `docs` and store that one too. Works on the entries earlier versions wrote.
+ */
+export const storedRef = (g: Pick<StoredItem, 'ai' | 'id' | 'at' | 'lever' | 'storedPath'>): string => {
+  const l = g.lever
+  const place = l.mode === 'file' ? [l.path] : [l.file, 'key' in l ? l.key : l.table]
+  return 'stored:' + createHash('sha256').update(JSON.stringify([g.ai, g.id, g.at, l.mode, place, g.storedPath])).digest('hex').slice(0, 16)
+}
+
+/** The same place: the way back of two entries, or an entry and the item that is there now. */
+export function samePlace(a: Lever | undefined, b: Lever | undefined): boolean {
+  if (!a || !b || a.mode !== b.mode) return false
+  const file = (l: Lever) => (l.mode === 'file' ? l.path : l.file)
+  const key = (l: Lever) => (l.mode === 'file' ? [] : 'key' in l ? l.key : l.table)
+  return relative(file(a), file(b)) === '' && same(key(a), key(b))
+}
+
+/** toml and flag: the item stays in the AI's file, turned off. file and json: it exists only in the library. */
+export const staysInPlace = (l: Lever) => l.mode === 'toml' || l.mode === 'flag'
 
 export class LibraryError extends Error {
   constructor(message: string) {
@@ -275,6 +298,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       at: now().toISOString(),
     }
     change((m) => {
+      // Turned on again by hand since it was stored in place: that record is over.
+      if (staysInPlace(l)) m.stored = m.stored.filter((x) => !(x.ai === g.ai && samePlace(x.lever, l)))
       m.stored.push(g)
       if (order) {
         const before = m.keyOrders?.[order.key]
@@ -285,10 +310,21 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     return g
   }
 
-  /** Puts the item back where it was. If the person put another one in its place, it does not overwrite: it says so. */
-  function unstore(g: StoredItem): void {
+  /** The one entry with that identity, as the manifest has it now. None, or two records that cannot be told apart, stops. */
+  function entryOf(ref: string, name: string): StoredItem {
+    const found = readStrict().stored.filter((x) => storedRef(x) === ref)
+    if (found.length !== 1) throw new LibraryError(found.length ? t().err.storedTwice(name) : t().err.storedChanged(name))
+    return found[0]!
+  }
+
+  /**
+   * Puts the item back where it was. If the person put another one in its place, it does not overwrite: it says so. The entry
+   * is found again by its identity (`storedRef`), never by its id alone.
+   */
+  function unstore(asked: StoredItem): void {
+    const ref = storedRef(asked)
+    const g = entryOf(ref, asked.name)
     const l = g.lever
-    readStrict()
     // The item came back whole, but part of the library copy did not go: the note goes anyway and the error goes up at the end.
     let leftover: SourceLeftError | null = null
     switch (l.mode) {
@@ -331,7 +367,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       }
     }
     change((m) => {
-      m.stored = m.stored.filter((x) => !(x.id === g.id && x.ai === g.ai && x.at === g.at))
+      // In place, the older records of the same item are over too (an earlier version kept them).
+      m.stored = m.stored.filter((x) => storedRef(x) !== ref && !(staysInPlace(l) && x.ai === g.ai && samePlace(x.lever, l)))
       // With nothing else stored from that object, the noted order goes.
       if (l.mode === 'json' && m.keyOrders) {
         const k = orderKey(l.file, l.key.slice(0, -1))
@@ -590,11 +627,17 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     })
   }
 
-  function updateBefore(ai: Ai, id: string, adding: boolean): void {
+  /** `entry`: the item stored or brought back. The state notes it by its identity too, when it has that list. */
+  function updateBefore(ai: Ai, id: string, adding: boolean, entry?: StoredItem): void {
     change((m) => {
       const e = m.profiles[ai]
       if (!e) return
       e.before = adding ? [...new Set([...e.before, id])] : e.before.filter((x) => x !== id)
+      if (!e.stored || !entry) return
+      const ref = storedRef(entry)
+      const at = e.stored.some((x) => x.ref === ref) ? e.stored.findIndex((x) => x.ref === ref) : e.stored.findIndex((x) => samePlace(x.lever, entry.lever) && !m.stored.some((g) => storedRef(g) === x.ref))
+      if (adding) e.stored = [...e.stored.filter((x) => x.ref !== ref), { ref, lever: entry.lever }]
+      else if (at >= 0) e.stored = e.stored.filter((_, n) => n !== at)
     })
   }
 
@@ -621,6 +664,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       }),
     store: (item: ContextItem) => operation(() => store(item)),
     unstore: (g: StoredItem) => operation(() => unstore(g)),
+    /** The entry with that identity (`storedRef`) now. Stops when it is not there any more. Reads only. */
+    entryOf,
     create: (c: CreatedEntry) => operation(() => create(c)),
     /** Writes a server registration of the person's (not recorded in `created`). False when the key already exists. */
     register: (lever: Lever, value: Record<string, unknown>) => operation(() => register(lever, value)),
@@ -632,7 +677,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     /** Whether `updateServer` would update the registration, reading only. */
     wouldUpdateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => updateServer(ai, registration, { simulate: true }),
     setProfile: (ai: Ai, state: ProfileState | null) => operation(() => setProfile(ai, state)),
-    updateBefore: (ai: Ai, id: string, adding: boolean) => operation(() => updateBefore(ai, id, adding)),
+    updateBefore: (ai: Ai, id: string, adding: boolean, entry?: StoredItem) => operation(() => updateBefore(ai, id, adding, entry)),
   }
 }
 

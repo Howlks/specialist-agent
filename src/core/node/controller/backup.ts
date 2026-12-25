@@ -1,12 +1,13 @@
 // Export and import of the library and the profiles, for the manager's backup (a Git repository of the person's). The
 // manager runs Git, shows the plan, checks for secrets and asks; this module gives what a backup sends and receives a
 // backup safely. A received backup is untrusted input: every path is checked before anything is written.
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { AIS, KIND_SEGMENT, type Ai, type ItemKind, type Lever, type StoredItem } from '../../controller/types.ts'
 import { t } from '../../texts.ts'
 import { FileError, exists, existsStrict, readConfigJsonc, readJson, readTextStrict, writeText } from './files.ts'
-import type { Library } from './library.ts'
+import { type Library, samePlace, storedRef } from './library.ts'
 import { backupManifestFromDisk, backupManifestToDisk } from './store-format.ts'
 
 type Obj = Record<string, unknown>
@@ -56,8 +57,12 @@ export interface ImportedItem {
   ai: string
   status: ImportStatus
   error?: string
+  /** Which record of the backup it is: its `storedPath` there. Two records may have one id. */
+  from?: string
   /** The library copy (`imported`, not simulated). */
   path?: string
+  /** The new entry of the library (`imported`, not simulated): see `ContextItem.storedRef`. */
+  storedRef?: string
 }
 
 export interface ImportResult {
@@ -91,6 +96,8 @@ export interface BackupContext {
   itemFolders: (ai: Ai, kind: ItemKind) => string[]
   /** Where the AI keeps a user server registration. */
   serverLever: (ai: Ai, name: string) => Lever
+  /** Every place the AI reads a user server from (some read two files). Without it: only `serverLever`. */
+  serverLevers?: (ai: Ai, name: string) => Lever[]
   ensureRouter: (ai: Ai) => string[]
 }
 
@@ -112,9 +119,24 @@ const safeParts = (list: readonly string[]) => list.length > 0 && list.every((x)
 const SERVER_NAME = /^[^\u0000-\u001f\u007f]{1,200}$/
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-/** The keys that tell an item is already here: its AI and id, and the place it goes back to. */
-const idKey = (ai: string, id: string) => `id:${ai}:${id}`
-const destinationOf = (l: Lever) => (l.mode === 'file' ? `file:${l.path}` : l.mode === 'json' ? `json:${l.file}#${l.key.join('.')}` : '')
+/** An item that is already here: whose it is, where it goes back to and its copy (in the library, or in this backup). */
+interface Known {
+  ai: string
+  lever: Lever
+  copy: string
+}
+
+/** The same configuration, whatever the order of the keys. */
+const sameValue = (a: unknown, b: unknown) => a !== undefined && b !== undefined && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)))
+
+/** The same bytes; in a text, the line break does not count (Git may change it on the way). */
+function sameFile(a: string, b: string): boolean {
+  const [x, y] = [readFileSync(a), readFileSync(b)]
+  if (x.equals(y)) return true
+  if (x.includes(0) || y.includes(0)) return false
+  const text = (v: Buffer) => v.toString('latin1').replace(/\r\n/g, '\n')
+  return text(x) === text(y)
+}
 
 function getAt(o: unknown, key: readonly string[]): unknown {
   let x = o
@@ -210,7 +232,27 @@ export function createBackup(ctx: BackupContext) {
     return { manifest: backupManifestToDisk(stored, orders), items, leftOut, profiles: readTextStrict(ctx.profilesFile) }
   }
 
-  type Checked = { status: Exclude<ImportStatus, 'imported'>; error?: string } | { status: 'imported'; record: Omit<StoredItem, 'storedPath' | 'at'>; source: string; value?: unknown; instructionsInCopy?: string; destination: string }
+  /**
+   * The same files with the same content, in two copies of an item. What a backup never carries does not count, and neither
+   * does an empty folder. `mine` may be a link to the item; a link inside it cannot come from a backup: not the same.
+   */
+  function sameCopy(mine: string, received: string): boolean {
+    const [a, b]: [ExportedFile[], ExportedFile[]] = [[], []]
+    const real = realpathSync(mine)
+    listFilesOf(real, '', a)
+    listFilesOf(received, '', b)
+    return a.length === b.length && a.every((x, n) => !x.link && x.path === b[n]!.path && sameFile(real + x.path, received + x.path))
+  }
+
+  /** Whether the received item, checked, is one that is already here: the same place and the same content. */
+  function isHere(ai: Ai, lever: Lever, source: string, value: unknown, known: readonly Known[]): boolean {
+    const equal = (copy: string) => (lever.mode === 'json' ? sameValue(readJson<unknown>(copy, undefined), value) : sameCopy(copy, source))
+    if (known.some((k) => k.ai === ai && samePlace(k.lever, lever) && existsStrict(k.copy) && equal(k.copy))) return true
+    if (lever.mode === 'json') return sameValue(getAt(readConfigJsonc(lever.file), lever.key), value)
+    return lever.mode === 'file' && exists(lever.path) && sameCopy(lever.path, source)
+  }
+
+  type Checked = { status: Exclude<ImportStatus, 'imported'>; error?: string } | { status: 'imported'; record: Omit<StoredItem, 'storedPath' | 'at'>; source: string; value?: unknown; instructionsInCopy?: string }
 
   /** Whether the folder (or file) has a link anywhere inside. */
   function hasLink(abs: string): boolean {
@@ -220,7 +262,7 @@ export function createBackup(ctx: BackupContext) {
   }
 
   /** Checks one received item: every path, the place it goes back to, the AI and whether it is already here. */
-  function check(g: StoredItem, folder: string, known: Set<string>): Checked {
+  function check(g: StoredItem, folder: string, known: readonly Known[]): Checked {
     const refused = (error: string): Checked => ({ status: 'refused', error })
     if (!(AIS as readonly string[]).includes(g.ai)) return refused(t().err.importAi(String(g.ai)))
     if (!Object.hasOwn(KIND_SEGMENT, g.kind)) return refused(t().err.importKind(String(g.kind)))
@@ -250,8 +292,9 @@ export function createBackup(ctx: BackupContext) {
       // A server name the object model treats as special (`__proto__`, `constructor`) could never come back cleanly.
       const name = l.key[l.key.length - 1]
       if (typeof name !== 'string' || !SERVER_NAME.test(name) || UNSAFE_KEYS.has(name)) return refused(t().err.importPath('key', String(name)))
-      const own = g.kind === 'mcp' ? ctx.serverLever(g.ai, name) : null
-      if (!own || own.mode !== 'json' || JSON.stringify(own.key) !== JSON.stringify(l.key) || !samePath(own.file, target)) return refused(t().err.importPlace(leverRaw))
+      const places = g.kind === 'mcp' ? (ctx.serverLevers?.(g.ai, name) ?? [ctx.serverLever(g.ai, name)]) : []
+      const own = places.find((x) => samePlace(x, { mode: 'json', file: target, key: l.key }))
+      if (own?.mode !== 'json') return refused(t().err.importPlace(leverRaw))
       lever = { mode: 'json', file: own.file, key: [...l.key] }
     }
     if (!ctx.present().includes(g.ai)) return { status: 'aiMissing' }
@@ -270,21 +313,16 @@ export function createBackup(ctx: BackupContext) {
       value = readJson<unknown>(source, undefined)
       if (!isObj(value)) return refused(t().err.importNotJson(copyPath.join('/')))
     }
-    // Already here: the same item in the local library (or earlier in this backup), or its way back is taken.
-    const destination = destinationOf(lever)
-    if (known.has(idKey(g.ai, g.id)) || known.has(destination)) return { status: 'exists' }
-    if (lever.mode === 'file') {
-      if (exists(lever.path)) return { status: 'exists' }
-    } else {
-      try {
-        if (getAt(readConfigJsonc(lever.file), lever.key) !== undefined) return { status: 'exists' }
-      } catch (e) {
-        return { status: 'failed', error: (e as Error).message }
-      }
+    // Already here: only the same item (its place and its content), in the library, in use or earlier in this backup. A
+    // different one with the same name comes in as an entry of its own. What cannot be read cannot be compared.
+    try {
+      if (isHere(g.ai, lever, source, value, known)) return { status: 'exists' }
+    } catch (e) {
+      return { status: 'failed', error: (e as Error).message }
     }
     const { instructionsFile: _, storedPath: __, at: ___, ...rest } = g
     const record = { ...rest, lever, ...(instructionsFile ? { instructionsFile } : {}) }
-    return { status: 'imported', record, source, value, ...(instructionsInCopy !== undefined ? { instructionsInCopy } : {}), destination }
+    return { status: 'imported', record, source, value, ...(instructionsInCopy !== undefined ? { instructionsInCopy } : {}) }
   }
 
   /**
@@ -303,37 +341,32 @@ export function createBackup(ctx: BackupContext) {
     lib.check()
     const items: ImportedItem[] = []
     for (const o of parsed.opaque) items.push({ id: isObj(o) && typeof o.id === 'string' ? o.id : '', ai: isObj(o) && typeof o.ai === 'string' ? o.ai : '', status: 'refused', error: t().err.importUnknown })
-    // What is already here, read once: the local library's items and places, then each item this backup brings.
-    const known = new Set<string>()
-    for (const x of lib.read().stored) {
-      known.add(idKey(x.ai, x.id))
-      const d = destinationOf(x.lever)
-      if (d) known.add(d)
-    }
+    // What is already here, read once: the local library's items, then each item this backup brings.
+    const known: Known[] = lib.read().stored.flatMap((x) => (x.storedPath ? [{ ai: x.ai, lever: x.lever, copy: x.storedPath }] : []))
     const got = new Set<Ai>()
     const jsonFiles = new Set<string>()
     const byId = (a: StoredItem, b: StoredItem) => a.id.localeCompare(b.id) || String(a.ai).localeCompare(String(b.ai))
     for (const g of [...parsed.stored].sort(byId)) {
       const c = check(g, input.folder, known)
+      const item = { id: g.id, ai: g.ai, ...(typeof g.storedPath === 'string' ? { from: g.storedPath } : {}) }
       if (c.status !== 'imported') {
-        items.push({ id: g.id, ai: g.ai, status: c.status, ...(c.error ? { error: c.error } : {}) })
+        items.push({ ...item, status: c.status, ...(c.error ? { error: c.error } : {}) })
         continue
       }
+      const here: Known = { ai: g.ai, lever: c.record.lever, copy: c.source }
       if (simulate) {
-        known.add(idKey(g.ai, g.id))
-        known.add(c.destination)
-        items.push({ id: g.id, ai: g.ai, status: 'imported' })
+        known.push(here)
+        items.push({ ...item, status: 'imported' })
         continue
       }
       try {
         const done = lib.importItem(c.record, c.source, { value: c.value, ...(c.instructionsInCopy !== undefined ? { instructionsInCopy: c.instructionsInCopy } : {}) })
-        known.add(idKey(g.ai, g.id))
-        known.add(c.destination)
-        items.push({ id: g.id, ai: g.ai, status: 'imported', path: done.storedPath! })
+        known.push(here)
+        items.push({ ...item, status: 'imported', path: done.storedPath!, storedRef: storedRef(done) })
         got.add(g.ai)
         if (done.lever.mode === 'json') jsonFiles.add(done.lever.file)
       } catch (e) {
-        items.push({ id: g.id, ai: g.ai, status: 'failed', error: (e as Error).message })
+        items.push({ ...item, status: 'failed', error: (e as Error).message })
       }
     }
     // The key order of each configuration object that got servers, when this computer does not have one.

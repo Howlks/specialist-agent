@@ -112,6 +112,11 @@ export interface ContextItem {
   otherAi?: Ai
   /** Stored in the library. */
   inLibrary?: boolean
+  /**
+   * Stored: which entry of the library it is (`storedRef`). The id can move to another entry when the library changes
+   * (`x` and `x#2`); this cannot. `unstore` takes it as a target.
+   */
+  storedRef?: string
   lever?: Lever
   /** File with the instructions (SKILL.md, the agent's or command's .md). */
   instructionsFile?: string
@@ -175,7 +180,17 @@ export interface ProfileState {
   active: string
   /** Ids that were in the library before the first profile: restoring goes back to this. */
   before: string[]
+  /**
+   * The same items by what they are: the entry of the library (`storedRef`) and the place it left. Two entries may have one
+   * id. Absent in a state another version wrote: then only `before` tells.
+   */
+  stored?: StoredBefore[]
   at: string
+}
+
+export interface StoredBefore {
+  ref: string
+  lever: Lever
 }
 
 export interface Manifest {
