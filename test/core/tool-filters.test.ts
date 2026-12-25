@@ -593,6 +593,33 @@ describe('the other AIs, more', { timeout: 60000 }, () => {
   })
 })
 
+describe('a filter the manager wrote before it used this library', { timeout: 60000 }, () => {
+  // Made by the manager's own code, with specialist-context 3.1.0: the files and the note, as they were.
+  type Written = Record<string, { file: string; before: string; after: string; note: object }>
+  const written = JSON.parse(read(join(import.meta.dirname, 'manager-filter-notes.json'))) as Written
+  const place = (ai: string) => {
+    const { file: name, before, after, note } = written[ai]!
+    const s = setUp({ tools: { playwright: ['navigate'] } })
+    const file = join(s.h.home, name)
+    write(file, after)
+    write(join(s.root, 'tool-filters.json'), { version: 1, filters: { [ai]: { file, ...note } } })
+    return { ...s, file, before, after }
+  }
+  it.each(Object.keys(written) as (keyof typeof JSON_AIS)[])('%s: taken out byte for byte, and only its part from a file changed since', (ai) => {
+    const same = place(ai)
+    expect(same.ctl().restore(ai)!.toolFilters!.released).toEqual(['playwright'])
+    expect(read(same.file)).toBe(same.before)
+    expect(existsSync(join(same.root, 'tool-filters.json'))).toBe(false)
+
+    const end = (text: string) => (String(ai) === 'codex' ? text + '# later\n' : text + '\n// later\n')
+    const changed = place(ai)
+    write(changed.file, end(changed.after))
+    changed.ctl().restore(ai)
+    // OpenCode reads a word in `permission` as its `*` entry: that is what is left of it.
+    expect(read(changed.file)).toBe(end(ai === 'opencode' ? changed.before.replace('"ask"', '{ "*": "ask" }') : changed.before))
+  })
+})
+
 describe('what stays whole in the other AIs', { timeout: 60000 }, () => {
   const whole = (ai: 'windsurf' | 'opencode' | 'vscode', file: string, content: object, name = 'playwright') => {
     const s = setUp({ tools: { [name]: ['browser_click'] } })

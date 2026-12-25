@@ -1,0 +1,210 @@
+{
+  "claude": {
+    "file": ".claude/settings.json",
+    "before": "{\n\t\"permissions\": {\n\t\t\"deny\": [\n\t\t\t\"Read(./.env)\"\n\t\t]\n\t},\n\t\"theme\": \"dark\"\n}",
+    "after": "{\n\t\"permissions\": {\n\t\t\"deny\": [\n\t\t\t\"Read(./.env)\",\n\t\t\t\"mcp__playwright__click\",\n\t\t\t\"mcp__playwright__pdf\"\n\t\t]\n\t},\n\t\"theme\": \"dark\"\n}",
+    "note": {
+      "at": "2026-12-25T00:00:00.000Z",
+      "edits": [
+        {
+          "start": 49,
+          "removed": "",
+          "inserted": ",\n\t\t\t\"mcp__playwright__click\",\n\t\t\t\"mcp__playwright__pdf\""
+        }
+      ],
+      "before": "eabdd88bb359d3987bb07c970168c9bb379fe8c2faa91b379e2f9589d133fb23",
+      "after": "d62063a92faa3570016c1c3366e1692053ddd443dd16969fb0a9103ec58b3697",
+      "created": {
+        "file": false,
+        "permissions": false,
+        "deny": false
+      },
+      "connectors": [
+        {
+          "id": "claude:mcp:playwright",
+          "connector": "playwright",
+          "enabled": [
+            "navigate"
+          ],
+          "total": 3,
+          "rules": [
+            "mcp__playwright__click",
+            "mcp__playwright__pdf"
+          ]
+        }
+      ]
+    }
+  },
+  "codex": {
+    "file": ".codex/config.toml",
+    "before": "model = \"gpt-5\"\r\n\r\n[mcp_servers.playwright]\r\ncommand = \"npx\"\r\nargs = [\"@playwright/mcp@latest\"]\r\nenabled_tools = [\"click\", \"pdf\"]   # mine\r\n\r\n# end\r\n",
+    "after": "model = \"gpt-5\"\r\n\r\n[mcp_servers.playwright]\r\ncommand = \"npx\"\r\nargs = [\"@playwright/mcp@latest\"]\r\nenabled_tools = [\"navigate\"]\r\n\r\n# end\r\n",
+    "note": {
+      "at": "2026-12-25T00:00:00.000Z",
+      "edits": [
+        {
+          "start": 97,
+          "removed": "enabled_tools = [\"click\", \"pdf\"]   # mine",
+          "inserted": "enabled_tools = [\"navigate\"]"
+        }
+      ],
+      "before": "9278de6ea95704e0ecce8252826e5c9b6c087fed795ac1f04b08dcf5734da763",
+      "after": "fca92255e2c885a6439ccd834a927dd9ad6e1d426d3974abc1a9308359e646f7",
+      "created": {
+        "file": false,
+        "permissions": false,
+        "deny": false
+      },
+      "connectors": [
+        {
+          "id": "codex:mcp:playwright",
+          "connector": "playwright",
+          "enabled": [
+            "navigate"
+          ],
+          "total": 3,
+          "line": "enabled_tools = [\"navigate\"]",
+          "previous": "enabled_tools = [\"click\", \"pdf\"]   # mine"
+        }
+      ]
+    }
+  },
+  "antigravity": {
+    "file": ".gemini/config/mcp_config.json",
+    "before": "{\n  // mine\n  \"mcpServers\": {\n    \"playwright\": { \"command\": \"npx\", \"args\": [\"@playwright/mcp@latest\"], \"enabledTools\": [ \"pdf\" ] },\n  }\n}\n",
+    "after": "{\n  // mine\n  \"mcpServers\": {\n    \"playwright\": { \"command\": \"npx\", \"args\": [\"@playwright/mcp@latest\"], \"enabledTools\": [\"navigate\"] },\n  }\n}\n",
+    "note": {
+      "at": "2026-12-25T00:00:00.000Z",
+      "edits": [
+        {
+          "start": 120,
+          "removed": "[ \"pdf\" ]",
+          "inserted": "[\"navigate\"]"
+        }
+      ],
+      "before": "04cad29eb2ed3a0c9c8ebd28b23e0f51496c48614cbfd5fec4fbb1336277bf22",
+      "after": "6b2738f509640b646ce13d977392325758ba20567bacef326a8ae671d7103bcd",
+      "created": {
+        "file": false,
+        "permissions": false,
+        "deny": false
+      },
+      "connectors": [
+        {
+          "id": "antigravity:mcp:playwright",
+          "connector": "playwright",
+          "enabled": [
+            "navigate"
+          ],
+          "total": 3,
+          "line": "[\"navigate\"]",
+          "previous": "[ \"pdf\" ]"
+        }
+      ]
+    }
+  },
+  "gemini-cli": {
+    "file": ".gemini/settings.json",
+    "before": "{\r\n  \"mcpServers\": {\r\n    \"playwright\": {\r\n      \"command\": \"npx\",\r\n      \"args\": [\"@playwright/mcp@latest\"]\r\n    }\r\n  },\r\n  \"ui\": 1\r\n}\r\n",
+    "after": "{\r\n  \"mcpServers\": {\r\n    \"playwright\": {\r\n      \"command\": \"npx\",\r\n      \"args\": [\"@playwright/mcp@latest\"],\r\n      \"includeTools\": [\"navigate\"]\r\n    }\r\n  },\r\n  \"ui\": 1\r\n}\r\n",
+    "note": {
+      "at": "2026-12-25T00:00:00.000Z",
+      "edits": [
+        {
+          "start": 108,
+          "removed": "",
+          "inserted": ",\r\n      \"includeTools\": [\"navigate\"]"
+        }
+      ],
+      "before": "754a8e2a239951141302f928f8d62bd45e2639992a6146fd57ffeda62b24f587",
+      "after": "9770abda659ce17b1057c59aca030301849bd17ed8d027690616d489c106c480",
+      "created": {
+        "file": false,
+        "permissions": false,
+        "deny": false
+      },
+      "connectors": [
+        {
+          "id": "gemini-cli:mcp:playwright",
+          "connector": "playwright",
+          "enabled": [
+            "navigate"
+          ],
+          "total": 3,
+          "line": "[\"navigate\"]",
+          "previous": null
+        }
+      ]
+    }
+  },
+  "vscode": {
+    "file": ".copilot/mcp-config.json",
+    "before": "{\"mcpServers\":{\"playwright\":{\"type\":\"local\",\"command\":\"npx\",\"args\":[\"@playwright/mcp@latest\"],\"tools\":[\"*\"]}}}",
+    "after": "{\"mcpServers\":{\"playwright\":{\"type\":\"local\",\"command\":\"npx\",\"args\":[\"@playwright/mcp@latest\"],\"tools\":[\"navigate\"]}}}",
+    "note": {
+      "at": "2026-12-25T00:00:00.000Z",
+      "edits": [
+        {
+          "start": 102,
+          "removed": "[\"*\"]",
+          "inserted": "[\"navigate\"]"
+        }
+      ],
+      "before": "f4437bb43663ed9c774cd9293c4af3b91ae1e91b7c9b21879bb0b41be5d9cee3",
+      "after": "c751f0a7521a2d8e14cfb528b1d987d380a466290c1b6585af2cf0ea730ab3ba",
+      "created": {
+        "file": false,
+        "permissions": false,
+        "deny": false
+      },
+      "connectors": [
+        {
+          "id": "vscode:mcp:playwright",
+          "connector": "playwright",
+          "enabled": [
+            "navigate"
+          ],
+          "total": 3,
+          "line": "[\"navigate\"]",
+          "previous": "[\"*\"]"
+        }
+      ]
+    }
+  },
+  "opencode": {
+    "file": ".config/opencode/opencode.jsonc",
+    "before": "{\n  \"mcp\": {\n    \"playwright\": { \"type\": \"local\", \"command\": [\"npx\", \"@playwright/mcp@latest\"] }\n  },\n  \"permission\": \"ask\" // all\n}\n",
+    "after": "{\n  \"mcp\": {\n    \"playwright\": { \"type\": \"local\", \"command\": [\"npx\", \"@playwright/mcp@latest\"] }\n  },\n  \"permission\": { \"*\": \"ask\", \"playwright_click\": \"deny\", \"playwright_pdf\": \"deny\" } // all\n}\n",
+    "note": {
+      "at": "2026-12-25T00:00:00.000Z",
+      "edits": [
+        {
+          "start": 118,
+          "removed": "\"ask\"",
+          "inserted": "{ \"*\": \"ask\", \"playwright_click\": \"deny\", \"playwright_pdf\": \"deny\" }"
+        }
+      ],
+      "before": "c299ea2302db970c1ceee5f1d70576ac07132be9e69ae83ef2d9320dc531b556",
+      "after": "72dd63654519bf0c01ca9abe6d378785008a387bb00e8e410d89fcb8dff75713",
+      "created": {
+        "file": false,
+        "permissions": false,
+        "deny": false
+      },
+      "connectors": [
+        {
+          "id": "opencode:mcp:playwright",
+          "connector": "playwright",
+          "enabled": [
+            "navigate"
+          ],
+          "total": 3,
+          "rules": [
+            "playwright_click",
+            "playwright_pdf"
+          ]
+        }
+      ]
+    }
+  }
+}
