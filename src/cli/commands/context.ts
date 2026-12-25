@@ -1,7 +1,7 @@
 // specialist-context context: what each AI loads in every conversation, what it costs in tokens and where to save.
 import { formatTokens } from '../../core/controller/tokens.ts'
 import { AIS, AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, type Ai, type ContextItem } from '../../core/controller/types.ts'
-import type { Controller, Summary } from '../../core/node/controller/controller.ts'
+import type { ConnectorTools, Controller, Summary } from '../../core/node/controller/controller.ts'
 import { t } from '../../core/texts.ts'
 import { flagText, type Flags } from '../args.ts'
 import { openController, parseAi } from '../controller.ts'
@@ -25,6 +25,11 @@ const shortId = (i: ContextItem) => {
   const kind = KIND_SEGMENT[i.kind]
   return rest.startsWith(PROJECT_SEGMENT + ':') ? PROJECT_SEGMENT + ':' + rest.slice(PROJECT_SEGMENT.length + kind.length + 2) : rest.slice(kind.length + 1)
 }
+/** `3/12` after the name of a server with tools turned off. */
+const toolCount = (i: ContextItem) => {
+  const all = Object.keys(i.costPerTool ?? {}).length
+  return i.enabledTools && i.enabledTools.length < all ? ` ${i.enabledTools.length}/${all}` : ''
+}
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 export function showSummary(r: Summary, { all = false }: { all?: boolean } = {}): void {
@@ -39,13 +44,25 @@ export function showSummary(r: Summary, { all = false }: { all?: boolean } = {})
     say(c.dim(`    ${h.tokens.padStart(8)}  ${h.kind.padEnd(13)}${h.item.padEnd(44)}${h.state}`))
     for (const i of list) {
       const tk = i.inLibrary ? c.dim(('(' + formatTokens(i.cost ?? 0) + ')').padStart(8)) : (i.estimated && i.tokens ? '~' : '') + formatTokens(i.tokens)
-      say(`    ${i.inLibrary ? tk : tk.padStart(8)}  ${t().kind[i.kind]!.padEnd(13)}${cut(shortId(i), 43).padEnd(44)}${state(i)}`)
+      say(`    ${i.inLibrary ? tk : tk.padStart(8)}  ${t().kind[i.kind]!.padEnd(13)}${(cut(shortId(i), 43 - toolCount(i).length) + toolCount(i)).padEnd(44)}${state(i)}`)
     }
     const rest = visible.length - list.length
     const zero = r.items.length - visible.length
     if (rest > 0 || zero > 0) say(c.dim(`    ${x.see([rest > 0 ? x.moreWithCost(rest) : '', zero > 0 ? x.noCost(zero) : ''].filter(Boolean).join(x.and))}`))
   }
   say(`    ${x.alwaysLoaded}: ${c.bold('~' + formatTokens(r.total) + ' tokens')}${r.library.items ? c.dim(`   ${x.inLibrary(r.library.items, formatTokens(r.library.tokens))}`) : ''}`)
+}
+
+/** One server in one AI: a line per tool, how many are on and what the filter saves. */
+function showTools({ ai, item, tools }: ConnectorTools): void {
+  const x = t().ctx
+  say()
+  say(`  ${c.bold(item.name)}  ${c.dim(AI_NAME[ai])}   ${state(item)}`)
+  if (!tools) return say(c.dim(`    ${x.toolsNotMeasured(CLI)}`))
+  for (const y of tools) say(`    ${formatTokens(y.tokens).padStart(8)}  ${y.name.padEnd(44)}${y.on ? x.toolOn : c.dim(x.toolOff)}`)
+  const saved = tools.filter((y) => !y.on).reduce((n, y) => n + y.tokens, 0)
+  say(`    ${x.toolsOn(tools.filter((y) => y.on).length, tools.length)}${c.bold(`~${formatTokens(item.cost ?? item.tokens)} tokens`)}${saved ? x.toolsSaved(formatTokens(saved)) : ''}`)
+  if (item.namesOnly) say(c.dim(`    ${x.namesOnly}`))
 }
 
 export async function context(ctl: Controller, flags: Flags): Promise<number> {
@@ -69,6 +86,12 @@ export async function context(ctl: Controller, flags: Flags): Promise<number> {
       [skipped('untrusted'), x.skippedUntrusted],
     ] as const
     for (const [names, text] of lines) if (names) say(c.dim(`    ${text(names)}`))
+  }
+  const server = flagText(flags, 'tools')
+  if (server !== undefined) {
+    ctl.connectorTools(server, ais).forEach(showTools)
+    say()
+    return 0
   }
   const summaries = ctl.context(ais)
   say()

@@ -22,7 +22,7 @@ export const COMMANDS: Record<string, Command> = {
   version: 'version',
 }
 
-export type Flag = 'all' | 'simulate' | 'help' | 'version' | 'ai' | 'measure' | 'restore' | 'compact' | 'project' | 'hook' | 'yes'
+export type Flag = 'all' | 'simulate' | 'help' | 'version' | 'ai' | 'measure' | 'tools' | 'restore' | 'compact' | 'project' | 'hook' | 'yes'
 
 /** Each option's names: the long one first, then the short or other English ones. */
 export const FLAGS: Record<Flag, string[]> = {
@@ -32,19 +32,20 @@ export const FLAGS: Record<Flag, string[]> = {
   version: ['version', 'v'],
   ai: ['ai'],
   measure: ['measure'],
+  tools: ['tools'],
   restore: ['restore'],
   compact: ['compact'],
   project: ['project'],
   hook: ['hook'],
   yes: ['yes', 'y'],
 }
-const VALUE_FLAGS: Partial<Record<Flag, string>> = { ai: 'claude' }
+const VALUE_FLAGS: Partial<Record<Flag, string>> = { ai: 'claude', tools: 'playwright' }
 const LOOKUP: Record<string, Flag> = Object.fromEntries((Object.entries(FLAGS) as [Flag, string[]][]).flatMap(([key, names]) => names.map((n) => [n, key])))
 
 /** Options each command accepts (help and version work for all). */
 const ALLOWED: Record<Command, Flag[]> = {
   mcp: ['compact'],
-  context: ['ai', 'measure', 'all'],
+  context: ['ai', 'measure', 'tools', 'all'],
   library: ['ai', 'all', 'simulate', 'project'],
   profile: ['ai', 'simulate', 'restore'],
   suggest: ['ai', 'hook'],

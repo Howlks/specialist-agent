@@ -49,12 +49,13 @@ const TOPICS: Partial<Record<Command, () => void>> = {
   },
   context() {
     const h = t().help
-    say(`  ${c.bold(`${CLI} context [--ai <ai>] [--measure] [--all]`)}`)
+    say(`  ${c.bold(`${CLI} context [--ai <ai>] [--measure] [--tools ${h.argServer}] [--all]`)}`)
     for (const l of h.context) say('  ' + l)
     say()
     say('  ' + c.bold(h.options))
     row('--ai <ai>', h.contextAi)
     row('--measure', h.contextMeasure)
+    row('--tools ' + h.argServer, h.contextTools)
     row('--all', h.contextAll)
   },
   library() {

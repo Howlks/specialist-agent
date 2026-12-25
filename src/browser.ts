@@ -16,6 +16,9 @@ export {
   confidentProfile,
   profileScore,
   isProfileId,
+  cleanTools,
+  toolsFor,
+  pinMatch,
   DEFAULT_PROFILE_IDS,
   RESERVED_PROFILE_IDS,
   type ProfileCandidate,
@@ -72,6 +75,42 @@ export {
 export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
 export { createIndex, search, stem, terms, words, synonyms, type RankDoc, type RankIndex, type RankResult } from './core/controller/ranking.ts'
 export { estimateTokens, formatTokens, CHARS_PER_TOKEN } from './core/controller/tokens.ts'
+
+// --- editing JSON text in place (also with comments), and the tools of a connector a profile turns off
+export {
+  jsonSpans,
+  nodeAt,
+  withoutChild,
+  textChange,
+  undoTextChange,
+  plainJson,
+  parseJsonc,
+  memberText,
+  setMember,
+  removeMember,
+  removeItem,
+  type JsonNode,
+  type TextChange,
+  type SetMemberOptions,
+} from './core/controller/json-edit.ts'
+export {
+  applyEdit,
+  undoEdit,
+  ruleName,
+  denyRule,
+  isAmbiguousConnector,
+  NEW_SETTINGS,
+  settingsShape,
+  denyRules,
+  addDeny,
+  removeDeny,
+  setEnabledTools,
+  restoreEnabledTools,
+  codexToolLists,
+  toolLists,
+  type TextEdit,
+  type EnabledToolsEdit,
+} from './core/controller/tool-filter-text.ts'
 
 // --- Claude Code hooks and permissions, secrets in configuration text and the security report (the pure parts)
 export {

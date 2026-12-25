@@ -121,6 +121,12 @@ export interface ContextItem {
   hasHooks?: boolean
   /** MCP: tool names, when measured. */
   tools?: string[]
+  /** MCP, when measured: the names of the tools that are on (a filter of the AI's own files may turn some off). */
+  enabledTools?: string[]
+  /** MCP, when measured: what each tool costs in every conversation while it is on. */
+  costPerTool?: Record<string, number>
+  /** MCP, when measured: only the tool names enter the context (Claude Code's tool search). */
+  namesOnly?: boolean
   /** MCP of a project's .mcp.json that Claude Code has not approved yet: it does not load and is not offered. */
   pendingApproval?: boolean
   /** The item's id in a catalog, when recognized. */
@@ -200,8 +206,8 @@ export interface Profile {
   include: string[]
   exclude: string[]
   /**
-   * Connector name to the tools the profile keeps on, with the names the connector announces. Read and kept; this
-   * controller does not filter a connector's tools by it.
+   * Connector (its name or id) to the tools the profile keeps on, with the names the connector announces. The connector
+   * belongs to the profile (`exclude` wins), and applying it turns the other tools off in the AIs that can do it.
    */
   tools?: Record<string, string[]>
 }

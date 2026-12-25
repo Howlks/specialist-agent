@@ -11,9 +11,11 @@ src/
 ├── browser.ts             the pure part of the API, for a browser (specialist-context/browser)
 ├── core/
 │   ├── controller/        pure rules (run anywhere): ranking, profiles, sharing and preview, the project manifest,
-│   │                      tokens, TOML, front matter, YAML, router, hook, JSON edits in place, secrets masking,
+│   │                      tokens, TOML, front matter, YAML, router, hook, JSON edits in place, the text of the
+│   │                      tool filters, secrets masking,
 │   │                      Claude Code hooks and permissions, the security report
 │   ├── node/controller/   everything that touches the disk: the AI adapters, the library, measuring, the controller,
+│   │                      tool-filters.ts (the tools of a connector a profile turns off),
 │   │                      backup.ts (export and import for the manager's backup), and store-format.ts, the format
 │   │                      of the files shared with the manager
 │   ├── types.ts           minimal catalog (optional) and system types
@@ -38,6 +40,7 @@ scripts/build.mjs          builds dist
 - The terminal (`cli/commands`) and the MCP server (`cli/mcp`) only call the controller. Neither has rules of its own.
 - Automatic mode keeps its state in `~/.specialist-agent/controller.json` (`node/controller/auto.ts`); the controller decides and applies (`applyAuto`), and the hook and `activate_profile` only call it.
 - The files in `~/.specialist-agent` are shared with the manager's controller. Their names and keys are English, the same words as the type fields; `store-format.ts` is the only place that reads and writes them, and a file without `version` reads as empty.
+- A profile's `tools` is applied by `node/controller/tool-filters.ts` over the pure text edits of `controller/tool-filter-text.ts`; the way back is `~/.specialist-agent/tool-filters.json`, also shared with the manager.
 - Claude Code hooks and permission rules are read in `node/controller/hooks-and-permissions.ts` (settings files, plugins, skill and subagent front matter) and shaped by `controller/hooks-and-permissions.ts` (pure); one entry is stashed in `~/.specialist-agent/saved-settings.json` and restored from it. The security report is built and formatted in `controller/security-report.ts` (pure) from what the controller reads (`securityReport`); the manager's `report` command writes it.
 - The project manifest (`specialist.json`) is read, checked and compared in `controller/project-manifest.ts` (pure); `node/controller/project.ts` finds the item folders and reads their git commit from the files; the manager's `project` command calls them.
 - The MCP server speaks JSON-RPC over stdin and stdout, with no SDK. The client's AI comes from the `clientInfo.name` of `initialize`.

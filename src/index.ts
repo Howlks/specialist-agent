@@ -16,6 +16,7 @@ export {
   type Recommendation,
   type Change,
   type ChangeResult,
+  type ConnectorTools,
   type AutoResult,
   type Match,
   type StoreOptions,
@@ -157,6 +158,8 @@ export {
   profileScore,
   isProfileId,
   cleanTools,
+  toolsFor,
+  pinMatch,
   DEFAULT_PROFILE_IDS,
   RESERVED_PROFILE_IDS,
   AUTO_MIN_SCORE,
@@ -268,6 +271,55 @@ export { parseFrontmatter, asText, firstLine, type Frontmatter, type Frontmatter
 export { parseToml, setKey, appendTable, removeTable, tableByPath, keyDefined, keyParts, tomlKey, tomlValue, type TomlTable, type TomlInput } from './core/controller/toml.ts'
 export { serverDescription, commandDescription, descriptionWithoutSecrets, originOf, splitCommand } from './core/controller/mcp-description.ts'
 export { createCatalogLinker, mcpName, type CatalogLinker, type CatalogTag } from './core/controller/catalog-link.ts'
+
+// --- editing JSON text in place (also with comments), and the tools of a connector a profile turns off
+export {
+  jsonSpans,
+  nodeAt,
+  withoutChild,
+  textChange,
+  undoTextChange,
+  plainJson,
+  parseJsonc,
+  memberText,
+  setMember,
+  removeMember,
+  removeItem,
+  type JsonNode,
+  type TextChange,
+  type SetMemberOptions,
+} from './core/controller/json-edit.ts'
+export {
+  applyEdit,
+  undoEdit,
+  ruleName,
+  denyRule,
+  isAmbiguousConnector,
+  NEW_SETTINGS,
+  settingsShape,
+  denyRules,
+  addDeny,
+  removeDeny,
+  setEnabledTools,
+  restoreEnabledTools,
+  codexToolLists,
+  toolLists,
+  type TextEdit,
+  type EnabledToolsEdit,
+} from './core/controller/tool-filter-text.ts'
+export {
+  createToolFilters,
+  TOOL_FILTERS_FILE,
+  type ToolFilters,
+  type ToolFiltersContext,
+  type ToolFilterChange,
+  type FilteredConnector,
+  type WholeConnector,
+  type WholeReason,
+  type WantedFilter,
+  type FilterState,
+} from './core/node/controller/tool-filters.ts'
+export { toolFiltersFromDisk, toolFiltersToDisk, toolFilterFromDisk, toolFilterToDisk, TOOL_FILTERS_VERSION, type ToolFilter, type ToolFilterEntry } from './core/node/controller/store-format.ts'
 
 // --- Claude Code hooks and permissions, secrets in configuration text and the security report
 export {

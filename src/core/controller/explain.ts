@@ -7,11 +7,11 @@ import type { ContextItem, Lever } from './types.ts'
 const leverTarget = (l: Lever): string => (l.mode === 'file' ? l.path : l.file)
 
 /**
- * The files and folders a profile change touches: the lever path or file of each item it enables and then of each it
+ * The files and folders a profile change touches: the file of its tool filter, the lever path or file of each item it enables and then of each it
  * stores (when the item has a lever), each once, and then the library folder.
  */
-export function filesThatChange(change: { enable: readonly ContextItem[]; store: readonly ContextItem[] }, libraryFolder: string): string[] {
-  const out: string[] = []
+export function filesThatChange(change: { enable: readonly ContextItem[]; store: readonly ContextItem[]; toolFilters?: { file: string | null } }, libraryFolder: string): string[] {
+  const out: string[] = change.toolFilters?.file ? [change.toolFilters.file] : []
   for (const i of [...change.enable, ...change.store]) {
     const target = i.lever ? leverTarget(i.lever) : ''
     if (target && !out.includes(target)) out.push(target)

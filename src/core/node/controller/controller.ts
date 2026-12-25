@@ -6,7 +6,7 @@ import { currentOS } from '../../hardware.ts'
 import type { Catalog, OS } from '../../types.ts'
 import { createCatalogLinker } from '../../controller/catalog-link.ts'
 import { parseFrontmatter } from '../../controller/frontmatter.ts'
-import { DEFAULT_PROFILE_IDS, RESERVED_PROFILE_IDS, cleanTools, confidentProfile, defaultProfiles, findProfile, isProfileId, matches, mergeProfiles, suggestProfile } from '../../controller/profiles.ts'
+import { DEFAULT_PROFILE_IDS, RESERVED_PROFILE_IDS, cleanTools, confidentProfile, defaultProfiles, findProfile, isProfileId, matches, mergeProfiles, pinMatch, suggestProfile } from '../../controller/profiles.ts'
 import { type EnabledSecurity, enabledSecurity, filesThatChange } from '../../controller/explain.ts'
 import { createIndex, search } from '../../controller/ranking.ts'
 import { SERVER_ARGS, SERVER_NAME } from '../../controller/router.ts'
@@ -21,6 +21,7 @@ import { createCursorAdapter, cursorPaths } from './cursor.ts'
 import { TABLE_AIS, createTableAdapter } from './table-adapter.ts'
 import { MEASUREMENTS_FILE, type MeasureResult, type MeasureTarget, measureAll, readMeasurements } from './measure.ts'
 import { profilesConfigFromDisk, withBudget, withPinned, withProfile, withoutProfile } from './store-format.ts'
+import { type ToolFilterChange, type WantedFilter, createToolFilters } from './tool-filters.ts'
 import { createBackup } from './backup.ts'
 import { installedFolder, withFolderCommits } from './project.ts'
 import { type InstalledState, type ProjectManifest, diffProjectManifest, projectEntriesFromItems } from '../../controller/project-manifest.ts'
@@ -102,6 +103,15 @@ export interface ChangeResult extends Change {
   /** MCP servers, plugins or agents changed: they only count in a new session. */
   restartNeeded: boolean
   simulated: boolean
+  /** The tools of the connectors: only when the profile names some (`Profile.tools`), or a profile that did leaves. */
+  toolFilters?: ToolFilterChange
+}
+
+/** A connector's tools in one AI (`context --tools`). `tools` is missing when the connector was never measured. */
+export interface ConnectorTools {
+  ai: Ai
+  item: ContextItem
+  tools?: { name: string; tokens: number; on: boolean }[]
 }
 
 /** What automatic mode did with a profile. Only `applied: true` changed the disk. */
@@ -192,6 +202,7 @@ export function createController(op: ControllerOptions = {}) {
   const now = op.now || (() => new Date())
   const lib = createLibrary({ root, now })
   const measurementsFile = join(root, MEASUREMENTS_FILE)
+  const filters = createToolFilters({ root, environment, lib, now })
   const profilesFile = join(root, PROFILES_FILE)
   const link = createCatalogLinker(op.catalog)
 
@@ -238,7 +249,8 @@ export function createController(op: ControllerOptions = {}) {
 
   /** Everything the AI loads, plus what is stored in the library. */
   function items(ai: Ai): ContextItem[] {
-    const inv = adapters[ai].inventory(readMeasurements(measurementsFile)).map(tag)
+    const measurements = readMeasurements(measurementsFile)
+    const inv = filters.weigh(ai, adapters[ai], adapters[ai].inventory(measurements), measurements).map(tag)
     const stored = lib.read().stored.filter((g) => g.ai === ai)
     // toml and flag: the item stays in the file, turned off. file and json: it exists only in the library.
     const inPlace = new Map(stored.filter((g) => g.lever.mode === 'toml' || g.lever.mode === 'flag').map((g) => [g.id, g]))
@@ -294,15 +306,7 @@ export function createController(op: ControllerOptions = {}) {
     return out.sort((a, b) => b.savings - a.savings)
   }
 
-  /** A pinned entry points to the item like a target does: the whole id, the name or the end of the id; for a plugin, also its name before the @. */
-  const pinMatches = (i: ContextItem, pin: string) => {
-    const a = String(pin).trim().toLowerCase()
-    if (!a) return false
-    const id = i.id.toLowerCase()
-    const name = i.name.toLowerCase()
-    return id === a || name === a || id.endsWith(':' + a) || (i.kind === 'plugin' && name.split('@')[0] === a)
-  }
-  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => (i.kind === 'plugin' && !!i.hasHooks) || [...pinned].some((p) => pinMatches(i, p))
+  const isPinned = (i: ContextItem, pinned: ReadonlySet<string>) => (i.kind === 'plugin' && !!i.hasHooks) || pinMatch(pinned)(i)
   const partsAsItems = (i: ContextItem) => (i.parts || []).map((p) => ({ id: p.id, name: p.name, description: p.description, tags: i.tags }))
 
   function profilePlan(name: string | Profile, ai: Ai): Change & { profile: Profile } {
@@ -408,6 +412,60 @@ export function createController(op: ControllerOptions = {}) {
     }
   }
 
+  /**
+   * What a change does to the tools of the connectors, worked out before anything moves; null when the profile names no
+   * tools and no filter is on. `result` gives the change with it, over what was really done: the filters written, and
+   * the savings as what the inventory counts before minus after.
+   */
+  function toolPlan(m: Change, p: Profile | null) {
+    const { ai } = m
+    if (!p?.tools && !filters.current(ai)) return null
+    const all = items(ai)
+    const from = filters.reader(ai, adapters[ai], readMeasurements(measurementsFile), lib.read().stored.filter((g) => g.ai === ai), all)
+    const onAfter = (r: Change) => {
+      const on = new Set(r.enable.map((i) => i.id))
+      const off = new Set(r.store.map((i) => i.id))
+      return (i: ContextItem) => on.has(i.id) || (i.enabled && !i.inLibrary && !off.has(i.id))
+    }
+    const { change, wanted } = filters.plan({ ai, profile: p, items: all, isOn: onAfter(m), isPinned: pinMatch(profilesConfig().pinned), from })
+    const result = (r: ChangeResult, written: readonly WantedFilter[], file = change.file): ChangeResult => {
+      const isOn = onAfter(r)
+      const keep = new Map(written.map((w) => [w.item.id, w.enabled]))
+      const others = r.store.filter((i) => i.kind !== 'mcp').reduce((s, i) => s + i.tokens, 0) - r.enable.filter((i) => i.kind !== 'mcp').reduce((s, i) => s + costOf(i), 0)
+      const connectors = all.filter((i) => i.kind === 'mcp').reduce((s, i) => s + (i.enabled && !i.inLibrary ? i.tokens : 0) - (isOn(i) ? from.after(i, keep.get(i.id)) : 0), 0)
+      const filtered = change.filtered.filter((x) => keep.has(x.id))
+      return { ...r, savings: others + connectors, restartNeeded: r.restartNeeded || filtered.length > 0 || change.released.length > 0, toolFilters: { ...change, filtered, file } }
+    }
+    return { wanted, result }
+  }
+
+  /**
+   * Runs a change with the tool filters around it: the last filter leaves first (a file that cannot be read stops here,
+   * with nothing changed), then the items move, then the new filter is written. If `run` stops, the last filter comes
+   * back; a filter that cannot be written is an error of the result, and the rest of the change stays.
+   */
+  function withToolFilters(ai: Ai, tools: ReturnType<typeof toolPlan>, simulate: boolean, run: () => ChangeResult): ChangeResult {
+    if (!tools) return run()
+    if (simulate) return tools.result(run(), tools.wanted)
+    const last = filters.state(ai)
+    filters.release(ai)
+    let done: ChangeResult
+    try {
+      done = run()
+    } catch (e) {
+      filters.reapply(ai, last)
+      throw e
+    }
+    const failed = new Set(done.errors.map((e) => e.id))
+    const wanted = tools.wanted.filter((w) => !failed.has(w.item.id))
+    try {
+      filters.write(ai, wanted)
+      return tools.result(done, wanted)
+    } catch (e) {
+      return tools.result({ ...done, errors: [...done.errors, { id: `${ai}:mcp`, error: errorText(e) }] }, [], null)
+    }
+  }
+
   function applyProfile(name: string | Profile, ai: Ai, { simulate = false }: { simulate?: boolean } = {}): ChangeResult {
     return lib.operation(() => applyProfileNow(name, ai, simulate))
   }
@@ -420,19 +478,24 @@ export function createController(op: ControllerOptions = {}) {
     if (RESERVED_PROFILE_IDS.includes(p.id)) throw USER_ERROR(t().err.reservedProfileId(p.id))
     const known = profiles().find((x) => x.id === p.id)
     const lists = (x: Profile) => JSON.stringify([x.keywords, x.categories, x.catalogItems, x.include, x.exclude])
-    if (known && lists(known) !== lists(p)) throw USER_ERROR(t().err.profileExists(p.id))
+    // Without `tools`, an object received from elsewhere says nothing about them.
+    const tools = (x: Profile) => JSON.stringify(Object.entries(cleanTools(x.tools) ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))
+    if (known && (lists(known) !== lists(p) || (p.tools !== undefined && tools(known) !== tools(p)))) throw USER_ERROR(t().err.profileExists(p.id))
   }
 
   function applyProfileNow(name: string | Profile, ai: Ai, simulate: boolean): ChangeResult {
     if (!simulate) lib.check()
     const plan = profilePlan(name, ai)
     if (!simulate && typeof name !== 'string') checkUnsavedId(plan.profile)
-    if (!simulate) {
-      const current = lib.read().profiles[ai]
-      const before = current ? current.before : lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id)
-      lib.setProfile(ai, { active: plan.profile.id, before, at: now().toISOString() })
-    }
-    return execute(plan, { simulate, profile: plan.profile.id })
+    return withToolFilters(ai, toolPlan(plan, plan.profile), simulate, () => {
+      if (!simulate) {
+        const current = lib.read().profiles[ai]
+        const before = current ? current.before : lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id)
+        lib.setProfile(ai, { active: plan.profile.id, before, at: now().toISOString() })
+      }
+      // Read again: with the last filter out, a connector that is stored notes what all of its tools cost.
+      return execute(simulate ? plan : profilePlan(name, ai), { simulate, profile: plan.profile.id })
+    })
   }
 
   const autoState = (): AutoState => readAutoState(root)
@@ -490,7 +553,9 @@ export function createController(op: ControllerOptions = {}) {
     const storedBefore = new Set(lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id))
     let error = ''
     let done: ChangeResult | null = null
+    let filterBefore: ReturnType<typeof filters.state> = null
     try {
+      filterBefore = filters.state(ai)
       done = applyProfileNow(p.id, ai, false)
       if (done.errors.length) error = done.errors.map((e) => `${e.id}: ${e.error}`).join('; ')
     } catch (e) {
@@ -501,7 +566,7 @@ export function createController(op: ControllerOptions = {}) {
     const turnedOff = !current.enabled
     if (!error && done && !turnedOff) return { applied: true, result: done }
     try {
-      undoNow(ai, storedBefore, stateBefore)
+      undoAll([() => filters.release(ai), () => undoNow(ai, storedBefore, stateBefore), () => filters.reapply(ai, filterBefore)])
     } catch (e) {
       error += ` (${t().err.couldNotUndo(errorText(e))})`
     }
@@ -513,6 +578,19 @@ export function createController(op: ControllerOptions = {}) {
       // no way to note the failure: the profile was already undone
     }
     return { applied: false, reason: 'failed', error }
+  }
+
+  /** Runs every step, also after one that failed, and then throws the first error. */
+  function undoAll(steps: readonly (() => void)[]): void {
+    const failures: unknown[] = []
+    for (const step of steps) {
+      try {
+        step()
+      } catch (e) {
+        failures.push(e)
+      }
+    }
+    if (failures.length) throw failures[0]
   }
 
   /** Goes back to what was stored and to the profile state before a switch that failed. */
@@ -536,17 +614,27 @@ export function createController(op: ControllerOptions = {}) {
   function restoreNow(ai: Ai, simulate: boolean): ChangeResult | null {
     if (!simulate) lib.check()
     const state = lib.read().profiles[ai]
-    if (!state) return null
-    const before = new Set(state.before)
     const m: Change = { ai, enable: [], store: [], pinned: [] }
-    for (const i of items(ai)) {
-      // A repeated item stored by hand is noted with its suffix (x#2): either form counts.
-      const was = before.has(i.id) || before.has(baseId(i.id))
-      if (i.inLibrary && !was) m.enable.push(i)
-      else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
+    if (!state) {
+      // No profile, but its tool filter is still there (another program took the profile out): only the filter leaves.
+      const tools = toolPlan(m, null)
+      return tools && withToolFilters(ai, tools, simulate, () => ({ ...m, errors: [], router: [], savings: 0, restartNeeded: false, simulated: simulate }))
     }
-    if (!simulate) lib.setProfile(ai, null)
-    return execute(m, { simulate })
+    const before = new Set(state.before)
+    const change = (): Change => {
+      const m: Change = { ai, enable: [], store: [], pinned: [] }
+      for (const i of items(ai)) {
+        // A repeated item stored by hand is noted with its suffix (x#2): either form counts.
+        const was = before.has(i.id) || before.has(baseId(i.id))
+        if (i.inLibrary && !was) m.enable.push(i)
+        else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
+      }
+      return m
+    }
+    return withToolFilters(ai, toolPlan(change(), null), simulate, () => {
+      if (!simulate) lib.setProfile(ai, null)
+      return execute(change(), { simulate })
+    })
   }
 
   /** The items a target (whole id, name or end of the id) points to. */
@@ -564,6 +652,17 @@ export function createController(op: ControllerOptions = {}) {
       if (found.length === 1) return found[0]!
       throw found.length ? AMBIGUOUS(target, found) : NOT_FOUND(target)
     })
+  }
+
+  /** The tools of the connector a name points to (the whole id, the name or the end of the id) in each AI that has it. Reads only. */
+  function connectorTools(name: string, ais: readonly Ai[] = present()): ConnectorTools[] {
+    const found = ais.flatMap((ai) => {
+      const hits = candidates(name, items(ai).filter((i) => i.kind === 'mcp'))
+      if (hits.length > 1) throw AMBIGUOUS(name, hits)
+      return hits.map((item): ConnectorTools => ({ ai, item, ...(item.costPerTool ? { tools: Object.entries(item.costPerTool).map(([tool, tokens]) => ({ name: tool, tokens, on: !!item.enabledTools?.includes(tool) })) } : {}) }))
+    })
+    if (!found.length) throw NOT_FOUND(name)
+    return found
   }
 
   const aisOf = (ai?: Ai | 'all') => (!ai || ai === 'all' ? present() : [ai])
@@ -978,6 +1077,8 @@ export function createController(op: ControllerOptions = {}) {
     profilesConfig,
     items,
     context,
+    /** A connector's tools with what each one costs and whether it is on, in each AI that has it. Reads only. */
+    connectorTools,
     recommendations,
     profilePlan,
     applyProfile,
@@ -1006,7 +1107,7 @@ export function createController(op: ControllerOptions = {}) {
     /** The pin targets that point to no item of any present AI (they still go on the list: the item may come later). */
     unmatchedPins: (ids: readonly string[]): string[] => {
       const all = present().flatMap((ai) => items(ai))
-      return ids.filter((p) => !all.some((i) => pinMatches(i, p)))
+      return ids.filter((p) => !all.some(pinMatch([p])))
     },
     measure,
     register,

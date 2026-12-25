@@ -356,7 +356,25 @@ export function removeMember(text: string, path: readonly string[]): string {
   }
 }
 
-function withoutMember(text: string, plain: string, parent: JsonObject, index: number): string {
+/**
+ * The text without item `index` of the array at `path`, the same way: the item, its comma and, when nothing else is left
+ * on its lines, the lines. Comments around it stay. An array or an item that is not there leaves the text the same.
+ */
+export function removeItem(text: string, path: readonly string[], index: number): string {
+  const plain = plainJson(text)
+  const list = nodeAt(jsonSpans(plain), path)
+  if (list?.kind !== 'array' || !list.items[index]) return text
+  return withoutMember(text, plain, { start: list.start, end: list.end, members: list.items.map((node) => ({ start: node.start, node })) }, index)
+}
+
+/** An object, or an array read as one: each child with where it starts (its key, or itself) and its value. */
+interface Children {
+  start: number
+  end: number
+  members: readonly { start: number; node: JsonNode }[]
+}
+
+function withoutMember(text: string, plain: string, parent: Children, index: number): string {
   const { members } = parent
   const { start, node } = members[index]!
   const limit = members[index + 1]?.start ?? parent.end - 1
@@ -380,7 +398,7 @@ function withoutMember(text: string, plain: string, parent: JsonObject, index: n
   let out = text
   for (const c of cuts) out = out.slice(0, c.from) + out.slice(c.to)
   if (members.length > 1) return out
-  // The only member went: {} again, unless a comment is left inside. A padded { "a": 1 } keeps one space.
+  // The only one went: {} or [] again, unless a comment is left inside. A padded { "a": 1 } keeps one space.
   const removed = cuts.reduce((n, c) => n + c.to - c.from, 0)
   const inner = out.slice(parent.start + 1, parent.end - 1 - removed)
   if (inner.trim()) return out

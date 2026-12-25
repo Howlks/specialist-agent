@@ -132,6 +132,8 @@ export interface Adapter {
   serverLever?(name: string): Lever
   /** A server in this AI's own shape, from the common one (`command` and `args`, or `url`; `type: 'sse'` for the old transport). Without it: as is. */
   serverValue?(config: McpConfig): Record<string, unknown>
+  /** Whether only the tool names of a server with this configuration enter the context (Claude Code's tool search). Without it: never. */
+  namesOnly?(config: McpConfig): boolean
   /**
    * The folders items of that kind live in: the user's, or the open project's. The first one is where a new item goes.
    * Without it, the user's are `skills`, `agents`, `commands` and `rules` of `folder`, and ~/.agents/skills.

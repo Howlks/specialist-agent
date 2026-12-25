@@ -116,6 +116,11 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     })
     readTexts.set(f, null)
   }
+  /** Writes the whole text of a configuration file, with the .sa-bak copy of the operation, only if it still has the text `expected`. */
+  function writeConfigText(f: string, text: string, expected: string | null): void {
+    readTexts.set(f, expected)
+    writeCfg(f, text)
+  }
   /** Writes `value` at the key of a JSON file read with `readConfig`; everything else in it stays byte for byte. */
   function writeKey(f: string, key: readonly string[], value: unknown, options?: SetMemberOptions): void {
     const text = readTexts.get(f) ?? null
@@ -632,6 +637,14 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     /** Adds key orders the manifest does not have yet. */
     addOrders: (orders: Record<string, string[]>) => operation(() => addOrders(orders)),
     operation,
+    /** Writes a configuration file of an AI inside the operation (one .sa-bak copy), only over the text `expected`. */
+    writeConfigText: (file: string, text: string, expected: string | null) => operation(() => writeConfigText(file, text, expected)),
+    /** Deletes a configuration file the controller created, only if it still has the text `expected`. */
+    removeConfig: (file: string, expected: string) =>
+      operation(() => {
+        readTexts.set(file, expected)
+        removeCfg(file)
+      }),
     store: (item: ContextItem) => operation(() => store(item)),
     unstore: (g: StoredItem) => operation(() => unstore(g)),
     create: (c: CreatedEntry) => operation(() => create(c)),
