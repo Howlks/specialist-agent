@@ -20,6 +20,7 @@ export {
   type AutoResult,
   type Match,
   type StoreOptions,
+  type ApprovedOptions,
   type MeasureRunOptions,
   type SaveProfileOptions,
   type ProfileExplanation,
@@ -44,6 +45,7 @@ export {
   type StoredItem,
   type CreatedEntry,
   type ProfileState,
+  type StoredBefore,
   type Manifest,
   type Profile,
   type ProfilesConfig,
@@ -81,7 +83,7 @@ export { createCodexAdapter, codexPaths } from './core/node/controller/codex.ts'
 export { TABLE_AIS, createTableAdapter, sharedSkillsOwner, triggerCost, type TableAi } from './core/node/controller/table-adapter.ts'
 
 // --- the library and the shared home-folder format
-export { createLibrary, writeJsonLike, LIBRARY_FOLDER, MANIFEST_FILE, type Library, type ManifestState } from './core/node/controller/library.ts'
+export { createLibrary, storedRef, writeJsonLike, LIBRARY_FOLDER, MANIFEST_FILE, type Library, type ManifestState } from './core/node/controller/library.ts'
 export {
   createBackup,
   type BackupContext,

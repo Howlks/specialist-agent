@@ -122,10 +122,11 @@ function createdToDisk(c: CreatedEntry): Obj {
 
 function profileStateFromDisk(e: unknown): ProfileState | null {
   if (!isObj(e) || typeof e.active !== 'string') return null
-  return { active: e.active, before: strings(e.before), at: String(e.at ?? '') }
+  const stored = Array.isArray(e.stored) ? e.stored.filter((x): x is Obj => isObj(x) && typeof x.ref === 'string' && validLever(x.lever)).map((x) => ({ ref: String(x.ref), lever: leverFromDisk(x.lever) })) : undefined
+  return { active: e.active, before: strings(e.before), ...optional('stored', stored), at: String(e.at ?? '') }
 }
 
-const profileStateToDisk = (e: ProfileState): Obj => ({ active: e.active, before: e.before, at: e.at })
+const profileStateToDisk = (e: ProfileState): Obj => ({ active: e.active, before: e.before, ...optional('stored', e.stored?.map((x) => ({ ref: x.ref, lever: leverToDisk(x.lever) }))), at: e.at })
 
 /** The manifest version this code reads and writes. */
 export const MANIFEST_VERSION = 1

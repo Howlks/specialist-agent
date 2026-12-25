@@ -38,7 +38,7 @@ import { type Adapter, type Environment, type McpConfig, type Measurements, meas
 import { claudePaths } from './claude.ts'
 import { codexPaths } from './codex.ts'
 import { FileError, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, removeFile, writeJson } from './files.ts'
-import type { Library } from './library.ts'
+import { type Library, storedRef } from './library.ts'
 import { type ToolFilter, type ToolFilterEntry, toolFilterFromDisk, toolFilterToDisk, toolFiltersFromDisk, toolFiltersToDisk } from './store-format.ts'
 import { createTableAdapter } from './table-adapter.ts'
 import { transaction } from './transaction.ts'
@@ -267,7 +267,7 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
   function reader(ai: Ai, adapter: Adapter, measurements: Measurements, stored: readonly StoredItem[], items: readonly ContextItem[]) {
     const find = registrations(adapter)
     const user = textWithout(ai)
-    const storedOf = (i: ContextItem) => stored.find((x) => (x.id === i.id || x.id === i.id.replace(/#\d+$/, '')) && x.lever.mode === 'json')
+    const storedOf = (i: ContextItem) => (i.storedRef ? stored.find((x) => storedRef(x) === i.storedRef && x.lever.mode === 'json') : undefined)
     const readNow = (i: ContextItem) => {
       const server = find(i)
       const copy = server ? null : (storedOf(i)?.storedPath ?? null)
