@@ -25,6 +25,7 @@ import { claudePaths, claudePluginRecords } from './claude.ts'
 import { FileError, listFiles, listFolders, readConfigJson, readTextStrict, writeConfig, writeText } from './files.ts'
 import { jsonLike } from './library.ts'
 import { type StashedSetting, type SettingsStash, SETTINGS_STASH_VERSION, settingsStashFromDisk, settingsStashToDisk } from './store-format.ts'
+import { transaction } from './transaction.ts'
 
 /** The stash of hooks and permission rules taken out of their files, inside ~/.specialist-agent. Shared with the manager. */
 export const SETTINGS_STASH_FILE = 'saved-settings.json'
@@ -224,9 +225,14 @@ const memberIndex = (n: JsonNode, key: string) => (n.kind === 'object' ? n.membe
 
 /**
  * Takes one user, project or local hook handler or permission rule out of its settings file (see the controller doc,
- * "Hooks and permissions"). The note goes to the stash first; the file is written only if it still has the text read.
+ * "Hooks and permissions"). The note goes to the stash first; the file is written only if it still has the text read. If
+ * one of the two cannot be written, both stay as they were.
  */
 export function stashSetting(env: Environment, stashFile: string, id: string, op: HooksReadOptions & { now?: () => Date } = {}): SettingResult {
+  return transaction(() => stashNow(env, stashFile, id, op))
+}
+
+function stashNow(env: Environment, stashFile: string, id: string, op: HooksReadOptions & { now?: () => Date }): SettingResult {
   const all = readHooksAndPermissions(env, op)
   const entry: HookEntry | PermissionRule | undefined = [...all.hooks, ...all.permissions].find((e) => e.id === id)
   if (!entry) {
@@ -292,17 +298,7 @@ export function stashSetting(env: Environment, stashFile: string, id: string, op
   }
   const stash = readStash(stashFile)
   writeStash(stashFile, { ...stash, stashed: [...stash.stashed, note] })
-  try {
-    writeConfig(file, after, backupsFor(entry.source, file), { expected: before })
-  } catch (e) {
-    try {
-      const now = readStash(stashFile)
-      writeStash(stashFile, { ...now, stashed: now.stashed.filter((s) => s !== note && !(s.id === note.id && s.at === note.at && s.afterHash === note.afterHash)) })
-    } catch {
-      // The note stays: restoring it finds the file without the change and puts the entry back only if it is missing.
-    }
-    throw e
-  }
+  writeConfig(file, after, backupsFor(entry.source, file), { expected: before })
   return { id, kind, file }
 }
 
@@ -343,9 +339,13 @@ function putBack(data: Obj, note: StashedSetting): boolean {
 /**
  * Puts a stashed entry back. The file still as the stash left it gets its old text back, byte for byte; otherwise the
  * entry goes back to its place and the file keeps its layout. A missing or unreadable file stops, and the entry stays
- * stashed. The note goes after the write.
+ * stashed. The note goes after the write; if it cannot go, the file goes back too.
  */
 export function restoreSetting(stashFile: string, id: string): SettingResult {
+  return transaction(() => restoreNow(stashFile, id))
+}
+
+function restoreNow(stashFile: string, id: string): SettingResult {
   const stash = readStash(stashFile)
   const note = [...stash.stashed].reverse().find((s) => s.id === id)
   if (!note) throw new FileError(ERR().settingNotStashed(id))

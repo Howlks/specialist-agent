@@ -6,6 +6,7 @@ import { AUTO_COOLDOWN_MIN } from '../../controller/hook.ts'
 import { readJson, writeJson } from './files.ts'
 import { remove } from './remove.ts'
 import { type AutoState, autoStateFromDisk, autoStateToDisk } from './store-format.ts'
+import { apart } from './transaction.ts'
 
 export type { AutoState }
 
@@ -18,9 +19,9 @@ export function readAutoState(root: string): AutoState {
   return autoStateFromDisk(readJson<unknown>(join(root, AUTO_FILE), null))
 }
 
-/** Writes safely (temporary file and rename). Turning it off drops the cooldown: turning it on again starts from zero. */
+/** Writes safely (temporary file and rename). Turning it off drops the cooldown: turning it on again starts from zero. A switch that is undone does not take it back: the person's choice stays. */
 export function writeAutoState(root: string, state: AutoState): void {
-  writeJson(join(root, AUTO_FILE), autoStateToDisk(state))
+  apart(() => writeJson(join(root, AUTO_FILE), autoStateToDisk(state)))
 }
 
 const isDate = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v))

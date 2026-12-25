@@ -37,11 +37,11 @@ import { t } from '../../texts.ts'
 import { type Adapter, type Environment, type McpConfig, type Measurements, measurementKey } from './adapter.ts'
 import { claudePaths } from './claude.ts'
 import { codexPaths } from './codex.ts'
-import { FileError, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, writeJson } from './files.ts'
+import { FileError, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, removeFile, writeJson } from './files.ts'
 import type { Library } from './library.ts'
-import { remove } from './remove.ts'
 import { type ToolFilter, type ToolFilterEntry, toolFilterFromDisk, toolFilterToDisk, toolFiltersFromDisk, toolFiltersToDisk } from './store-format.ts'
 import { createTableAdapter } from './table-adapter.ts'
+import { transaction } from './transaction.ts'
 
 /** The note of what the profile's filters added, inside the controller's home folder. Shared with the manager. */
 export const TOOL_FILTERS_FILE = 'tool-filters.json'
@@ -168,7 +168,7 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     const { [ai]: _, ...others } = notes()
     const all = f ? { ...others, [ai]: toolFilterToDisk(f) } : others
     if (Object.keys(all).length) writeJson(stateFile, toolFiltersToDisk(all))
-    else remove(stateFile)
+    else removeFile(stateFile)
   }
 
   /** What the last profile filtered in this AI, or null. */
@@ -399,15 +399,10 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     note(ai, connectors.length ? { ...f, edits: [], before: '', after: '', connectors } : null)
   }
 
-  /** The note first, then the file: the note leaves if the file cannot be written. */
+  /** The note first, then the file: a program that stops in between leaves a note of what is not there, never the opposite. */
   function writeBoth(ai: Ai, f: ToolFilter, text: string | null, out: string | null): void {
     note(ai, f)
-    try {
-      if (out !== null && out !== text) lib.writeConfigText(f.file, out, text)
-    } catch (e) {
-      note(ai, null)
-      throw e
-    }
+    if (out !== null && out !== text) lib.writeConfigText(f.file, out, text)
   }
 
   /** Puts the entries in the AI's file as it is now. `skip`: a server that is not there any more is left out instead of failing. */
@@ -481,7 +476,9 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     else put(ai, file, s.filter.connectors, { skip: true })
   }
 
-  return { stateFile, fileOf, current, state, weigh, reader, plan, release, releaseStored, write, reapply }
+  /** The AI's file and the note change together or not at all (transaction.ts). */
+  const whole = <A extends unknown[]>(fn: (...a: A) => void) => (...a: A): void => transaction(() => fn(...a))
+  return { stateFile, fileOf, current, state, weigh, reader, plan, release: whole(release), releaseStored: whole(releaseStored), write: whole(write), reapply: whole(reapply) }
 }
 
 export type ToolFilters = ReturnType<typeof createToolFilters>

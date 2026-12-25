@@ -302,7 +302,7 @@ describe('hooks and permissions: stash and restore', { timeout: 30000 }, () => {
     mkdirSync(settings + '.sa-bak')
     expect(() => ctl.stashSetting(id)).toThrow()
     expect(read(settings)).toBe(layout)
-    expect(JSON.parse(read(stash)).stashed).toEqual([])
+    expect(existsSync(stash)).toBe(false)
     expect(ctl.stashedSettings()).toEqual([])
   })
 
