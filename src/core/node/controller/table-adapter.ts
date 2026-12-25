@@ -420,6 +420,7 @@ export function createTableAdapter(ai: TableAi, env: Environment): Adapter {
     },
     serverLever: (name) => lever(row().servers[0]!, name),
     serverValue: (config) => row().write(config),
+    serverConfig: (value) => row().read(value),
     itemFolders(kind: ItemKind, scope: Scope = 'user') {
       const r = row()
       if (scope === 'project') return proj ? ((kind === 'skill' ? r.projectSkills : kind === 'rule' ? r.projectRules : undefined) || []).map((d) => join(proj, d)) : []

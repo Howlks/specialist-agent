@@ -132,6 +132,8 @@ export interface Adapter {
   serverLever?(name: string): Lever
   /** A server in this AI's own shape, from the common one (`command` and `args`, or `url`; `type: 'sse'` for the old transport). Without it: as is. */
   serverValue?(config: McpConfig): Record<string, unknown>
+  /** The common shape of a server written in this AI's own (the way back of `serverValue`). Without it: as is. */
+  serverConfig?(value: Record<string, unknown>): McpConfig
   /** Whether only the tool names of a server with this configuration enter the context (Claude Code's tool search). Without it: never. */
   namesOnly?(config: McpConfig): boolean
   /**

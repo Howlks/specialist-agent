@@ -321,9 +321,9 @@ export interface ToolFilterEntry {
   connector: string
   enabled: string[]
   total: number
-  /** Claude Code: the rules the profile added. */
+  /** Claude Code and OpenCode: the rules the profile added. */
   rules?: string[]
-  /** Codex: the line written and the one it replaced (null: there was none). */
+  /** The other AIs: the line or value written and the one it replaced (null: there was none). */
   line?: string
   previous?: string | null
 }

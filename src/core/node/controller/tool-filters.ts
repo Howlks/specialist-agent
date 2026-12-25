@@ -1,5 +1,6 @@
 // Which tools of a connector stay on. The profile's `tools` says it; Claude Code gets the other tools in
-// `permissions.deny` of the user's settings.json and Codex gets `enabled_tools` in config.toml. The way back is in
+// `permissions.deny` of the user's settings.json, OpenCode in `permission`, and Codex, Antigravity, Gemini CLI and VS Code
+// get the list of the ones that stay, inside the server. The way back is in
 // ~/.specialist-agent/tool-filters.json: the cut that undoes the change byte for byte and, for a file someone changed in
 // the meantime, what was added. The person's own rules never go into it and never change. The file is shared with the
 // manager, like the rest of the folder.
@@ -7,7 +8,30 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { listed, toolsFor } from '../../controller/profiles.ts'
 import { type McpTool, estimateTokens, fullMcpCost, mcpNamesCost, toolCost } from '../../controller/tokens.ts'
-import { NEW_SETTINGS, addDeny, applyEdit, codexToolLists, denyRule, denyRules, isAmbiguousConnector, removeDeny, restoreEnabledTools, setEnabledTools, settingsShape, toolLists, undoEdit } from '../../controller/tool-filter-text.ts'
+import {
+  NEW_SETTINGS,
+  TOOL_LISTS,
+  addDeny,
+  addPermissions,
+  applyEdit,
+  codexToolLists,
+  denyRule,
+  denyRules,
+  isAmbiguousConnector,
+  isListAi,
+  openCodeDenies,
+  openCodeTool,
+  removeDeny,
+  removePermissions,
+  restoreEnabledTools,
+  restoreToolList,
+  setEnabledTools,
+  setToolList,
+  settingsShape,
+  toolLists,
+  undoEdit,
+  type EnabledToolsEdit,
+} from '../../controller/tool-filter-text.ts'
 import { AI_NAME, type Ai, type ContextItem, type Profile, type StoredItem } from '../../controller/types.ts'
 import { t } from '../../texts.ts'
 import { type Adapter, type Environment, type McpConfig, type Measurements, measurementKey } from './adapter.ts'
@@ -17,12 +41,13 @@ import { FileError, readConfigJson, readConfigJsonc, readJson, readText, readTex
 import type { Library } from './library.ts'
 import { remove } from './remove.ts'
 import { type ToolFilter, type ToolFilterEntry, toolFilterFromDisk, toolFilterToDisk, toolFiltersFromDisk, toolFiltersToDisk } from './store-format.ts'
+import { createTableAdapter } from './table-adapter.ts'
 
 /** The note of what the profile's filters added, inside the controller's home folder. Shared with the manager. */
 export const TOOL_FILTERS_FILE = 'tool-filters.json'
 
 /** Why a connector the profile names in `tools` stays whole. */
-export type WholeReason = 'pinned' | 'not-manageable' | 'not-measured' | 'off' | 'no-known-tools' | 'no-filter-in-ai' | 'multiline-value' | 'ambiguous-name'
+export type WholeReason = 'pinned' | 'not-manageable' | 'not-measured' | 'off' | 'no-known-tools' | 'no-filter-in-ai' | 'multiline-value' | 'ambiguous-name' | 'no-filter-in-file' | 'own-permissions'
 
 export interface FilteredConnector {
   id: string
@@ -67,6 +92,8 @@ export interface FilterState {
   left: string | null
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null)
 const sha = (text: string | null) => createHash('sha256').update(text === null ? '\u0000missing' : text).digest('hex')
 
 interface Measured {
@@ -81,7 +108,7 @@ const toolTokens = (connector: string, m: Measured, tool: McpTool) => (m.namesOn
 const costWithout = (connector: string, m: Measured, off: ReadonlySet<string>) => m.whole - m.tools.filter((x) => off.has(x.name)).reduce((n, x) => n + toolTokens(connector, m, x), 0)
 
 /** The text without what the profile added. */
-function withoutFilter(text: string, f: ToolFilter): string {
+function withoutFilter(ai: Ai, text: string, f: ToolFilter): string {
   if (sha(text) === f.after) {
     let out: string | null = text
     for (const e of [...f.edits].reverse()) out = out === null ? null : undoEdit(out, e)
@@ -91,10 +118,15 @@ function withoutFilter(text: string, f: ToolFilter): string {
   if (sha(text) === f.before) return text
   // Someone changed the file after the profile: only what the profile added leaves, and only while it is still there.
   let out = text
-  for (const c of f.connectors) if (c.line !== undefined) out = restoreEnabledTools(out, c.connector, c.line, c.previous ?? null)
+  for (const c of f.connectors) if (c.line !== undefined) out = isListAi(ai) ? restoreToolList(out, c.connector, TOOL_LISTS[ai].allow, c.line, c.previous ?? null) : restoreEnabledTools(out, c.connector, c.line, c.previous ?? null)
   const rules = f.connectors.flatMap((c) => c.rules ?? [])
-  return rules.length ? removeDeny(out, rules, f.created) : out
+  if (!rules.length) return out
+  return ai === 'opencode' ? removePermissions(out, rules, f.created.permissions) : removeDeny(out, rules, f.created)
 }
+
+/** The edit that leaves only those tools on in the server's own entry. */
+const listEdit = (ai: Ai, text: string, connector: string, enabled: readonly string[]): EnabledToolsEdit =>
+  isListAi(ai) ? setToolList(text || '{}', connector, TOOL_LISTS[ai].allow, enabled) : setEnabledTools(text, connector, enabled)
 
 export interface ToolFiltersContext {
   /** The controller's home folder (~/.specialist-agent). */
@@ -108,7 +140,22 @@ export interface ToolFiltersContext {
 export function createToolFilters({ root, environment: env, lib, now = () => new Date() }: ToolFiltersContext) {
   const stateFile = join(root, TOOL_FILTERS_FILE)
   /** The file an AI's filter goes to; null: that AI has no filter here. */
-  const fileOf = (ai: Ai): string | null => (ai === 'claude' ? claudePaths(env).settings : ai === 'codex' ? codexPaths(env).config : null)
+  const fileOf = (ai: Ai): string | null => {
+    if (ai === 'claude') return claudePaths(env).settings
+    if (ai === 'codex') return codexPaths(env).config
+    // The file where a new server of that AI goes. OpenCode reads its .jsonc file last, and that is the one it gives.
+    const lever = isListAi(ai) || ai === 'opencode' ? createTableAdapter(ai, env).serverLever!('') : null
+    return lever?.mode === 'json' ? lever.file : null
+  }
+
+  /** The AI's file as an object; for reading, one with an error counts as empty. */
+  const parsed = (ai: Ai, text: string | null): Record<string, unknown> => {
+    try {
+      return readConfigJsonc(fileOf(ai)!, text)
+    } catch {
+      return {}
+    }
+  }
 
   /** The note on disk. One this version cannot read stops the change: it is the only way back. */
   function notes(): Record<string, unknown> {
@@ -141,7 +188,7 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     const f = current(ai)
     if (!f || text === null) return text
     try {
-      return withoutFilter(text, f)
+      return withoutFilter(ai, text, f)
     } catch {
       return text
     }
@@ -161,15 +208,30 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
 
   /** The tools of a connector that are off by the AI's own files, also the ones written by hand. `user`: the text of the user's file. */
   function offByFiles(ai: Ai, item: Pick<ContextItem, 'name' | 'scope'>, tools: readonly McpTool[], config: McpConfig, user: string | null): Set<string> {
-    const names = (off: (name: string) => boolean | undefined) => new Set(tools.map((x) => x.name).filter(off))
+    const those = (off: (name: string) => boolean | undefined) => new Set(tools.map((x) => x.name).filter(off))
     if (ai === 'claude') {
       const project = env.project ? ['settings.json', 'settings.local.json'].map((n) => readText(join(env.project!, '.claude', n))) : []
       const rules = new Set([user, ...project].flatMap(denyRules))
-      return names((x) => rules.has(denyRule(item.name, x)))
+      return those((x) => rules.has(denyRule(item.name, x)))
     }
     if (ai === 'codex') {
       const lists = (item.scope === 'user' ? codexToolLists(user, item.name) : null) ?? toolLists(config)
-      return names((x) => (lists.enabled && !lists.enabled.includes(x)) || lists.disabled?.includes(x))
+      return those((x) => (lists.enabled && !lists.enabled.includes(x)) || lists.disabled?.includes(x))
+    }
+    if (isListAi(ai)) {
+      const { allow, deny } = TOOL_LISTS[ai]
+      const servers = parsed(ai, user).mcpServers
+      const own = item.scope === 'user' && isObj(servers) ? servers[item.name] : undefined
+      const c = (isObj(own) ? own : config) as Record<string, unknown>
+      const enabled = names(c[allow])
+      const disabled = deny ? names(c[deny]) : null
+      // Copilot: `*` is every tool. Gemini CLI: `name(...)` allows the tool with those arguments.
+      const has = (l: readonly string[], x: string) => l.includes(x) || (ai === 'vscode' && l.includes('*')) || (ai === 'gemini-cli' && l.some((e) => e.startsWith(`${x}(`)))
+      return those((x) => (enabled && !has(enabled, x)) || disabled?.includes(x))
+    }
+    if (ai === 'opencode') {
+      const denied = openCodeDenies(parsed(ai, user))
+      return those((x) => denied(openCodeTool(item.name, x)))
     }
     return new Set()
   }
@@ -205,11 +267,13 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
   function reader(ai: Ai, adapter: Adapter, measurements: Measurements, stored: readonly StoredItem[], items: readonly ContextItem[]) {
     const find = registrations(adapter)
     const user = textWithout(ai)
+    const storedOf = (i: ContextItem) => stored.find((x) => (x.id === i.id || x.id === i.id.replace(/#\d+$/, '')) && x.lever.mode === 'json')
     const readNow = (i: ContextItem) => {
       const server = find(i)
-      const id = i.id.replace(/#\d+$/, '')
-      const copy = server ? null : (stored.find((x) => (x.id === i.id || x.id === id) && x.lever.mode === 'json')?.storedPath ?? null)
-      const config = server?.config ?? (copy ? readJson<McpConfig | null>(copy, null) : null)
+      const copy = server ? null : (storedOf(i)?.storedPath ?? null)
+      // The copy is as the AI writes it.
+      const raw = copy ? readJson<McpConfig | null>(copy, null) : null
+      const config = server?.config ?? (raw && (adapter.serverConfig?.(raw) ?? raw))
       const m = config ? measured(i.name, config, adapter, measurements[measurementKey(config, server?.launch)]) : null
       return m && config ? { m, off: offByFiles(ai, i, m.tools, config, user) } : null
     }
@@ -220,11 +284,23 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
       const r = read(i)
       if (!r) return i.cost ?? i.tokens
       if (!keep) return costWithout(i.name, r.m, r.off)
-      // Codex: the profile's list takes the place of the person's `enabled_tools`; `disabled_tools` goes on.
-      const own = ai === 'codex' ? new Set(codexToolLists(user, i.name)?.disabled ?? []) : r.off
+      // The profile's list takes the place of the person's list of allowed tools; their list of refused ones goes on.
+      const own = ai === 'codex' ? new Set(codexToolLists(user, i.name)?.disabled ?? []) : isListAi(ai) ? refused(i) : r.off
       return costWithout(i.name, r.m, new Set([...own, ...r.m.tools.map((x) => x.name).filter((x) => !keep.includes(x))]))
     }
-    return { user, read, after }
+    /** The person's own list of refused tools (Antigravity, Gemini CLI). */
+    const refused = (i: ContextItem): Set<string> => {
+      const servers = parsed(ai, user).mcpServers
+      const c = isObj(servers) ? servers[i.name] : null
+      const deny = isListAi(ai) ? TOOL_LISTS[ai].deny : null
+      return new Set((deny && isObj(c) && names(c[deny])) || [])
+    }
+    /** The file a connector is in, or goes back to from the library. */
+    const place = (i: ContextItem): string | undefined => {
+      const lever = i.inLibrary ? storedOf(i)?.lever : undefined
+      return lever?.mode === 'json' ? lever.file : i.path
+    }
+    return { user, read, after, place }
   }
 
   /** What the profile's `tools` does to the connectors, given which ones end up on (`profile` null: going back). Reads only. */
@@ -244,9 +320,21 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
         const rules = new Set(off.map((x) => denyRule(i.name, x.name)))
         return isAmbiguousConnector(i.name) || connectors.some((x) => x.name !== i.name && denyRule(x.name, '') === denyRule(i.name, '')) || enabled.some((x) => rules.has(denyRule(i.name, x)))
       }
+      /** OpenCode: the names of two servers or tools may give the same entry, and an entry of the person is not replaced. */
+      const inPermission = (): WholeReason | null => {
+        const near = (a: string, b: string) => openCodeTool(a, '').startsWith(openCodeTool(b, ''))
+        if (connectors.some((x) => x.name !== i.name && (near(x.name, i.name) || near(i.name, x.name)))) return 'ambiguous-name'
+        if (off.some((x) => enabled.some((y) => openCodeTool(i.name, x.name) === openCodeTool(i.name, y)))) return 'ambiguous-name'
+        const { permission } = parsed(ai, from.user)
+        return isObj(permission) && off.some((x) => !r?.off.has(x.name) && Object.hasOwn(permission, openCodeTool(i.name, x.name))) ? 'own-permissions' : null
+      }
       const cannotWrite = (): WholeReason | null => {
         if (ai === 'claude') return ambiguous() ? 'ambiguous-name' : null
-        const e = setEnabledTools(from.user ?? '', i.name, enabled)
+        if (ai === 'opencode') return inPermission()
+        if (isListAi(ai) && from.place(i) !== fileOf(ai)) return 'no-filter-in-file'
+        // Its entry comes back from the library before the filter is written.
+        if (isListAi(ai) && i.inLibrary) return null
+        const e = listEdit(ai, from.user ?? '', i.name, enabled)
         return 'reason' in e ? (e.reason === 'no-table' ? 'not-manageable' : e.reason) : null
       }
       const whyWhole = (): WholeReason | null => {
@@ -278,8 +366,8 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     const filter = current(ai)
     if (!filter) return null
     const text = readTextStrict(filter.file)
-    if (text !== null && ai === 'claude') readConfigJsonc(filter.file, text)
-    const left = text === null ? null : withoutFilter(text, filter)
+    if (text !== null && ai !== 'codex') readConfigJsonc(filter.file, text)
+    const left = text === null ? null : withoutFilter(ai, text, filter)
     return { filter, text, left: filter.created.file && left === NEW_SETTINGS ? null : left }
   }
 
@@ -304,7 +392,7 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     }
   }
 
-  /** Puts the entries in the AI's file as it is now. `skip`: a Codex table that is not there any more is left out instead of failing. */
+  /** Puts the entries in the AI's file as it is now. `skip`: a server that is not there any more is left out instead of failing. */
   function put(ai: Ai, file: string, entries: readonly ToolFilterEntry[], { skip = false } = {}): void {
     const text = readTextStrict(file)
     const edits: ToolFilter['edits'] = []
@@ -329,10 +417,24 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
         created.permissions = data.permissions === undefined
         created.deny = (data.permissions as { deny?: unknown } | undefined)?.deny === undefined
       }
+    } else if (ai === 'opencode') {
+      const config = readConfigJsonc(file, text)
+      const denied = openCodeDenies(config)
+      for (const c of entries) connectors.push({ ...c, rules: [...new Set(c.rules ?? [])].filter((x) => !denied(x)) })
+      const rules = connectors.flatMap((c) => c.rules ?? [])
+      if (rules.length) {
+        const base = text ?? NEW_SETTINGS
+        const edit = addPermissions(base, rules)
+        edits.push(edit)
+        out = applyEdit(base, edit)
+        created.file = text === null
+        created.permissions = config.permission === undefined
+      }
     } else {
+      if (ai !== 'codex') readConfigJsonc(file, text)
       out = text ?? ''
       for (const c of entries) {
-        const e = setEnabledTools(out, c.connector, c.enabled)
+        const e = listEdit(ai, out, c.connector, c.enabled)
         if ('reason' in e) {
           if (skip) continue
           throw new FileError(t().err.noPlaceForTools(c.connector, file))
@@ -349,7 +451,8 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
   function write(ai: Ai, wanted: readonly WantedFilter[]): void {
     const file = fileOf(ai)
     if (!file || !wanted.length) return
-    put(ai, file, wanted.map((w) => ({ id: w.item.id, connector: w.item.name, enabled: w.enabled, total: w.total, ...(ai === 'claude' ? { rules: w.disabled.map((x) => denyRule(w.item.name, x)) } : {}) })))
+    const rule = ai === 'claude' ? denyRule : ai === 'opencode' ? openCodeTool : null
+    put(ai, file, wanted.map((w) => ({ id: w.item.id, connector: w.item.name, enabled: w.enabled, total: w.total, ...(rule ? { rules: w.disabled.map((x) => rule(w.item.name, x)) } : {}) })))
   }
 
   /** Puts back a filter `release` took out (a change that failed and is being undone): the same bytes, if the file is still as `release` left it. */

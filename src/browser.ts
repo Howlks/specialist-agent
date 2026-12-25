@@ -108,8 +108,17 @@ export {
   restoreEnabledTools,
   codexToolLists,
   toolLists,
+  TOOL_LISTS,
+  isListAi,
+  setToolList,
+  restoreToolList,
+  openCodeTool,
+  openCodeDenies,
+  addPermissions,
+  removePermissions,
   type TextEdit,
   type EnabledToolsEdit,
+  type ListAi,
 } from './core/controller/tool-filter-text.ts'
 
 // --- Claude Code hooks and permissions, secrets in configuration text and the security report (the pure parts)

@@ -131,7 +131,7 @@ ctl.store(['playwright'], { ai: 'claude' }) // take an item out of the context (
 | `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter`, `createTableAdapter(ai, env)` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers` (the user's), `allServers` (every server, for measuring), `router`). |
 | `createLibrary` | The library and its manifest in `~/.specialist-agent/library`. |
 | `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile`, `pinMatch`, `toolsFor` | Profiles, what is pinned and the tools a profile keeps of a connector. |
-| `createToolFilters`, `TOOL_FILTERS_FILE`, `addDeny`, `removeDeny`, `setEnabledTools`, `restoreEnabledTools` | The tools a profile turns off in Claude Code and Codex, and the way back. |
+| `createToolFilters`, `TOOL_FILTERS_FILE`, `addDeny`, `removeDeny`, `setEnabledTools`, `restoreEnabledTools`, `setToolList`, `restoreToolList`, `addPermissions`, `removePermissions` | The tools a profile turns off in each AI that has a filter, and the way back. |
 | `jsonSpans`, `nodeAt`, `setMember`, `removeMember`, `removeItem`, `parseJsonc`, `textChange`, `undoTextChange` | Editing a JSON file in place (comments allowed), keeping every other byte. |
 | `measureServer`, `inspectServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers (tools and instructions text) and estimating token cost. |
 | `routerSkill`, `routerRule`, `ROUTER_NAME`, `SERVER_NAME`, `SERVER_ARGS` | The router and the connector registration. |

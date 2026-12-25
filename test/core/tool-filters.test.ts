@@ -1,13 +1,14 @@
 // A profile that keeps on only some tools of a connector (Profile.tools), in a fake home. The files of the AIs are
 // compared byte by byte after applying and going back, with the person's own rules, comments and layout in them.
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { memberText, parseJsonc, removeItem } from '../../src/core/controller/json-edit.ts'
 import { pinMatch, toolsFor } from '../../src/core/controller/profiles.ts'
 import { type McpTool, fullMcpCost, mcpNamesCost, toolCost } from '../../src/core/controller/tokens.ts'
-import { addDeny, applyEdit, denyRule, isAmbiguousConnector, removeDeny, restoreEnabledTools, setEnabledTools, settingsShape, undoEdit } from '../../src/core/controller/tool-filter-text.ts'
+import { TOOL_LISTS, addDeny, addPermissions, applyEdit, denyRule, isAmbiguousConnector, openCodeDenies, openCodeTool, removeDeny, removePermissions, restoreEnabledTools, restoreToolList, setEnabledTools, setToolList, settingsShape, undoEdit } from '../../src/core/controller/tool-filter-text.ts'
 import { type McpConfig, measurementKey } from '../../src/core/node/controller/adapter.ts'
+import { readConfigJsonc } from '../../src/core/node/controller/files.ts'
 import { type ControllerOptions, createController } from '../../src/core/node/controller/controller.ts'
 import { measurementsToDisk } from '../../src/core/node/controller/store-format.ts'
 import { makeHome, snapshot, write } from './fake-home.ts'
@@ -97,6 +98,66 @@ describe('the text of each file', () => {
     expect(isAmbiguousConnector('reports__v2')).toBe(true)
     expect(isAmbiguousConnector('reports.')).toBe(true)
     expect(isAmbiguousConnector('chrome-devtools')).toBe(false)
+  })
+
+  it('the names of OpenCode, and the last rule that matches decides', () => {
+    expect(openCodeTool('my.server', 'a b')).toBe('my_server_a_b')
+    const denied = (config: Record<string, unknown>) => ['p_a', 'p_b'].filter(openCodeDenies(config))
+    expect(denied({})).toEqual([])
+    expect(denied({ permission: 'deny' })).toEqual(['p_a', 'p_b'])
+    expect(denied({ permission: { 'p_*': 'deny', p_a: 'ask' } })).toEqual(['p_b'])
+    expect(denied({ permission: { p_a: 'allow', 'p_?': 'deny' } })).toEqual(['p_a', 'p_b'])
+    expect(denied({ tools: { p_a: false } })).toEqual(['p_a'])
+    expect(denied({ tools: { p_a: false }, permission: { '*': 'allow' } })).toEqual([])
+    // A rule for some arguments keeps the tool.
+    expect(denied({ permission: { p_a: { 'x *': 'deny' }, p_b: { '*': 'deny' } } })).toEqual(['p_b'])
+  })
+
+  const jsonc: Record<string, string> = {
+    'no permission': '{\n  "theme": "dark"\n}\n',
+    'comments and a last comma': '{\r\n\t// "permission": {},\r\n\t"permission": {\r\n\t\t"bash": "ask", /* mine } */\r\n\t\t"p_*": "ask", // here\r\n\t},\r\n\t"url": "http://x" // end\r\n}\r\n',
+    'only a comment in it': '{\n  "permission": {\n    // none yet\n  }\n}\n',
+    'one line': '{"permission":{"bash":"ask"},"a":[1,{"b":"}"}]}',
+    'one word for all': '{ "permission": "ask" }',
+    empty: '{}',
+  }
+  for (const [name, text] of Object.entries(jsonc)) {
+    it(`permission of OpenCode: ${name}`, () => {
+      const value = (x: string) => readConfigJsonc('opencode.json', x)
+      const before = value(text)
+      const edit = addPermissions(text, ['p_a', 'p_b'])
+      const next = applyEdit(text, edit)
+      const own = typeof before.permission === 'string' ? { '*': before.permission } : (before.permission as object | undefined)
+      expect(value(next)).toEqual({ ...before, permission: { ...own, p_a: 'deny', p_b: 'deny' } })
+      expect(Object.keys(value(next).permission as object).slice(-2)).toEqual(['p_a', 'p_b'])
+      expect(undoEdit(next, edit)).toBe(text)
+      const again = removePermissions(next, ['p_a', 'p_b'], before.permission === undefined)
+      expect(value(again)).toEqual({ ...before, ...(own ? { permission: own } : {}) })
+      for (const comment of ['/* mine } */', '// here', '// end', '// none yet']) expect(again.includes(comment)).toBe(text.includes(comment))
+      // Changed by hand after the profile: it is the person's now.
+      expect(value(removePermissions(next.replace('"p_b": "deny"', '"p_b": "ask"'), ['p_a', 'p_b'], before.permission === undefined)).permission).toEqual({ ...own, p_b: 'ask' })
+    })
+  }
+
+  it.each(['antigravity', 'gemini-cli', 'vscode'] as const)('the list inside the connector: %s', (ai) => {
+    const { allow } = TOOL_LISTS[ai]
+    for (const [text, previous] of [
+      ['{\n  "mcpServers": {\n    "a": {\n      "command": "n" // mine\n    },\n    "b": {}\n  }\n}\n', null],
+      [`{"mcpServers":{"b":{},"a":{"${allow}":[ "q" ,"*"],"command":"n"}}}`, '[ "q" ,"*"]'],
+      [`{\r\n\t"mcpServers": {\r\n\t\t"a": {\r\n\t\t\t"${allow}": [\r\n\t\t\t\t"q", // why\r\n\t\t\t],\r\n\t\t},\r\n\t},\r\n}`, '[\r\n\t\t\t\t"q", // why\r\n\t\t\t]'],
+    ] as const) {
+      const e = setToolList(text, 'a', allow, ['one', 'two'])
+      if ('reason' in e) throw new Error(e.reason)
+      expect(e.previous).toBe(previous)
+      const next = applyEdit(text, e.edit)
+      const servers = (x: string) => readConfigJsonc('x.json', x).mcpServers as Record<string, object>
+      expect(servers(next)).toEqual({ ...servers(text), a: { ...servers(text).a, [allow]: ['one', 'two'] } })
+      expect(undoEdit(next, e.edit)).toBe(text)
+      expect(restoreToolList(next, 'a', allow, e.line, e.previous)).toBe(text)
+      const theirs = next.replace('"two"', '"three"')
+      expect(restoreToolList(theirs, 'a', allow, e.line, e.previous)).toBe(theirs)
+    }
+    expect(setToolList('{"mcpServers":{}}', 'a', allow, ['x'])).toEqual({ reason: 'no-table' })
   })
 
   const table = (body: string, eol = '\n') => ['model = "x"', '', '[mcp_servers.a]', ...body.split('\n'), '', '[mcp_servers."b.c"] # mine', 'command = "z"'].join(eol)
@@ -400,6 +461,85 @@ describe('applying a profile with tools', { timeout: 60000 }, () => {
     ctl().restore('claude', { simulate: true })
     expect(all()).toEqual(on)
     expect(existsSync(join(root, 'tool-filters.json'))).toBe(true)
+  })
+})
+
+/** The four AIs with a filter in a JSON file: its file, where the connector is in it, and a text of the person with a filter of their own. */
+const JSON_AIS = {
+  antigravity: { file: '.gemini/config/mcp_config.json', open: '"mcpServers": {', own: ', "disabledTools": ["browser_navigate"]', on: ['browser_click'] },
+  'gemini-cli': { file: '.gemini/settings.json', open: '"mcpServers": {', own: ', "includeTools": ["browser_pdf_save"], "excludeTools": ["browser_navigate"]', on: ['browser_click'] },
+  vscode: { file: '.copilot/mcp-config.json', open: '"mcpServers": {', own: ', "tools": ["*"]', on: ['browser_navigate', 'browser_click'] },
+  opencode: { file: '.config/opencode/opencode.json', open: '"mcp": {', own: '', on: ['browser_navigate', 'browser_click'] },
+} as const
+
+describe.each(Object.keys(JSON_AIS) as (keyof typeof JSON_AIS)[])('%s', { timeout: 60000 }, (ai) => {
+  const f = JSON_AIS[ai]
+  const connectorText = ai === 'opencode' ? '"type": "local", "command": ["npx", "@playwright/mcp@latest"]' : '"command": "npx", "args": ["@playwright/mcp@latest"]'
+  const start = (own = '', options: Parameters<typeof setUp>[0] = {}) => {
+    const s = setUp({ tools: { playwright: ['browser_navigate', 'browser_click'] }, ...options })
+    const file = join(s.h.home, f.file)
+    write(file, `{\r\n    // my own notes\r\n    ${f.open}\r\n        "playwright": { ${connectorText}${own} }, // the browser\r\n    },\r\n    "keep":   true\r\n}\r\n`)
+    const enabled = () => (s.ctl().items(ai).find((i) => i.kind === 'mcp' && i.name === 'playwright') as { enabledTools?: string[] } | undefined)?.enabledTools
+    return { ...s, file, enabled }
+  }
+
+  it('the others leave, the inventory and the savings follow, and going back gives the same bytes', () => {
+    for (const own of ['', f.own]) {
+      const { h, ctl, enabled } = start(own)
+      const before = photo(h)
+      const dry = ctl().applyProfile('shots', ai, { simulate: true })
+      expect(photo(h)).toEqual(before)
+      const total = () => ctl().items(ai).filter((i) => i.enabled && !i.inLibrary && !/specialist/.test(i.name)).reduce((n, i) => n + i.tokens, 0)
+      const weighed = total()
+      const r = ctl().applyProfile('shots', ai)
+      expect(r.errors).toEqual([])
+      expect(r.toolFilters).toMatchObject({ whole: [], filtered: [{ connector: 'playwright', enabled: ['browser_navigate', 'browser_click'] }] })
+      expect(dry.toolFilters).toEqual(r.toolFilters)
+      expect(enabled()).toEqual(own ? f.on : ['browser_navigate', 'browser_click'])
+      expect([dry.savings, r.savings]).toEqual([weighed - total(), weighed - total()])
+      expect(ctl().restore(ai)!.errors).toEqual([])
+      expect(photo(h)).toEqual(before)
+    }
+  })
+
+  it('from the library, over another profile, and in a file changed after it', () => {
+    const { h, ctl, file, enabled } = start('', { profiles: { other: { name: 'Other', keywords: ['zzz'], tools: { playwright: ['browser_pdf_save'] } } } })
+    const first = photo(h)
+    ctl().applyProfile('shots', ai)
+    ctl().applyProfile('other', ai)
+    expect(enabled()).toEqual(['browser_pdf_save'])
+    ctl().restore(ai)
+    expect(photo(h)).toEqual(first)
+
+    ctl().applyProfile('shots', ai)
+    writeFileSync(file, read(file).replace('"keep":   true', '"keep":   false'))
+    ctl().restore(ai)
+    expect(read(file)).toBe(first[`home/${f.file}`]!.replace('"keep":   true', '"keep":   false'))
+
+    ctl().store(['playwright'], { ai })
+    expect(read(file)).not.toContain('@playwright/mcp')
+    const r = ctl().applyProfile('shots', ai)
+    expect({ errors: r.errors, whole: r.toolFilters!.whole }).toEqual({ errors: [], whole: [] })
+    expect(enabled()).toEqual(['browser_navigate', 'browser_click'])
+    ctl().restore(ai)
+    expect(ctl().items(ai).find((i) => i.name === 'playwright')).toMatchObject({ inLibrary: true })
+  })
+})
+
+describe('what stays whole in the other AIs', { timeout: 60000 }, () => {
+  const whole = (ai: 'windsurf' | 'opencode' | 'vscode', file: string, content: object, name = 'playwright') => {
+    const s = setUp({ tools: { [name]: ['browser_click'] } })
+    write(join(s.h.home, file), content)
+    const r = s.ctl().applyProfile('shots', ai)
+    expect(existsSync(join(s.root, 'tool-filters.json'))).toBe(false)
+    return r.toolFilters!.whole.map((x) => [x.connector, x.reason])
+  }
+  const local = { type: 'local', command: ['npx', '@playwright/mcp@latest'] }
+  it('Windsurf has no filter; the profile file of VS Code neither; OpenCode with a rule of the person or a name that may be another', () => {
+    expect(whole('windsurf', '.config/devin/mcp_config.json', { mcpServers: { playwright: PLAYWRIGHT } })).toEqual([['playwright', 'no-filter-in-ai']])
+    expect(whole('vscode', '.config/Code/User/mcp.json', { servers: { playwright: PLAYWRIGHT } })).toEqual([['playwright', 'no-filter-in-file']])
+    expect(whole('opencode', '.config/opencode/opencode.json', { mcp: { playwright: local }, permission: { playwright_browser_navigate: 'allow' } })).toEqual([['playwright', 'own-permissions']])
+    expect(whole('opencode', '.config/opencode/opencode.json', { mcp: { 'my.web': local, my_web_two: local } }, 'my.web')).toEqual([['my.web', 'ambiguous-name']])
   })
 })
 

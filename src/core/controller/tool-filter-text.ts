@@ -1,8 +1,9 @@
 // The text side of a profile that keeps on only some tools of a connector (Profile.tools): the rules it adds to
-// `permissions.deny` of Claude Code's settings.json and the `enabled_tools` line of Codex's config.toml. Every change is
-// one cut of the text, so the rest of the file stays byte for byte and undoing it gives the same file back.
+// `permissions.deny` of Claude Code's settings.json, the `enabled_tools` line of Codex's config.toml, the list inside the
+// server of Antigravity, Gemini CLI and VS Code, and the `permission` entries of OpenCode. Every change is one cut of the
+// text, so the rest of the file stays byte for byte and undoing it gives the same file back.
 // Pure: also runs in a browser.
-import { type JsonNode, jsonSpans, memberText, nodeAt, parseJsonc, plainJson, removeItem, removeMember } from './json-edit.ts'
+import { type JsonNode, jsonSpans, memberText, nodeAt, parseJsonc, plainJson, removeItem, removeMember, withoutChild } from './json-edit.ts'
 import { keyParts, parseToml, tableByPath, tomlValue } from './toml.ts'
 
 /** One change of a text: at `start`, `removed` gives way to `inserted`. */
@@ -118,6 +119,88 @@ export function removeDeny(text: string, rules: readonly string[], created: { pe
   if (created.deny && /^\[\s*\]$/.test(memberText(out, ['permissions', 'deny']) ?? '')) out = removeMember(out, ['permissions', 'deny'])
   if (created.permissions && /^\{\s*\}$/.test(memberText(out, ['permissions']) ?? '')) out = removeMember(out, ['permissions'])
   return out
+}
+
+// --- Antigravity, Gemini CLI and VS Code: a list inside the server
+
+/** The AIs with a list of allowed tools in each server of `mcpServers`, and the list of refused ones, applied over it. */
+export const TOOL_LISTS = {
+  antigravity: { allow: 'enabledTools', deny: 'disabledTools' },
+  'gemini-cli': { allow: 'includeTools', deny: 'excludeTools' },
+  vscode: { allow: 'tools', deny: null },
+} as const
+export type ListAi = keyof typeof TOOL_LISTS
+export const isListAi = (ai: string): ai is ListAi => Object.hasOwn(TOOL_LISTS, ai)
+
+/** The text without the member at `path`: the same bytes as before it was appended, and a comment around it stays. */
+function withoutAppended(text: string, path: readonly string[]): string {
+  const parent = nodeAt(jsonSpans(plainJson(text)), path.slice(0, -1))
+  if (parent?.kind !== 'object') return text
+  const at = parent.members.findLastIndex((m) => m.key === path.at(-1))
+  const before = parent.members[at - 1]
+  const appended = before && at === parent.members.length - 1 && /^[\s,]*$/.test(text.slice(before.node.end, parent.members[at]!.start))
+  return appended ? withoutChild(text, parent, at) : removeMember(text, path)
+}
+
+/** The edit that makes the list `key` of the server the one given: only that value changes, or that member comes in. */
+export function setToolList(text: string, connector: string, key: string, tools: readonly string[]): EnabledToolsEdit {
+  const server = nodeAt(jsonSpans(plainJson(text)), ['mcpServers', connector])
+  if (server?.kind !== 'object') return { reason: 'no-table' }
+  const line = `[${tools.map((x) => JSON.stringify(x)).join(', ')}]`
+  const own = nodeAt(server, [key])
+  if (!own) return { edit: append(text, server, 2, () => `${JSON.stringify(key)}: ${line}`), line, previous: null }
+  const previous = text.slice(own.start, own.end)
+  return { edit: { start: own.start, removed: previous, inserted: line }, line, previous }
+}
+
+/** Puts the list back in a file someone changed after the profile, only while its value is still the profile's. */
+export function restoreToolList(text: string, connector: string, key: string, line: string, previous: string | null): string {
+  const path = ['mcpServers', connector, key]
+  const own = nodeAt(jsonSpans(plainJson(text)), path)
+  if (!own || text.slice(own.start, own.end) !== line) return text
+  return previous === null ? withoutAppended(text, path) : text.slice(0, own.start) + previous + text.slice(own.end)
+}
+
+// --- OpenCode: permission
+
+/** How OpenCode names a server's tool, also in a permission. */
+export const openCodeTool = (connector: string, tool: string): string => `${ruleName(connector)}_${ruleName(tool)}`
+
+/**
+ * Which tools the configuration denies. The last entry that matches decides, and a tool whose entry is "deny" does not
+ * go to the model (`disabled` in packages/opencode/src/permission/index.ts). `tools` is the older way to write the same.
+ */
+export function openCodeDenies(config: Record<string, unknown>): (tool: string) => boolean {
+  const older = isObject(config.tools) ? Object.entries(config.tools).map(([k, v]) => [k, v === false ? 'deny' : 'allow']) : []
+  const own = typeof config.permission === 'string' ? { '*': config.permission } : isObject(config.permission) ? config.permission : {}
+  const rules = Object.entries({ ...Object.fromEntries(older), ...own }).map(([k, v]) => {
+    const last = isObject(v) ? Object.entries(v).at(-1) : null
+    const test = new RegExp(`^${k.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`, 's')
+    return { test, deny: last ? last[0] === '*' && last[1] === 'deny' : v === 'deny' }
+  })
+  return (tool) => rules.findLast((r) => r.test.test(tool))?.deny ?? false
+}
+
+/** The edit that adds `"<tool>": "deny"` at the end of `permission`, creating it. A text there ("ask") becomes its `*` entry, which is how OpenCode reads it. */
+export function addPermissions(text: string, tools: readonly string[]): TextEdit {
+  const root = jsonSpans(plainJson(text)) as Container
+  const eol = eolOf(text)
+  const entries = (indent: string | null) => tools.map((x) => `${JSON.stringify(x)}: "deny"`).join(indent === null ? ', ' : `,${eol}${indent}`)
+  const own = nodeAt(root, ['permission'])
+  if (own?.kind === 'object') return append(text, own, 1, entries)
+  if (own) {
+    const removed = text.slice(own.start, own.end)
+    return { start: own.start, removed, inserted: `{ "*": ${removed}, ${entries(null)} }` }
+  }
+  const unit = /\n([ \t]+)\S/.exec(text)?.[1]
+  return append(text, root, 0, (indent) => (indent === null || unit === undefined ? `"permission": { ${entries(null)} }` : `"permission": {${eol}${indent}${unit}${entries(indent + unit)}${eol}${indent}}`))
+}
+
+/** Takes those entries out of a file someone changed after the profile, while they still say "deny". `created`: the profile made `permission`. */
+export function removePermissions(text: string, tools: readonly string[], created: boolean): string {
+  let out = text
+  for (const tool of tools) if (memberText(out, ['permission', tool]) === '"deny"') out = withoutAppended(out, ['permission', tool])
+  return created && /^\{\s*\}$/.test(memberText(out, ['permission']) ?? '') ? withoutAppended(out, ['permission']) : out
 }
 
 // --- Codex: enabled_tools
