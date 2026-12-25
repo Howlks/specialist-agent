@@ -291,9 +291,12 @@ export function createBackup(ctx: BackupContext) {
    * Receives a backup into the library. The manifest must be an object of `version` 1. Each item is checked on its own
    * (see `check`); the ones that pass are recorded and copied whole, and the others are listed with their status. Then
    * the router is ensured in each AI that got items, and `profiles.json` is written only where there is none. With
-   * `simulate`, nothing changes and the statuses are the same.
+   * `simulate`, nothing changes and the statuses are the same. An error outside the items (the key orders) puts back
+   * everything it received.
    */
-  function importLibrary(input: LibraryImport, { simulate = false, noRouter = false }: ImportOptions = {}): ImportResult {
+  const importLibrary = (input: LibraryImport, options: ImportOptions = {}): ImportResult => lib.operation(() => importNow(input, options))
+
+  function importNow(input: LibraryImport, { simulate = false, noRouter = false }: ImportOptions): ImportResult {
     const parsed = backupManifestFromDisk(input?.manifest)
     if (!parsed || typeof input.folder !== 'string' || !input.folder) throw new FileError(t().err.backupManifest)
     // A simulation too: an unreadable local manifest would make the plan say `imported` where the real run stops.
@@ -361,7 +364,7 @@ export function createBackup(ctx: BackupContext) {
         try {
           router.push(...ctx.ensureRouter(ai))
         } catch (e) {
-          routerError = (e as Error).message
+          routerError = [routerError, (e as Error).message].filter(Boolean).join(' ')
         }
       }
     }

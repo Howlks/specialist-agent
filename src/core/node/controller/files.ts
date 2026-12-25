@@ -7,6 +7,7 @@ import { parseJsonc } from '../../controller/json-edit.ts'
 import { t } from '../../texts.ts'
 import { copyTree, fsyncFolder } from './copy.ts'
 import { remove } from './remove.ts'
+import { record, recording, transaction } from './transaction.ts'
 
 export function readText(file: string): string | null {
   try {
@@ -207,7 +208,11 @@ function cleanTemporaries(file: string): void {
  * that the file still has the text that was read (`ChangedMeanwhileError` if not). With `ownerOnly`, only the person
  * can read it (see `WriteOptions`); on Windows, if `icacls` fails, the file keeps the folder's permissions.
  */
-export function writeText(file: string, text: string, { mode, expected, ownerOnly = false }: WriteOptions = {}): void {
+export function writeText(file: string, text: string, options: WriteOptions = {}): void {
+  changing(file, Buffer.from(text), options.ownerOnly, () => writeBytes(file, text, options))
+}
+
+function writeBytes(file: string, text: string | Buffer, { mode, expected, ownerOnly = false }: WriteOptions = {}): void {
   mkdirSync(dirname(file), { recursive: true })
   cleanTemporaries(file)
   const tmp = `${file}.${process.pid}.sa-tmp`
@@ -246,28 +251,103 @@ export function writeText(file: string, text: string, { mode, expected, ownerOnl
   }
 }
 
+/** The file's bytes; null when it is not there. */
+function bytesOf(file: string): Buffer | null {
+  try {
+    return readFileSync(file)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw new FileError(t().err.cannotRead(file, code || (e as Error).message))
+  }
+}
+const sameBytes = (a: Buffer | null, b: Buffer | null) => (a === null || b === null ? a === b : a.equals(b))
+
+/** The folders above the path that do not exist yet, the deepest first. */
+function missingFolders(path: string): string[] {
+  const out: string[] = []
+  for (let d = dirname(path); !exists(d) && dirname(d) !== d; d = dirname(d)) out.push(d)
+  return out
+}
+
+/** Deletes the folders a change made, while they are empty. */
+function removeEmpty(folders: readonly string[]): void {
+  try {
+    for (const d of folders) if (exists(d)) rmdirSync(d)
+  } catch {
+    // Something else is in it: it stays.
+  }
+}
+
+/**
+ * Runs `act`, which leaves `file` with the bytes `after` (null: deleted), noting the way back when a change is open. The
+ * way back only replaces what `act` wrote: a file another program wrote to later stays as that program left it.
+ */
+function changing(file: string, after: Buffer | null, ownerOnly: boolean | undefined, act: () => void, onUndo?: () => void): void {
+  if (!recording()) return act()
+  const before = bytesOf(file)
+  const mode = modeOf(file) ?? undefined
+  const folders = missingFolders(file)
+  let done = false
+  const isBack = () => sameBytes(bytesOf(file), before)
+  const undo = () => {
+    if (done && !isBack()) {
+      const put = () => {
+        if (!sameBytes(bytesOf(file), after)) return false
+        if (before === null) remove(file)
+        else writeBytes(file, before, { mode, ownerOnly })
+        return true
+      }
+      if (!withOwnerLock(file, put)) return false
+    }
+    removeEmpty(folders)
+    onUndo?.()
+    return true
+  }
+  record({ paths: [file], undo, isBack })
+  try {
+    act()
+    done = true
+  } catch (e) {
+    // A removal may stop with the file already gone.
+    done = after === null && !exists(file)
+    throw e
+  }
+}
+
+/** Deletes one file. `ownerOnly`: if the change is undone, the file comes back with only the person's access. */
+export function removeFile(file: string, { ownerOnly }: Pick<WriteOptions, 'ownerOnly'> = {}): void {
+  changing(file, null, ownerOnly, () => remove(file))
+}
+
 /** The files that already got their .sa-bak copy in the current operation. */
 export type OperationBackups = Set<string>
 
 /**
  * Writes another tool's configuration file. On the file's first write in the operation, keeps <file>.sa-bak with the
  * previous content and the same mode, replacing the copy of the previous operation. A file that did not exist has no
- * copy. With `expected` (the text that was read), a file another program rewrote in the meantime is not touched.
+ * copy. With `expected` (the text that was read), a file another program rewrote in the meantime is not touched. If the
+ * file cannot be written, the copy goes back to what it was too.
  */
 export function writeConfig(file: string, text: string, backups: OperationBackups, { expected }: Pick<WriteOptions, 'expected'> = {}): void {
-  withOwnerLock(file, () => {
-    if (expected !== undefined) checkUnchanged(file, expected)
-    if (!backups.has(file)) {
-      backups.add(file)
-      const mode = modeOf(file)
-      if (mode !== null) {
-        const bak = file + '.sa-bak'
-        copyFileSync(file, bak)
-        if (withMode) chmodSync(bak, mode)
+  transaction(() =>
+    withOwnerLock(file, () => {
+      if (expected !== undefined) checkUnchanged(file, expected)
+      if (!backups.has(file)) {
+        const mode = modeOf(file)
+        if (mode !== null) {
+          const bak = file + '.sa-bak'
+          const copy = () => {
+            copyFileSync(file, bak)
+            if (withMode) chmodSync(bak, mode)
+          }
+          changing(bak, bytesOf(file), false, copy, () => void backups.delete(file))
+        }
+        backups.add(file)
       }
-    }
-    writeText(file, text, { expected })
-  })
+      writeText(file, text, { expected })
+    }),
+  )
 }
 
 /** Claude Code's lock on a file it saves: a `<file>.lock` folder (proper-lockfile), refreshed while held. */
@@ -437,6 +517,8 @@ export interface MoveOps {
  * uses the folder (a terminal open in it, for example). What could not be deleted is left at `source`, to delete by hand.
  */
 export class SourceLeftError extends FileError {
+  /** The item is whole at the target: the change is not undone (transaction.ts). */
+  readonly settled = true
   readonly source: string
   readonly target: string
   readonly cause: string
@@ -497,10 +579,36 @@ function cleanPartialCopies(to: string): void {
  */
 export function move(from: string, to: string, ops: MoveOps = {}): void {
   if (exists(to)) throw new Error(t().err.alreadyExists(to))
+  arriving(to, (arrived) => moveNow(from, to, ops, arrived), from)
+}
+
+/**
+ * Runs `act`, which puts a file or folder at `to` and calls `arrived` once it is whole there, noting the way back: it
+ * returns to `from`, or is deleted when it was a copy.
+ */
+function arriving(to: string, act: (arrived: () => void) => void, from?: string): void {
+  let there = false
+  const folders = missingFolders(to)
+  const isBack = (p: string) => !there || exists(p) === (p === from)
+  const undo = () => {
+    if (there) {
+      if (!exists(to) || (from !== undefined && exists(from))) return false
+      if (from === undefined) remove(to)
+      else moveNow(to, from, {}, () => undefined)
+    }
+    removeEmpty(folders)
+    return true
+  }
+  record({ paths: from === undefined ? [to] : [from, to], undo, isBack })
+  act(() => void (there = true))
+}
+
+function moveNow(from: string, to: string, ops: MoveOps, arrived: () => void): void {
   mkdirSync(dirname(to), { recursive: true })
   const rename = ops.rename ?? renameSync
   try {
     rename(from, to)
+    arrived()
     return
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
@@ -513,6 +621,7 @@ export function move(from: string, to: string, ops: MoveOps = {}): void {
     // Another process may have finished the same move while this one copied: its target is not replaced.
     if (exists(to)) throw new Error(t().err.alreadyExists(to))
     rename(partial, to)
+    arrived()
   } catch (e) {
     remove(partial)
     throw e
@@ -534,6 +643,10 @@ export function move(from: string, to: string, ops: MoveOps = {}): void {
  */
 export function copyWhole(from: string, to: string): void {
   if (exists(to)) throw new Error(t().err.alreadyExists(to))
+  arriving(to, (arrived) => copyNow(from, to, arrived))
+}
+
+function copyNow(from: string, to: string, arrived: () => void): void {
   mkdirSync(dirname(to), { recursive: true })
   cleanPartialCopies(to)
   const partial = join(dirname(to), `.${basename(to)}.${process.pid}.${++partialCopies}.sa-movendo`)
@@ -541,6 +654,7 @@ export function copyWhole(from: string, to: string): void {
     copyTree(from, partial, { fsync: true })
     if (exists(to)) throw new Error(t().err.alreadyExists(to))
     renameSync(partial, to)
+    arrived()
   } catch (e) {
     remove(partial)
     throw e

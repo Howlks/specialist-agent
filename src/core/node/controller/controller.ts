@@ -361,7 +361,11 @@ export function createController(op: ControllerOptions = {}) {
     return man.profiles[ai] || man.stored.some((g) => g.ai === ai) ? ensureRouter(ai) : []
   }
 
-  function execute(m: Change, { simulate = false, profile: profileName, noRouter = false }: { simulate?: boolean; profile?: string; noRouter?: boolean } = {}): ChangeResult {
+  /**
+   * Moves the items. Each one moves whole or stays as it was, with its error in `errors` (`beforeStore` is part of the
+   * item's move); an error outside the items goes up, and the operation puts everything back.
+   */
+  function execute(m: Change, { simulate = false, profile: profileName, noRouter = false, beforeStore }: { simulate?: boolean; profile?: string; noRouter?: boolean; beforeStore?: (i: ContextItem) => void } = {}): ChangeResult {
     const errors: ChangeResult['errors'] = []
     // A manifest that cannot be read: stop before touching any item.
     if (!simulate) lib.check()
@@ -381,7 +385,10 @@ export function createController(op: ControllerOptions = {}) {
       }
       for (const i of m.store) {
         try {
-          lib.store(i)
+          lib.operation(() => {
+            beforeStore?.(i)
+            lib.store(i)
+          })
           doneStore.push(i)
         } catch (e) {
           errors.push({ id: i.id, error: errorText(e) })
@@ -420,41 +427,39 @@ export function createController(op: ControllerOptions = {}) {
       return (i: ContextItem) => on.has(i.id) || (i.enabled && !i.inLibrary && !off.has(i.id))
     }
     const { change, wanted } = filters.plan({ ai, profile: p, items: all, isOn: onAfter(m), isPinned: pinMatch(profilesConfig().pinned), from })
-    const result = (r: ChangeResult, written: readonly WantedFilter[], file = change.file): ChangeResult => {
+    /** `left`: the new filter was not written, and these are the connectors the last one left whole. */
+    const result = (r: ChangeResult, written: readonly WantedFilter[], left?: string[]): ChangeResult => {
       const isOn = onAfter(r)
       const keep = new Map(written.map((w) => [w.item.id, w.enabled]))
       const others = r.store.filter((i) => i.kind !== 'mcp').reduce((s, i) => s + i.tokens, 0) - r.enable.filter((i) => i.kind !== 'mcp').reduce((s, i) => s + costOf(i), 0)
       const connectors = all.filter((i) => i.kind === 'mcp').reduce((s, i) => s + (i.enabled && !i.inLibrary ? i.tokens : 0) - (isOn(i) ? from.after(i, keep.get(i.id)) : 0), 0)
       const filtered = change.filtered.filter((x) => keep.has(x.id))
-      return { ...r, savings: others + connectors, restartNeeded: r.restartNeeded || filtered.length > 0 || change.released.length > 0, toolFilters: { ...change, filtered, file } }
+      const released = left ?? change.released
+      const file = left && !left.length ? null : change.file
+      return { ...r, savings: others + connectors, restartNeeded: r.restartNeeded || filtered.length > 0 || released.length > 0, toolFilters: { ...change, filtered, released, file } }
     }
     return { wanted, result }
   }
 
   /**
    * Runs a change with the tool filters around it: the last filter leaves first (a file that cannot be read stops here,
-   * with nothing changed), then the items move, then the new filter is written. If `run` stops, the last filter comes
-   * back; a filter that cannot be written is an error of the result, and the rest of the change stays.
+   * with nothing changed), then the items move, then the new filter is written. If `run` stops, the operation puts
+   * everything back, the last filter too; a new filter that cannot be written is an error of the result, the last one is
+   * in `released` and the rest of the change stays.
    */
   function withToolFilters(ai: Ai, tools: ReturnType<typeof toolPlan>, simulate: boolean, run: () => ChangeResult): ChangeResult {
     if (!tools) return run()
     if (simulate) return tools.result(run(), tools.wanted)
-    const last = filters.state(ai)
+    const last = filters.current(ai)?.connectors.map((c) => c.connector) ?? []
     filters.release(ai)
-    let done: ChangeResult
-    try {
-      done = run()
-    } catch (e) {
-      filters.reapply(ai, last)
-      throw e
-    }
+    const done = run()
     const failed = new Set(done.errors.map((e) => e.id))
     const wanted = tools.wanted.filter((w) => !failed.has(w.item.id))
     try {
       filters.write(ai, wanted)
       return tools.result(done, wanted)
     } catch (e) {
-      return tools.result({ ...done, errors: [...done.errors, { id: `${ai}:mcp`, error: errorText(e) }] }, [], null)
+      return tools.result({ ...done, errors: [...done.errors, { id: `${ai}:mcp`, error: errorText(e) }] }, [], last)
     }
   }
 
@@ -512,7 +517,8 @@ export function createController(op: ControllerOptions = {}) {
    * Applies the profile by itself, only with automatic mode on, the same way as the `profile` command (stores what
    * goes out, brings back what comes in, user items only, without touching pinned ones). It does not switch if the
    * profile is already active or if the last switch (or failure) was less than 10 minutes ago. If any item fails, it
-   * undoes what it did, puts the profile state back and returns `failed`: it never stays half done nor says it applied.
+   * puts every file back and returns `failed`: it never stays half done nor says it applied. A path that could not be put
+   * back is named in `error`.
    * A lock between processes (controller.lock) allows one switch at a time; whoever does not get the lock returns
    * `busy` and does not switch. The checks are redone with the lock held, and controller.json is read again after
    * applying: if the person turned it off in the middle, what was done is undone and nothing is noted over their choice.
@@ -540,30 +546,21 @@ export function createController(op: ControllerOptions = {}) {
     } catch (e) {
       return { applied: false, reason: 'failed', error: errorText(e) }
     }
-    const profileBefore = lib.read().profiles[ai]
-    const stateBefore = profileBefore ? { ...profileBefore, before: [...profileBefore.before] } : null
-    const storedBefore = new Set(lib.read().stored.filter((g) => g.ai === ai).map((g) => g.id))
-    const createdBefore = lib.read().created.filter((c) => c.ai === ai)
     let error = ''
-    let done: ChangeResult | null = null
-    let filterBefore: ReturnType<typeof filters.state> = null
     try {
-      filterBefore = filters.state(ai)
-      done = applyProfileNow(p.id, ai, false)
-      if (done.errors.length) error = done.errors.map((e) => `${e.id}: ${e.error}`).join('; ')
+      const result = lib.operation(() => {
+        const done = applyProfileNow(p.id, ai, false)
+        if (done.errors.length) throw new LibraryError(done.errors.map((e) => `${e.id}: ${e.error}`).join('; '))
+        // Turning it off in the middle counts: read the file again and, if the person already turned it off, undo and note nothing.
+        if (!autoState().enabled) throw new LibraryError('')
+        return done
+      })
+      return { applied: true, result }
     } catch (e) {
-      error = errorText(e)
+      error = errorText(e).trim()
     }
-    // Turning it off in the middle counts: read the file again and, if the person already turned it off, undo and note nothing.
     const current = autoState()
-    const turnedOff = !current.enabled
-    if (!error && done && !turnedOff) return { applied: true, result: done }
-    try {
-      undoAll([() => filters.release(ai), () => undoNow(ai, storedBefore, stateBefore), () => void lib.removeCreated(ai, createdBefore), () => filters.reapply(ai, filterBefore)])
-    } catch (e) {
-      error += ` (${t().err.couldNotUndo(errorText(e))})`
-    }
-    if (turnedOff) return { applied: false, reason: 'off' }
+    if (!current.enabled) return { applied: false, reason: 'off', ...(error ? { error } : {}) }
     try {
       // A switch that did not count: put back the previous switch date and note the failure. If not even that writes, the previous mark stays and the cooldown holds.
       writeAutoState(root, { ...current, lastSwitch: state.lastSwitch, lastFailure: now().toISOString() })
@@ -571,32 +568,6 @@ export function createController(op: ControllerOptions = {}) {
       // no way to note the failure: the profile was already undone
     }
     return { applied: false, reason: 'failed', error }
-  }
-
-  /** Runs every step, also after one that failed, and then throws the first error. */
-  function undoAll(steps: readonly (() => void)[]): void {
-    const failures: unknown[] = []
-    for (const step of steps) {
-      try {
-        step()
-      } catch (e) {
-        failures.push(e)
-      }
-    }
-    if (failures.length) throw failures[0]
-  }
-
-  /** Goes back to what was stored and to the profile state before a switch that failed. */
-  function undoNow(ai: Ai, storedBefore: ReadonlySet<string>, stateBefore: ProfileState | null): void {
-    const m: Change = { ai, enable: [], store: [], pinned: [] }
-    for (const i of items(ai)) {
-      const was = storedBefore.has(i.id) || storedBefore.has(baseId(i.id))
-      if (i.inLibrary && !was) m.enable.push(i)
-      else if (!i.inLibrary && i.enabled && i.manageable && was) m.store.push(i)
-    }
-    lib.setProfile(ai, stateBefore)
-    const r = execute(m, {})
-    if (r.errors.length) throw new LibraryError(r.errors.map((e) => `${e.id}: ${e.error}`).join('; '))
   }
 
   /** Goes back to the state before the first profile. */
@@ -673,8 +644,11 @@ export function createController(op: ControllerOptions = {}) {
     return [...can].flatMap(([x, list]) => {
       const picked = all ? list.filter((i) => !isPinned(i, pinned) && i.tokens > 0) : chosen?.get(x) || []
       if (!picked.length) return []
-      if (!simulate) filters.releaseStored(x, picked)
-      const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate, noRouter })
+      // A connector leaves the last filter together with its move: one that cannot be stored keeps the filter it had.
+      const beforeStore = (i: ContextItem) => {
+        if (i.kind === 'mcp') filters.releaseStored(x, [i])
+      }
+      const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate, noRouter, beforeStore })
       if (!simulate) for (const i of r.store) lib.updateBefore(x, i.id, true)
       return [r]
     })

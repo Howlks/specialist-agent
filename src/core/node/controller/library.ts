@@ -9,9 +9,9 @@ import { MANAGER_ROUTER_NAME, ROUTER_NAME } from '../../controller/router.ts'
 import { t } from '../../texts.ts'
 import { type TomlInput, appendTable, keyDefined, parseToml, removeTable, setKey, tableByPath } from '../../controller/toml.ts'
 import { KIND_SEGMENT, type Ai, type ContextItem, type CreatedEntry, type Lever, type Manifest, type ProfileState, type StoredItem } from '../../controller/types.ts'
-import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, existsStrict, freePath, move, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
-import { remove } from './remove.ts'
+import { type OperationBackups, FileError, SourceLeftError, checkUnchanged, copyWhole, exists, existsStrict, freePath, move, readConfigJson, readConfigJsonc, readJson, readText, readTextStrict, removeFile, safeName, withOwnerLock, writeConfig, writeJson, writeText } from './files.ts'
 import { MANIFEST_VERSION, manifestFromDisk, manifestToDisk } from './store-format.ts'
+import { transaction } from './transaction.ts'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -79,14 +79,15 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   const file = join(folder, MANIFEST_FILE)
 
   // An operation (one terminal command, one connector call, one task) keeps the .sa-bak copy of each configuration
-  // file once, on the first write. Operations inside operations count as one.
+  // file once, on the first write. Operations inside operations count as one. An operation that stops with an error puts
+  // back every file it changed; one inside another, only its own (transaction.ts).
   let backups: OperationBackups = new Set()
   let depth = 0
   function operation<T>(fn: () => T): T {
     if (depth === 0) backups = new Set()
     depth++
     try {
-      return fn()
+      return transaction(fn)
     } finally {
       depth--
     }
@@ -112,7 +113,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   function removeCfg(f: string): void {
     withOwnerLock(f, () => {
       checkUnchanged(f, readTexts.get(f) ?? null)
-      remove(f)
+      removeFile(f)
     })
     readTexts.set(f, null)
   }
@@ -144,15 +145,6 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     if (newly?.parent) for (let n = key.length - 1; n > 0 && emptied(key.slice(0, n)); n--) next = removeMember(next, key.slice(0, n))
     if (newly?.file && /^\s*\{\s*\}\s*$/.test(next)) removeCfg(f)
     else writeCfg(f, next)
-  }
-  /** Runs `fn`; if it fails, undoes what came before and lets the error go up. */
-  function orUndo(fn: () => void, undo: () => void): void {
-    try {
-      fn()
-    } catch (e) {
-      undo()
-      throw e
-    }
   }
 
   // A server description written before with the whole line (which could carry a secret) is replaced on reading.
@@ -208,8 +200,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   /**
    * Takes the item out of the context. First it notes it in the manifest, then it moves: if it stops in the middle,
    * the item is in both places (the way back says it already exists) and never vanishes. If the change fails, the
-   * note goes away, except when the item is already whole in the library and only the source did not go
-   * (SourceLeftError): then the note stays, or the copy would have no record.
+   * operation takes the note and the copy away, except when the item is already whole in the library and only the source
+   * did not go (SourceLeftError): then the note stays, or the copy would have no record.
    */
   function store(item: ContextItem): StoredItem {
     const l = item.lever
@@ -241,8 +233,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         act = () => {
           if (raw !== null) writeText(target, raw + '\n', { ownerOnly: true })
           else writeJson(target, value, { ownerOnly: true })
-          // If the configuration cannot be written (another program changed it), the library copy goes too.
-          orUndo(() => removeKey(l.file, l.key), () => remove(target))
+          removeKey(l.file, l.key)
         }
         break
       }
@@ -283,7 +274,6 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       ...(item.catalogId ? { catalogId: item.catalogId } : {}),
       at: now().toISOString(),
     }
-    const ordersBefore = read().keyOrders
     change((m) => {
       m.stored.push(g)
       if (order) {
@@ -291,19 +281,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         m.keyOrders = { ...m.keyOrders, [order.key]: before ? [...before, ...order.current.filter((x) => !before.includes(x))] : order.current }
       }
     })
-    try {
-      act()
-    } catch (e) {
-      // The item is whole in the library and only part of the source is left: the note stays. The error goes up
-      // and says what to delete by hand.
-      if (e instanceof SourceLeftError) throw e
-      change((m) => {
-        m.stored = m.stored.filter((x) => !(x.id === g.id && x.at === g.at && x.storedPath === g.storedPath))
-        if (ordersBefore) m.keyOrders = ordersBefore
-        else delete m.keyOrders
-      })
-      throw e
-    }
+    act()
     return g
   }
 
@@ -334,7 +312,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         // A copy in our own layout (a backup, an earlier version) is laid out like the file; any other goes in as written.
         writeKey(l.file, l.key, value, { raw: copy === JSON.stringify(value, null, 2) ? null : copy, ...(order ? { order } : {}) })
         // The copy belongs to the controller: after putting it back, it goes.
-        remove(g.storedPath!)
+        removeFile(g.storedPath!, { ownerOnly: true })
         break
       }
       case 'toml': {
@@ -454,8 +432,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   /**
    * Removes a server registration of the person's, writing its configuration to `backup` (mode 600) first. JSON: only
    * the key goes. TOML: the table and the subtables under it ([mcp_servers.x.env]) go; the rest of the file stays. A
-   * key that is not there throws before anything is written; if the configuration file cannot be written, the copy
-   * goes too.
+   * key that is not there throws before anything is written; if the configuration file cannot be written, the operation
+   * takes the copy away.
    */
   function removeServer(l: Lever, backup: string): void {
     if (l.mode === 'json') {
@@ -463,7 +441,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       const value = getAt(data, l.key)
       if (value === undefined) throw new LibraryError(t().err.keyNotFound(l.key.join('.'), l.file))
       writeJson(backup, value, { ownerOnly: true })
-      orUndo(() => removeKey(l.file, l.key), () => remove(backup))
+      removeKey(l.file, l.key)
       return
     }
     if (l.mode === 'toml') {
@@ -493,7 +471,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       const without = removeTable(next, l.table)
       if (without === null) throw new LibraryError(t().err.tableNotFound(l.table.join('.'), l.file))
       writeJson(backup, value, { ownerOnly: true })
-      orUndo(() => writeCfg(l.file, without), () => remove(backup))
+      writeCfg(l.file, without)
       return
     }
     throw new LibraryError(t().err.notAServer(whereOf(l)))
@@ -521,7 +499,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     if (l.mode === 'file') {
       if (readText(l.path) !== String(c.value)) return false
       if (simulate) return true
-      remove(l.path)
+      removeFile(l.path)
       if ([ROUTER_NAME, MANAGER_ROUTER_NAME].includes(basename(dirname(l.path)))) {
         try {
           rmdirSync(dirname(l.path))
@@ -579,7 +557,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
    * Receives an item from a backup (already checked by the caller): first it records it in the manifest, then it copies
    * `source` to `library/<ai>/<kind>/<name>` (`-2`, `-3` when taken), whole or not at all. A `json` copy is the server
    * configuration, written owner-only. `instructionsInCopy` is the instructions file's path inside the copy ('' = the
-   * copy itself). If the copy fails, the record goes and the error goes up. Returns the record.
+   * copy itself). If the copy fails, the operation takes the record away and the error goes up. Returns the record.
    */
   function importItem(g: Omit<StoredItem, 'storedPath' | 'at'>, source: string, { value, instructionsInCopy }: { value?: unknown; instructionsInCopy?: string } = {}): StoredItem {
     const l = g.lever
@@ -590,13 +568,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     const instructions = instructionsInCopy !== undefined ? (instructionsInCopy ? join(target, instructionsInCopy) : target) : instructionsFile
     const record: StoredItem = { ...rest, storedPath: target, ...(instructions ? { instructionsFile: instructions } : {}), at: now().toISOString() }
     change((m) => m.stored.push(record))
-    try {
-      if (l.mode === 'json') writeJson(target, value, { ownerOnly: true })
-      else copyWhole(source, target)
-    } catch (e) {
-      change((m) => (m.stored = m.stored.filter((x) => !(x.id === record.id && x.ai === record.ai && x.at === record.at && x.storedPath === target))))
-      throw e
-    }
+    if (l.mode === 'json') writeJson(target, value, { ownerOnly: true })
+    else copyWhole(source, target)
     return record
   }
 
@@ -658,8 +631,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     updateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => operation(() => updateServer(ai, registration)),
     /** Whether `updateServer` would update the registration, reading only. */
     wouldUpdateServer: (ai: Ai, registration: { lever: Lever; value: Record<string, unknown> }) => updateServer(ai, registration, { simulate: true }),
-    setProfile,
-    updateBefore,
+    setProfile: (ai: Ai, state: ProfileState | null) => operation(() => setProfile(ai, state)),
+    updateBefore: (ai: Ai, id: string, adding: boolean) => operation(() => updateBefore(ai, id, adding)),
   }
 }
 
