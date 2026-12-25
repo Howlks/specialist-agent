@@ -1,7 +1,7 @@
 // The context controller in the terminal and in the MCP connector: the user's home folder and the open project.
 import { homedir } from 'node:os'
 import { createController, type Controller } from '../core/node/controller/controller.ts'
-import { AIS, type Ai } from '../core/controller/types.ts'
+import { AIS, AI_NAME, type Ai, aiOfClientName } from '../core/controller/types.ts'
 import type { Catalog } from '../core/types.ts'
 import { t } from '../core/texts.ts'
 import { UsageError } from './args.ts'
@@ -17,7 +17,7 @@ export function openController(): Controller {
   return createController({ home: homedir(), project: process.cwd(), catalog: CATALOG, cli: CLI })
 }
 
-/** --ai claude | cursor | codex | all. */
+/** --ai: an id of `AIS`, or all. */
 export function parseAi(value: string | undefined): Ai | 'all' | undefined {
   if (value === undefined) return undefined
   const v = value.toLowerCase().replace(/^claude-?code$/, 'claude')
@@ -27,16 +27,12 @@ export function parseAi(value: string | undefined): Ai | 'all' | undefined {
 }
 
 /** The MCP clients the controller serves, by the name they send in initialize. */
-export const MCP_CLIENTS = 'claude-code (Claude Code), cursor (Cursor), codex (Codex)'
+export const MCP_CLIENTS = AIS.map((ai) => `${ai === 'claude' ? 'claude-code' : ai} (${AI_NAME[ai]})`).join(', ')
 
 /**
  * The AI of an MCP client, only by the name it sends in initialize (claude-code, cursor-vscode, codex-mcp-client).
  * Without initialize, or with another name, returns null: the controller does not guess the AI and changes no disk.
  */
 export function aiOfClient(name: string | undefined): Ai | null {
-  const n = String(name || '').toLowerCase()
-  if (n.includes('claude-code')) return 'claude'
-  if (n.includes('cursor')) return 'cursor'
-  if (n.includes('codex')) return 'codex'
-  return null
+  return aiOfClientName(name)
 }

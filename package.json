@@ -1,7 +1,7 @@
 {
   "name": "specialist-context",
   "version": "1.0.0",
-  "description": "Context controller for AI coding tools: take what the task does not use out of the context, apply profiles, measure the token cost and load skills on demand. Claude Code, Cursor and Codex.",
+  "description": "Context controller for AI coding tools: take what the task does not use out of the context, apply profiles, measure the token cost and load skills on demand. Claude Code, Cursor, Codex, Antigravity, VS Code, Gemini CLI, Windsurf and OpenCode.",
   "type": "module",
   "exports": {
     ".": {

@@ -72,7 +72,7 @@ const agentsMd = (dir: string) => {
 }
 
 /** The folders Codex reads AGENTS.md from: the repository root (nearest folder with .git) down to the open one. */
-function agentsFolders(project: string): string[] {
+export function agentsFolders(project: string): string[] {
   const chain: string[] = []
   for (let d = resolve(project); ; ) {
     chain.unshift(d)

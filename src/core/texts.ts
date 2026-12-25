@@ -1,7 +1,14 @@
 // Every screen text of the terminal and of the MCP connector, in one place, per language.
 // English is the base: Portuguese must have exactly the same keys (the type checks it).
 // Command, option and MCP tool names, ids and paths are not translated.
+import { AIS, AI_NAME } from './controller/types.ts'
 import { language } from './language.ts'
+
+/** The names of the supported AIs in a sentence: "A, B and C". */
+const namesOfAis = (word: string) => {
+  const names = AIS.map((ai) => AI_NAME[ai])
+  return `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`
+}
 
 const en = {
   // --- entry and general errors
@@ -18,7 +25,7 @@ const en = {
   seeCommands: (cli: string) => `See the commands: ${cli} help`,
   seeHelp: (cli: string, command = '') => `See the help: ${cli} help${command ? ' ' + command : ''}`,
   contextTakesNoArgs: (x: string) => `The context command does not take "${x}". Use --ai, --measure and --all.`,
-  unknownAi: (v: string) => `Unknown AI: ${v}. Use claude, cursor, codex or all.`,
+  unknownAi: (v: string) => `Unknown AI: ${v}. Use ${AIS.join(', ')} or all.`,
 
   // --- numbers: suffix and decimal separator of "1.5k" / "1,5 mil"
   tokens: { thousand: 'k', decimal: '.' },
@@ -26,7 +33,7 @@ const en = {
   // --- help
   help: {
     description: 'Context controller for AI: takes out of the conversation what the task does not use, applies profiles and measures the token cost.',
-    supports: 'Works with Claude Code, Cursor and Codex.',
+    supports: `Works with ${namesOfAis('and')}.`,
     usage: 'Usage',
     usageArgs: '<command> [options]',
     // Argument placeholders: only they are translated; command names are not.
@@ -58,10 +65,10 @@ const en = {
     mcpConnect: 'To connect it in Claude Code',
     mcpCompact: 'short descriptions and replies: uses fewer tokens',
     context: [
-      'Shows, for Claude Code, Cursor and Codex, what loads in every conversation (descriptions of skills,',
+      'Shows, for each AI on this computer, what loads in every conversation (descriptions of skills,',
       'agents, commands, plugins, rules, instructions and MCP tools) and what it costs in tokens. Tells where to save.',
     ],
-    contextAi: 'claude, cursor, codex or all (default: the ones on this computer)',
+    contextAi: `${AIS.join(', ')} or all (default: the ones on this computer)`,
     contextMeasure: 'starts each MCP server that is on (user, project and plugin; not the remote ones) and measures its tools for real',
     contextAll: 'shows every item, including the ones with no cost',
     library: [
@@ -73,7 +80,7 @@ const en = {
     libStore: 'takes it out of the context (ids or names seen in context)',
     libReturn: 'puts it back where it was',
     libRouter: 'installs the router and the connector (store already does it)',
-    libAi: 'claude, cursor, codex or all',
+    libAi: `${AIS.join(', ')} or all`,
     libAll: 'everything that can be stored (except the pinned ones), or everything back',
     libSimulate: 'only shows what would change',
     libProject: 'in Cursor, the router becomes a .mdc rule of the open project',
@@ -102,7 +109,7 @@ const en = {
       'With automatic mode on, when the hook is highly confident that a profile fits the task, the profile is applied for you,',
       'the way the profile command does (stores what goes out, brings back what comes in; it never touches pinned or project items).',
       'The activate_profile MCP tool also starts applying for real (in any supported AI), without that confidence threshold.',
-      'At most one switch every 10 minutes. To undo: specialist-context profile --restore (Cursor and Codex: with --ai). Off is the default: it only suggests.',
+      'At most one switch every 10 minutes. To undo: specialist-context profile --restore (AIs other than Claude Code: with --ai). Off is the default: it only suggests.',
     ],
     autoYes: 'confirms in advance, without asking',
   },
@@ -139,7 +146,7 @@ const en = {
     alreadyOff: 'Automatic mode is already off.',
     lastSwitch: (when: string) => `Last profile switch: ${when}.`,
     confirmOn: (cli: string) =>
-      `With automatic mode on, two things start changing your machine without asking again. (1) In Claude Code, when the hook is highly confident about a profile, it is applied for you. (2) In any supported AI (Claude Code, Cursor and Codex), the activate_profile tool stops only previewing: the AI really applies the profile it picks itself, without that confidence threshold. Applying stores in the library what the profile does not use and brings back what it uses (pinned and project items do not change), at most one switch every 10 minutes. Undo with "${cli} profile --restore" (for Cursor and Codex, with --ai). Turn it on? [y/N] `,
+      `With automatic mode on, two things start changing your machine without asking again. (1) In Claude Code, when the hook is highly confident about a profile, it is applied for you. (2) In any supported AI (${namesOfAis('and')}), the activate_profile tool stops only previewing: the AI really applies the profile it picks itself, without that confidence threshold. Applying stores in the library what the profile does not use and brings back what it uses (pinned and project items do not change), at most one switch every 10 minutes. Undo with "${cli} profile --restore" (for the other AIs, with --ai). Turn it on? [y/N] `,
     noHook: (cli: string) => `The hook is not on: automatic mode only acts when the AI calls activate_profile. To turn the hook on: ${cli} hook on`,
     toUndo: (cli: string) => `To undo an applied profile: ${cli} profile --restore`,
   },
@@ -159,7 +166,7 @@ const en = {
     and: ' and ',
     alwaysLoaded: 'Always loaded',
     inLibrary: (n: number, tokens: string) => `in the library: ${n} (~${tokens})`,
-    noAi: (folders: string) => `Could not find Claude Code, Cursor or Codex on this computer (${folders}).`,
+    noAi: (folders: string) => `Could not find ${namesOfAis('or')} on this computer (${folders}).`,
     measuring: 'Measuring the MCP servers (starts each one, asks for the tool list and stops it)...',
     tools: (n: number) => `${n} tools`,
     skippedOff: (names: string) => `Turned off, not started: ${names}`,
@@ -205,7 +212,7 @@ const en = {
     noneActive: '   none active',
     pinnedLine: (pinned: string) => `Always on (pinned): ${pinned}. Plugins with hooks stay too.`,
     none: 'none',
-    turnOn: (cli: string) => `Turn on:  ${cli} profile video [--ai claude|cursor|codex|all] [--simulate]`,
+    turnOn: (cli: string) => `Turn on:  ${cli} profile video [--ai ${AIS.join('|')}|all] [--simulate]`,
     goBack: (cli: string) => `Go back:  ${cli} profile --restore`,
     pin: (cli: string) => `Pin:      ${cli} profile pin <id or name>   (unpin: profile unpin)`,
     change: (file: string) => `Change or create profiles: ${file}`,
@@ -279,6 +286,7 @@ const en = {
     serverError: 'server error',
     invalidServerName: (name: string) => `Invalid server name: "${name}".`,
     invalidServer: (name: string) => `The configuration of ${name} needs a command or a url.`,
+    noSse: (ai: string) => `${ai} does not support servers on the old SSE transport. Use the server's HTTP address.`,
     serverNotFound: (name: string, file: string) => `Could not find the ${name} server in ${file}. I changed nothing.`,
     serverInLibrary: (id: string, cli: string) => `${id} is in the library: return it first (${cli} library return ${id}). I changed nothing.`,
     cannotRemove: (id: string, reason?: string) => `${id} cannot be removed${reason ? ` (${reason})` : ''}. I changed nothing.`,
@@ -311,9 +319,8 @@ const en = {
     inlineServer: 'inline table or dotted keys in config.toml: edit config.toml by hand',
     untrustedProject: 'project Codex does not trust: its config.toml does not load',
     projectRule: 'project rule',
-    sharedFolder: 'folder shared with Codex: use --ai codex',
-    claudeFolder: 'Claude Code folder: use --ai claude',
-    codexFolder: 'Codex folder: use --ai codex',
+    sharedWith: (name: string, ai: string) => `folder shared with ${name}: use --ai ${ai}`,
+    folderOf: (name: string, ai: string) => `${name} folder: use --ai ${ai}`,
   },
 
   // --- context recommendations
@@ -426,6 +433,7 @@ const en = {
       claude: (name: string) => `The user turns ${name} on in Claude Code with /mcp (approving it, if it is a server of the project's .mcp.json). Takes effect next session.`,
       codex: (name: string, file: string) => `The user turns it on with enabled = true in [mcp_servers.${name}] of ${file}. Takes effect next session.`,
       cursor: (name: string) => `The user turns ${name} on in Cursor's MCP settings.`,
+      other: (name: string, ai: string, file: string) => `The user turns ${name} on in the MCP settings of ${ai} (${file}). Takes effect next session.`,
     },
     restart: 'MCP servers, plugins and subagents change in a new session.',
     profileNotice: 'Nothing was changed. Ask the user to run "command" in a terminal to apply the profile.',
@@ -457,13 +465,13 @@ const pt: Texts = {
   seeCommands: (cli) => `Veja os comandos: ${cli} help`,
   seeHelp: (cli, command = '') => `Veja a ajuda: ${cli} help${command ? ' ' + command : ''}`,
   contextTakesNoArgs: (x) => `O comando context não recebe "${x}". Use --ai, --measure e --all.`,
-  unknownAi: (v) => `IA desconhecida: ${v}. Use claude, cursor, codex ou all.`,
+  unknownAi: (v) => `IA desconhecida: ${v}. Use ${AIS.join(', ')} ou all.`,
 
   tokens: { thousand: ' mil', decimal: ',' },
 
   help: {
     description: 'Controlador de contexto para IA: tira da conversa o que a tarefa não usa, aplica perfis e mede o custo em tokens.',
-    supports: 'Atende Claude Code, Cursor e Codex.',
+    supports: `Atende ${namesOfAis('e')}.`,
     usage: 'Uso',
     usageArgs: '<comando> [opções]',
     argAction: '<ação>',
@@ -494,10 +502,10 @@ const pt: Texts = {
     mcpConnect: 'Para ligar no Claude Code',
     mcpCompact: 'descrições e respostas curtas: gasta menos tokens',
     context: [
-      'Mostra, para o Claude Code, o Cursor e o Codex, o que carrega em toda conversa (descrições de skills,',
+      'Mostra, para cada IA deste computador, o que carrega em toda conversa (descrições de skills,',
       'agentes, comandos, plugins, regras, instruções e ferramentas MCP) e quanto custa em tokens. Diz onde economizar.',
     ],
-    contextAi: 'claude, cursor, codex ou all (padrão: as que estão no computador)',
+    contextAi: `${AIS.join(', ')} ou all (padrão: as que estão no computador)`,
     contextMeasure: 'liga cada conector MCP em uso (do usuário, do projeto e de plugins; os remotos não) e mede as ferramentas de verdade',
     contextAll: 'mostra todos os itens, também os sem custo',
     library: [
@@ -509,7 +517,7 @@ const pt: Texts = {
     libStore: 'tira do contexto (ids ou nomes vistos em context)',
     libReturn: 'põe de volta onde estava',
     libRouter: 'instala o roteador e o conector (o store já faz isso)',
-    libAi: 'claude, cursor, codex ou all',
+    libAi: `${AIS.join(', ')} ou all`,
     libAll: 'tudo o que pode ser guardado (menos os fixos), ou tudo de volta',
     libSimulate: 'só mostra o que mudaria',
     libProject: 'no Cursor, o roteador vira uma regra .mdc do projeto aberto',
@@ -538,7 +546,7 @@ const pt: Texts = {
       'Com o modo automático ligado, quando o gancho tem confiança alta de que um perfil serve à tarefa, o perfil é aplicado sozinho,',
       'como o comando profile faz (guarda o que sai, devolve o que entra; nunca mexe nos itens fixos nem nos do projeto).',
       'A ferramenta MCP activate_profile também passa a aplicar de verdade (em qualquer IA atendida), sem esse limiar de confiança.',
-      'No máximo uma troca a cada 10 minutos. Para desfazer: specialist-context profile --restore (Cursor e Codex: com --ai). Desligado é o padrão: só sugere.',
+      'No máximo uma troca a cada 10 minutos. Para desfazer: specialist-context profile --restore (fora do Claude Code: com --ai). Desligado é o padrão: só sugere.',
     ],
     autoYes: 'confirma de antemão, sem perguntar',
   },
@@ -574,7 +582,7 @@ const pt: Texts = {
     alreadyOff: 'O modo automático já está desligado.',
     lastSwitch: (when) => `Última troca de perfil: ${when}.`,
     confirmOn: (cli) =>
-      `Com o modo automático ligado, duas coisas passam a mudar a sua máquina sem perguntar de novo. (1) No Claude Code, quando o gancho tiver confiança alta num perfil, ele é aplicado sozinho. (2) Em qualquer IA atendida (Claude Code, Cursor e Codex), a ferramenta activate_profile deixa de só simular: a IA aplica de verdade o perfil que ela mesma escolher, sem esse limiar de confiança. Aplicar guarda na biblioteca o que o perfil não usa e devolve o que usa (itens fixos e de projeto não mudam), no máximo uma troca a cada 10 minutos. Desfaz com "${cli} profile --restore" (no Cursor e no Codex, com --ai). Ligar? [s/N] `,
+      `Com o modo automático ligado, duas coisas passam a mudar a sua máquina sem perguntar de novo. (1) No Claude Code, quando o gancho tiver confiança alta num perfil, ele é aplicado sozinho. (2) Em qualquer IA atendida (${namesOfAis('e')}), a ferramenta activate_profile deixa de só simular: a IA aplica de verdade o perfil que ela mesma escolher, sem esse limiar de confiança. Aplicar guarda na biblioteca o que o perfil não usa e devolve o que usa (itens fixos e de projeto não mudam), no máximo uma troca a cada 10 minutos. Desfaz com "${cli} profile --restore" (nas outras IAs, com --ai). Ligar? [s/N] `,
     noHook: (cli) => `O gancho não está ligado: o modo automático só age quando a IA chama activate_profile. Para ligar o gancho: ${cli} hook on`,
     toUndo: (cli) => `Para desfazer um perfil aplicado: ${cli} profile --restore`,
   },
@@ -592,7 +600,7 @@ const pt: Texts = {
     and: ' e ',
     alwaysLoaded: 'Sempre carregado',
     inLibrary: (n, tokens) => `na biblioteca: ${n} (~${tokens})`,
-    noAi: (folders) => `Não achei Claude Code, Cursor nem Codex neste computador (${folders}).`,
+    noAi: (folders) => `Não achei ${namesOfAis('nem')} neste computador (${folders}).`,
     measuring: 'Medindo os conectores MCP (liga cada um, pede a lista de ferramentas e desliga)...',
     tools: (n) => `${n} ferramentas`,
     skippedOff: (names) => `Desligados, não liguei: ${names}`,
@@ -636,7 +644,7 @@ const pt: Texts = {
     noneActive: '   nenhum ativo',
     pinnedLine: (pinned) => `Sempre ligados (fixos): ${pinned}. Plugins com hooks também ficam.`,
     none: 'nenhum',
-    turnOn: (cli) => `Ligar:     ${cli} profile video [--ai claude|cursor|codex|all] [--simulate]`,
+    turnOn: (cli) => `Ligar:     ${cli} profile video [--ai ${AIS.join('|')}|all] [--simulate]`,
     goBack: (cli) => `Voltar:    ${cli} profile --restore`,
     pin: (cli) => `Fixar:     ${cli} profile pin <id ou nome>   (soltar: profile unpin)`,
     change: (file) => `Mudar ou criar perfis: ${file}`,
@@ -708,6 +716,7 @@ const pt: Texts = {
     serverError: 'erro do conector',
     invalidServerName: (name) => `Nome de conector inválido: "${name}".`,
     invalidServer: (name) => `A configuração de ${name} precisa de command ou url.`,
+    noSse: (ai) => `${ai} não aceita conector no transporte SSE antigo. Use o endereço HTTP do conector.`,
     serverNotFound: (name, file) => `Não achei o conector ${name} em ${file}. Não mudei nada.`,
     serverInLibrary: (id, cli) => `${id} está na biblioteca: devolva antes (${cli} library return ${id}). Não mudei nada.`,
     cannotRemove: (id, reason) => `${id} não pode ser removido${reason ? ` (${reason})` : ''}. Não mudei nada.`,
@@ -739,9 +748,8 @@ const pt: Texts = {
     inlineServer: 'tabela inline ou chaves com ponto no config.toml: edite o config.toml à mão',
     untrustedProject: 'projeto em que o Codex não confia: o config.toml dele não carrega',
     projectRule: 'regra do projeto',
-    sharedFolder: 'pasta dividida com o Codex: use --ai codex',
-    claudeFolder: 'pasta do Claude Code: use --ai claude',
-    codexFolder: 'pasta do Codex: use --ai codex',
+    sharedWith: (name, ai) => `pasta dividida com ${name}: use --ai ${ai}`,
+    folderOf: (name, ai) => `pasta de ${name}: use --ai ${ai}`,
   },
 
   rec: {
@@ -845,6 +853,7 @@ const pt: Texts = {
       claude: (name) => `O usuário liga ${name} no Claude Code com /mcp (aprovando, se for conector do .mcp.json do projeto). Vale na próxima sessão.`,
       codex: (name, file) => `O usuário liga com enabled = true em [mcp_servers.${name}] de ${file}. Vale na próxima sessão.`,
       cursor: (name) => `O usuário liga ${name} nas configurações de MCP do Cursor.`,
+      other: (name, ai, file) => `O usuário liga ${name} nas configurações de MCP de ${ai} (${file}). Vale na próxima sessão.`,
     },
     restart: 'Conectores MCP, plugins e subagentes mudam numa sessão nova.',
     profileNotice: 'Nada foi mudado. Peça ao usuário que rode "command" num terminal para aplicar o perfil.',

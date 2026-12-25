@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { snapshot, makeHome, write } from '../core/fake-home.ts'
+import type { Ai } from '../../src/core/controller/types.ts'
 import { checkFlags, parseArgs, UsageError, COMMANDS } from '../../src/cli/args.ts'
 import { aiOfClient, parseAi } from '../../src/cli/controller.ts'
 import { handleMessage } from '../../src/cli/mcp/server.ts'
@@ -89,7 +90,7 @@ describe('MCP connector: find, load and activate a profile', { timeout: 30000 },
     const ctl = createController({ home: home.home, project: home.project, env: {}, os: 'linux', catalog })
     ctl.store(['remotion-video', 'vid@mkt'], { ai: 'claude' })
     ctl.store(['cursor-web'], { ai: 'cursor' })
-    let ai: 'claude' | 'cursor' | 'codex' | null = null
+    let ai: Ai | null = null
     const tools = createTools({ controller: () => ctl, ai: () => ai })
     const options = { compact: true, client: (n: string | undefined) => (ai = aiOfClient(n)) }
     const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await handleMessage({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } }, tools, 'v1', options)) as any).result.content[0].text)

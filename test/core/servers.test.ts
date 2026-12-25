@@ -62,12 +62,12 @@ describe('register: a server of the person, only its key', { timeout: 30000 }, (
     expect(json(file).mcpServers).toEqual({ new: config })
   })
 
-  it('Cursor: the rest of an existing mcp.json stays, with its indentation', () => {
+  it('Cursor: the rest of an existing mcp.json stays byte by byte, comments included', () => {
     const { home, ctl } = fresh()
     const file = join(home.home, '.cursor', 'mcp.json')
-    writeFileSync(file, '{\n    "mcpServers": {\n        "figma": { "url": "https://mcp.figma.com/mcp" }\n    },\n    "other": 1\n}\n')
+    writeFileSync(file, '{\n    "mcpServers": {\n        "figma": { "url": "https://mcp.figma.com/mcp" } // design\n    },\n    "other": 1\n}\n')
     ctl.register('cursor', 'remote', { url: 'https://x.io/mcp' })
-    expect(read(file)).toBe(JSON.stringify({ mcpServers: { figma: { url: 'https://mcp.figma.com/mcp' }, remote: { url: 'https://x.io/mcp' } }, other: 1 }, null, 4) + '\n')
+    expect(read(file)).toBe('{\n    "mcpServers": {\n        "figma": { "url": "https://mcp.figma.com/mcp" }, // design\n        "remote": {\n            "url": "https://x.io/mcp"\n        }\n    },\n    "other": 1\n}\n')
   })
 
   it('Codex: appends the table (env as an inline table) and leaves the rest byte by byte; any form of the key counts', () => {
@@ -115,7 +115,7 @@ describe('register: a server of the person, only its key', { timeout: 30000 }, (
     const stored = read(file)
     expect(ctl.register('cursor', 'figma', { url: 'https://other' }).status).toBe('stored')
     expect(read(file)).toBe(stored)
-    const bad = '{ "mcpServers": { }, }'
+    const bad = '{ "mcpServers": { } '
     writeFileSync(file, bad)
     expect(() => ctl.register('cursor', 'x', { command: 'x' })).toThrow(file)
     expect(read(file)).toBe(bad)
@@ -220,9 +220,9 @@ describe('removeConnector: a copy first, then only that key', { timeout: 30000 }
     expect(() => ctl.removeConnector('cursor', 'proj')).toThrow(/Could not find/)
     expect(snap()).toEqual(before)
     const cursorFile = join(home.home, '.cursor', 'mcp.json')
-    writeFileSync(cursorFile, '{ "mcpServers": { "figma": {} }, }')
+    writeFileSync(cursorFile, '{ "mcpServers": { "figma": {} } ')
     expect(() => ctl.removeConnector('cursor', 'figma')).toThrow(cursorFile)
-    expect(read(cursorFile)).toBe('{ "mcpServers": { "figma": {} }, }')
+    expect(read(cursorFile)).toBe('{ "mcpServers": { "figma": {} } ')
     expect(existsSync(removed('cursor'))).toBe(false)
   })
 

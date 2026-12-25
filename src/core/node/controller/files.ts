@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
+import { parseJsonc } from '../../controller/json-edit.ts'
 import { t } from '../../texts.ts'
 import { copyTree, fsyncFolder } from './copy.ts'
 import { remove } from './remove.ts'
@@ -17,11 +18,12 @@ export function readText(file: string): string | null {
 
 const stripBom = (s: string) => s.replace(/^﻿/, '')
 
+/** The JSON of a file, comments and trailing commas accepted. Absent, unreadable or invalid: the fallback. Only for reading. */
 export function readJson<T>(file: string, fallback: T): T {
   const s = readText(file)
   if (s === null) return fallback
   try {
-    return JSON.parse(stripBom(s)) as T
+    return parseJsonc(s) as T
   } catch {
     return fallback
   }
@@ -54,11 +56,23 @@ export function readTextStrict(file: string): string | null {
  * already read (null: absent).
  */
 export function readConfigJson(file: string, text?: string | null): Record<string, unknown> {
+  return configObject(file, text, (s) => JSON.parse(stripBom(s)))
+}
+
+/**
+ * The same for a file changed in place, one member at a time (`setMember`, `removeMember`): comments and trailing commas
+ * are accepted, because the change keeps them. Never re-serialize what it returns over the file.
+ */
+export function readConfigJsonc(file: string, text?: string | null): Record<string, unknown> {
+  return configObject(file, text, parseJsonc)
+}
+
+function configObject(file: string, text: string | null | undefined, parse: (s: string) => unknown): Record<string, unknown> {
   const s = text === undefined ? readTextStrict(file) : text
   if (s === null) return {}
   let data: unknown
   try {
-    data = JSON.parse(stripBom(s))
+    data = parse(s)
   } catch (e) {
     throw new FileError(t().err.invalidJson(file, (e as Error).message))
   }

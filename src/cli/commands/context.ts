@@ -1,6 +1,6 @@
 // specialist-context context: what each AI loads in every conversation, what it costs in tokens and where to save.
 import { formatTokens } from '../../core/controller/tokens.ts'
-import { AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, type Ai, type ContextItem } from '../../core/controller/types.ts'
+import { AIS, AI_NAME, KIND_SEGMENT, PROJECT_SEGMENT, type Ai, type ContextItem } from '../../core/controller/types.ts'
 import type { Controller, Summary } from '../../core/node/controller/controller.ts'
 import { t } from '../../core/texts.ts'
 import { flagText, type Flags } from '../args.ts'
@@ -9,19 +9,13 @@ import { CLI, c, say, tilde } from '../ui.ts'
 
 const ROWS = 12
 
-/** An item of a folder that belongs to another AI: the reason is one of these texts (compared in the current language). */
-function isOtherAi(i: ContextItem): boolean {
-  const r = t().reason
-  return [r.claudeFolder, r.codexFolder, r.sharedFolder].includes(i.reason || '')
-}
-
 function state(i: ContextItem): string {
   const s = t().state
   if (i.inLibrary) return c.cyan(s.library)
   if (!i.enabled) return c.dim(s.off)
   if (i.scope === 'project') return c.dim(s.project)
   if (i.kind === 'instructions') return c.dim(s.always)
-  if (!i.manageable) return c.dim(isOtherAi(i) ? s.otherAi : s.pinned)
+  if (!i.manageable) return c.dim(i.otherAi ? s.otherAi : s.pinned)
   return s.on
 }
 
@@ -59,7 +53,7 @@ export async function context(ctl: Controller, flags: Flags): Promise<number> {
   const asked = parseAi(flagText(flags, 'ai'))
   const ais: Ai[] = asked && asked !== 'all' ? [asked] : ctl.present()
   if (!ais.length) {
-    say(`  ${x.noAi(['~/.claude', '~/.cursor', '~/.codex'].join(', '))}`)
+    say(`  ${x.noAi(AIS.map((ai) => tilde(ctl.adapters[ai].folder)).join(', '))}`)
     return 0
   }
   if (flags.measure) {
