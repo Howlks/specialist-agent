@@ -36,7 +36,7 @@ The terminal messages and the MCP tool descriptions come in English or Portugues
 
 | Command | What it does |
 |---|---|
-| `specialist-context context` | Shows what each AI loads in every conversation and the token cost, and where to save. `--measure` measures MCP servers for real. |
+| `specialist-context context` | Shows what each AI loads in every conversation and the token cost, and where to save. `--measure` measures MCP servers for real; `--tools <server>` shows each tool of a server and what it costs. |
 | `specialist-context library store <items>` | Takes items out of the context (ids from `context`). `return` puts them back. |
 | `specialist-context profile <name>` | Keeps on only what the task uses. `--simulate` previews, `--restore` undoes. |
 | `specialist-context suggest <task>` | Says the profile and up to 5 stored items that fit the task. Says nothing if none fits. Read only. |
@@ -54,6 +54,16 @@ specialist-context profile video --simulate
 specialist-context library store playwright --ai claude
 specialist-context profile --restore
 ```
+
+### Keep only some tools of an MCP server
+
+A profile can keep a server on with only the tools the task uses. In `~/.specialist-agent/profiles.json`:
+
+```json
+{ "version": 1, "profiles": { "web": { "tools": { "playwright": ["browser_navigate", "browser_click"] } } } }
+```
+
+Measure the servers first (`context --measure`). `profile web` then turns the other tools off: with rules in `permissions.deny` of `~/.claude/settings.json` for Claude Code, and with `enabled_tools` in `config.toml` for Codex. Your own rules stay as they are, and `profile --restore` takes out only what the profile added. The other AIs keep the server whole, and the command says so.
 
 ## The MCP connector
 
@@ -116,11 +126,13 @@ ctl.store(['playwright'], { ai: 'claude' }) // take an item out of the context (
 
 | Export | What it is |
 |---|---|
-| `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `register`, `removeConnector`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`, `projectStatus`, `projectEntries`. `store` and `unstore` take `noRouter`. `measure` takes `listSkipped` and `trustProject`. `cli` is the command name its messages show; `baseFolder` is where `repo` catalog items are cloned (default `~/SpecialistAgent`). |
+| `createController(options)` | The controller: `context`, `recommendations`, `items`, `store`, `unstore`, `applyProfile`, `restore`, `profilePlan`, `connectorTools`, `find`, `load`, `pin`, `unpin`, `ensureRouter`, `measure`, `register`, `removeConnector`, `autoState`, `enableAuto`, `disableAuto`, `applyAuto`, `projectStatus`, `projectEntries`. `store` and `unstore` take `noRouter`. `measure` takes `listSkipped` and `trustProject`. `cli` is the command name its messages show; `baseFolder` is where `repo` catalog items are cloned (default `~/SpecialistAgent`). |
 | `parseProjectManifest`, `checkProjectManifest`, `diffProjectManifest`, `projectEntriesFromItems`, `projectManifestText`, `projectProfile`, `readProjectManifest`, `gitHead` | The project manifest (`specialist.json`): read and check it, compare it with what an AI has installed, build it from that, turn its profile into a `Profile`, and read a git folder's commit without running git. |
 | `createClaudeAdapter`, `createCursorAdapter`, `createCodexAdapter`, `createTableAdapter(ai, env)` | The adapters, one per AI (`Adapter`: `present`, `inventory`, `servers` (the user's), `allServers` (every server, for measuring), `router`). |
 | `createLibrary` | The library and its manifest in `~/.specialist-agent/library`. |
-| `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile` | Profiles. |
+| `defaultProfiles`, `mergeProfiles`, `findProfile`, `matches`, `suggestProfile`, `confidentProfile`, `pinMatch`, `toolsFor` | Profiles, what is pinned and the tools a profile keeps of a connector. |
+| `createToolFilters`, `TOOL_FILTERS_FILE`, `addDeny`, `removeDeny`, `setEnabledTools`, `restoreEnabledTools`, `setToolList`, `restoreToolList`, `addPermissions`, `removePermissions` | The tools a profile turns off in each AI that has a filter, and the way back. |
+| `jsonSpans`, `nodeAt`, `setMember`, `removeMember`, `removeItem`, `parseJsonc`, `textChange`, `undoTextChange` | Editing a JSON file in place (comments allowed), keeping every other byte. |
 | `measureServer`, `inspectServer`, `measureAll`, `estimateTokens`, `listingCost` | Measuring MCP servers (tools and instructions text) and estimating token cost. |
 | `routerSkill`, `routerRule`, `ROUTER_NAME`, `SERVER_NAME`, `SERVER_ARGS` | The router and the connector registration. |
 | `manifestFromDisk`, `manifestToDisk`, `profilesConfigFromDisk`, `autoStateFromDisk` | The format of the files in `~/.specialist-agent`, shared with the manager. |

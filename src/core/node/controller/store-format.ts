@@ -6,9 +6,11 @@
 // profiles.json          { version, pinned, budget, profiles: { <id>: { name, description, keywords, categories, catalogItems, include, exclude, tools } } }
 // controller.json        { enabled, since, lastSwitch, lastFailure }
 // mcp-measurements.json  { <fingerprint>: { tools, at, instructions? } }
+// tool-filters.json      { version, filters: { <ai>: { file, at, edits: [{ start, removed, inserted }], before, after, created: { file, permissions, deny }, connectors: [{ id, connector, enabled, total, rules?, line?, previous? }] } } }
 // saved-settings.json    { version, stashed: [{ id, kind, source, file, project?, path, value, group?, wholeGroup?, change: { start, end, removed }, afterHash, at }] }
 import { AIS, KIND_SEGMENT, type Ai, type CreatedEntry, type ItemKind, type Lever, type Manifest, type Profile, type ProfileState, type ProfilesConfig, type StoredItem } from '../../controller/types.ts'
 import { cleanTools } from '../../controller/profiles.ts'
+import type { TextEdit } from '../../controller/tool-filter-text.ts'
 import type { McpTool } from '../../controller/tokens.ts'
 
 type Obj = Record<string, unknown>
@@ -54,6 +56,9 @@ const validLever = (v: unknown): boolean => isObj(v) && (v.mode === 'file' ? typ
 
 // --- manifest
 
+const newlyFromDisk = (v: unknown) => (isObj(v) ? { newlyCreated: { file: !!v.file, parent: !!v.parent } } : {})
+const newlyToDisk = (n: { file: boolean; parent: boolean } | undefined) => (n ? { newlyCreated: { file: n.file, parent: n.parent } } : {})
+
 function storedFromDisk(g: Obj): StoredItem {
   return {
     id: String(g.id ?? ''),
@@ -67,6 +72,7 @@ function storedFromDisk(g: Obj): StoredItem {
     lever: leverFromDisk(g.lever),
     storedPath: typeof g.storedPath === 'string' ? g.storedPath : null,
     ...('previous' in g ? { previous: g.previous } : {}),
+    ...newlyFromDisk(g.newlyCreated),
     ...optional('instructionsFile', typeof g.instructionsFile === 'string' ? g.instructionsFile : undefined),
     ...optional('catalogId', typeof g.catalogId === 'string' ? g.catalogId : undefined),
     at: String(g.at ?? ''),
@@ -86,6 +92,7 @@ function storedToDisk(s: StoredItem): Obj {
     lever: leverToDisk(s.lever),
     storedPath: s.storedPath,
     ...(s.previous !== undefined ? { previous: s.previous } : {}),
+    ...newlyToDisk(s.newlyCreated),
     ...optional('instructionsFile', s.instructionsFile),
     ...optional('catalogId', s.catalogId),
     at: s.at,
@@ -93,12 +100,13 @@ function storedToDisk(s: StoredItem): Obj {
 }
 
 function createdFromDisk(c: Obj): CreatedEntry {
-  const n = isObj(c.newlyCreated) ? c.newlyCreated : null
   return {
     ai: String(c.ai ?? '') as Ai,
     lever: leverFromDisk(c.lever),
     value: c.value,
-    ...(n ? { newlyCreated: { file: !!n.file, parent: !!n.parent } } : {}),
+    ...newlyFromDisk(c.newlyCreated),
+    // Only white space: it is written back as it is.
+    ...optional('fileEnd', typeof c.fileEnd === 'string' && !c.fileEnd.trim() ? c.fileEnd : undefined),
   }
 }
 
@@ -107,7 +115,8 @@ function createdToDisk(c: CreatedEntry): Obj {
     ai: c.ai,
     lever: leverToDisk(c.lever),
     value: c.value,
-    ...(c.newlyCreated ? { newlyCreated: { file: c.newlyCreated.file, parent: c.newlyCreated.parent } } : {}),
+    ...newlyToDisk(c.newlyCreated),
+    ...optional('fileEnd', c.fileEnd),
   }
 }
 
@@ -198,7 +207,7 @@ export function profilesConfigFromDisk(raw: unknown): ProfilesConfig {
   const c = isObj(raw) ? raw : {}
   const profiles: Record<string, Partial<Profile>> = {}
   if (isObj(c.profiles)) for (const [id, p] of Object.entries(c.profiles)) if (isObj(p)) profiles[id] = profileFromDisk(p)
-  return { version: 1, pinned: strings(c.pinned), profiles, budget: budgetFromDisk(c.budget) }
+  return { version: 1, pinned: strings(c.pinned), profiles, budget: budgetFromDisk(c.budget), router: c.router !== false }
 }
 
 /** The disk profiles.json with a new pinned list; everything else the file had stays as it was. */
@@ -303,6 +312,78 @@ export function measurementsFromDisk(raw: unknown): Measurements {
 }
 
 export const measurementsToDisk = (m: Measurements): Obj => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { tools: v.tools, at: v.at, ...optional('instructions', v.instructions || undefined) }]))
+
+// --- tool-filters.json: the tools a profile turned off in the connectors of each AI, with the way back
+
+/** A connector of a filter. */
+export interface ToolFilterEntry {
+  id: string
+  connector: string
+  enabled: string[]
+  total: number
+  /** Claude Code and OpenCode: the rules the profile added. */
+  rules?: string[]
+  /** The other AIs: the line or value written and the one it replaced (null: there was none). */
+  line?: string
+  previous?: string | null
+}
+
+export interface ToolFilter {
+  file: string
+  at: string
+  /** In the order they were made; undone from the last to the first. */
+  edits: TextEdit[]
+  /** Fingerprints (SHA-256) of the file before and after. */
+  before: string
+  after: string
+  /** What did not exist in the file: it leaves too when nothing else is in it. */
+  created: { file: boolean; permissions: boolean; deny: boolean }
+  connectors: ToolFilterEntry[]
+}
+
+export const TOOL_FILTERS_VERSION = 1
+
+/** The filters by AI, each still as it is on disk (`toolFilterFromDisk`); an empty file has none. null: another version. */
+export function toolFiltersFromDisk(raw: Obj): Obj | null {
+  if (!Object.keys(raw).length) return {}
+  return raw.version === TOOL_FILTERS_VERSION && isObj(raw.filters) ? raw.filters : null
+}
+
+export const toolFiltersToDisk = (filters: Obj): Obj => ({ version: TOOL_FILTERS_VERSION, filters })
+
+/** One AI's filter, or null when it is out of shape: it is the only way back, so a guess would lose something. */
+export function toolFilterFromDisk(f: unknown): ToolFilter | null {
+  if (!isObj(f) || typeof f.file !== 'string' || typeof f.before !== 'string' || typeof f.after !== 'string' || !isObj(f.created) || !Array.isArray(f.edits) || !Array.isArray(f.connectors)) return null
+  const isEdit = (e: unknown): e is Obj => isObj(e) && Number.isInteger(e.start) && typeof e.removed === 'string' && typeof e.inserted === 'string'
+  const isEntry = (c: unknown): c is Obj => isObj(c) && typeof c.connector === 'string' && (c.rules === undefined || Array.isArray(c.rules)) && (c.line === undefined || typeof c.line === 'string')
+  if (!f.edits.every(isEdit) || !f.connectors.every(isEntry)) return null
+  return {
+    file: f.file,
+    at: String(f.at ?? ''),
+    edits: f.edits.map((e) => ({ start: e.start as number, removed: e.removed as string, inserted: e.inserted as string })),
+    before: f.before,
+    after: f.after,
+    created: { file: f.created.file === true, permissions: f.created.permissions === true, deny: f.created.deny === true },
+    connectors: f.connectors.map((c) => ({
+      id: String(c.id ?? ''),
+      connector: c.connector as string,
+      enabled: strings(c.enabled),
+      total: Number(c.total) || 0,
+      ...optional('rules', c.rules === undefined ? undefined : strings(c.rules)),
+      ...(typeof c.line === 'string' ? { line: c.line, previous: typeof c.previous === 'string' ? c.previous : null } : {}),
+    })),
+  }
+}
+
+export const toolFilterToDisk = (f: ToolFilter): Obj => ({
+  file: f.file,
+  at: f.at,
+  edits: f.edits.map((e) => ({ start: e.start, removed: e.removed, inserted: e.inserted })),
+  before: f.before,
+  after: f.after,
+  created: { file: f.created.file, permissions: f.created.permissions, deny: f.created.deny },
+  connectors: f.connectors.map((c) => ({ id: c.id, connector: c.connector, enabled: c.enabled, total: c.total, ...optional('rules', c.rules), ...(c.line !== undefined ? { line: c.line, previous: c.previous ?? null } : {}) })),
+})
 
 // --- saved-settings.json: hooks and permission rules taken out of a Claude Code settings file
 

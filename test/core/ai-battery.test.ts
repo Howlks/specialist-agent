@@ -1,14 +1,15 @@
 // The common battery: the same cases for every AI of `AIS`, each in a new fake home. A new AI needs its part in
 // `AI_PARTS` (fake-home.ts) and passes here before anything else.
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { aiOfClientName, AIS, AI_NAME, KIND_SEGMENT, type Ai } from '../../src/core/controller/types.ts'
+import { SERVER_NAME } from '../../src/core/controller/router.ts'
 import { parseJsonc } from '../../src/core/controller/json-edit.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { sharedSkillsOwner, triggerCost } from '../../src/core/node/controller/table-adapter.ts'
 import type { OS } from '../../src/core/types.ts'
-import { AI_PARTS, makeAiHome, skill, snapshot, write } from './fake-home.ts'
+import { AI_PARTS, makeAiHome, removeRouter, skill, snapshot, write } from './fake-home.ts'
 
 const open = (h: { home: string; project: string }, os: OS = 'linux', project = true, env: Record<string, string> = {}) => createController({ home: h.home, project: project ? h.project : null, env, os })
 const state = (h: { root: string }) => snapshot(h.root, (rel) => rel.startsWith('home/.specialist-agent') || rel.endsWith('.sa-bak'))
@@ -55,11 +56,13 @@ describe.each(AIS.flatMap((ai) => (['linux', 'win'] as const).map((os) => [ai, o
       // The router and the connector are seen by the AI itself.
       expect(ctl.items(ai).filter((i) => ['specialist-context', 'specialist-context-router'].includes(i.name)).map((i) => i.kind).sort(), id).toEqual(['mcp', 'skill'])
       expect(ctl.unstore([id], { ai })[0]!.errors, id).toEqual([])
+      removeRouter(ctl)
       expect(state(h), id).toEqual(before)
     }
     const stored = ctl.store([], { ai, all: true })[0]!
     expect(stored.errors).toEqual([])
     expect(ctl.unstore([], { ai, all: true })[0]!.errors).toEqual([])
+    removeRouter(ctl)
     // An object emptied on the way no longer says whether its last member had a comma after it.
     const noTrailing = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.replace(/,(\s*[}\]])/g, '$1')]))
     expect(noTrailing(state(h))).toEqual(noTrailing(before))
@@ -129,11 +132,47 @@ describe('each new AI writes and reads its own shape', { timeout: 60000 }, () =>
     expect(r.file).toBe('.config/devin/mcp_config.json')
     expect(r.data.mcpServers.x).toEqual({ transport: 'http', ...remote })
   })
-  it('OpenCode: mcp.servers, the command as a list and environment', () => {
+  it('OpenCode: the command as a list and environment, in the mcp.servers the file has', () => {
     const r = registered('opencode', local)
     expect(r.file).toBe('.config/opencode/opencode.jsonc')
     expect(r.data.mcp.servers.x).toEqual({ type: 'local', command: ['npx', 'x-mcp'], environment: { K: 'v' } })
     expect(registered('opencode', remote).data.mcp.servers.x).toEqual({ type: 'remote', ...remote })
+  })
+  // OpenCode 1.18.0 and older refuse to start with `mcp.servers`.
+  it('OpenCode: a new server goes in mcp.<name>, unless the file already has mcp.servers; both are read', () => {
+    const x = { type: 'remote', ...remote }
+    const own = { type: 'local', command: ['own'] }
+    const after = (config: object | null) => {
+      const h = makeAiHome('opencode')
+      const file = join(h.home, '.config', 'opencode', config ? 'opencode.jsonc' : 'opencode.json')
+      if (config) write(file, config)
+      else rmSync(join(h.home, '.config', 'opencode', 'opencode.jsonc'))
+      const ctl = open(h)
+      expect(ctl.register('opencode', 'x', remote)).toEqual({ status: 'created', file })
+      expect(ctl.register('opencode', 'x', remote).status).toBe('exists')
+      const names = ctl.items('opencode').filter((i) => i.kind === 'mcp' && i.scope === 'user').map((i) => i.name)
+      return { mcp: (parseJsonc(readFileSync(file, 'utf8')) as Record<string, any>).mcp, names: names.sort() }
+    }
+    expect(after(null)).toEqual({ mcp: { x }, names: ['x'] })
+    expect(after({})).toEqual({ mcp: { x }, names: ['x'] })
+    expect(after({ mcp: { own } })).toEqual({ mcp: { own, x }, names: ['own', 'x'] })
+    expect(after({ mcp: { servers: {} } })).toEqual({ mcp: { servers: { x } }, names: ['x'] })
+    expect(after({ mcp: { own, servers: { b: own } } })).toEqual({ mcp: { own, servers: { b: own, x } }, names: ['b', 'own', 'x'] })
+    // A server called "servers", in the older shape.
+    expect(after({ mcp: { servers: own } })).toEqual({ mcp: { servers: own, x }, names: ['servers', 'x'] })
+  })
+  it('OpenCode: storing and returning in a file without mcp.servers leaves it as it was', () => {
+    const h = makeAiHome('opencode')
+    const file = join(h.home, '.config', 'opencode', 'opencode.jsonc')
+    write(file, { mcp: { own: { type: 'local', command: ['own'] } } })
+    const before = readFileSync(file, 'utf8')
+    const ctl = open(h)
+    expect(ctl.store(['opencode:mcp:own'], { ai: 'opencode' })[0]!.errors).toEqual([])
+    const off = (parseJsonc(readFileSync(file, 'utf8')) as Record<string, any>).mcp
+    expect(Object.keys(off)).toEqual([SERVER_NAME])
+    expect(ctl.unstore(['opencode:mcp:own'], { ai: 'opencode' })[0]!.errors).toEqual([])
+    removeRouter(ctl)
+    expect(readFileSync(file, 'utf8')).toBe(before)
   })
 
   it('a name taken in the second file an AI reads is not registered again', () => {

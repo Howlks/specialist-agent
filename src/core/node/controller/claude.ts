@@ -302,6 +302,7 @@ export function createClaudeAdapter(env: Environment): Adapter {
     inventory,
     servers: () => servers(false),
     allServers: () => servers(true),
+    namesOnly: (c) => toolSearch() && c.alwaysLoad !== true,
     router() {
       const json = readJson<ClaudeJson>(p.json, {})
       // The controller's plugin covers the connector only where Claude Code loads it: on, and of the user or of this project.

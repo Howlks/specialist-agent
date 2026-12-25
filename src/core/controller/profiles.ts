@@ -3,7 +3,7 @@
 import type { Catalog } from '../types.ts'
 import { t } from '../texts.ts'
 import { createIndex, search, terms } from './ranking.ts'
-import type { Profile, ProfilesConfig } from './types.ts'
+import type { ContextItem, ItemKind, Profile, ProfilesConfig } from './types.ts'
 
 interface Base {
   theme?: string
@@ -142,21 +142,44 @@ export interface ProfileCandidate {
   description: string
   tags: readonly string[]
   catalogId?: string
+  /** The kind, when known: only a connector (`mcp`) matches the profile's `tools`. */
+  kind?: ItemKind
+}
+
+/** The tools the profile's `tools` keeps of this connector, by its id or name without case; null: it does not name it. */
+export function toolsFor(tools: Record<string, string[]> | undefined, item: { id: string; name: string }): string[] | null {
+  const key = Object.keys(tools ?? {}).find((k) => [item.id.toLowerCase(), item.name.toLowerCase()].includes(k.trim().toLowerCase()))
+  return key === undefined ? null : tools![key]!
+}
+
+/**
+ * Whether an item matches a pin of profiles.json (`pinned`): the whole id, the name or the end of the id, without case;
+ * a plugin also by its name before the @.
+ */
+export function pinMatch(pins: Iterable<string>): (item: Pick<ContextItem, 'id' | 'name' | 'kind'>) => boolean {
+  const set = [...pins].map((p) => String(p).trim().toLowerCase()).filter(Boolean)
+  return (item) => {
+    const id = item.id.toLowerCase()
+    const name = item.name.toLowerCase()
+    return set.some((a) => id === a || name === a || id.endsWith(':' + a) || (item.kind === 'plugin' && name.split('@')[0] === a))
+  }
 }
 
 /** In `include` or `exclude`: by the controller id, the name or the catalog id, without case. */
-const listed = (names: readonly string[], item: ProfileCandidate) => {
+export const listed = (names: readonly string[], item: ProfileCandidate) => {
   const targets = [item.id.toLowerCase(), item.name.toLowerCase(), ...(item.catalogId ? [item.catalogId.toLowerCase()] : [])]
   return names.some((x) => targets.includes(String(x).toLowerCase()))
 }
 
 /**
- * The item belongs to the profile if: it is in include; it is in a pack of the theme; it has the category; or the
- * profile keywords show up in the name or tags (worth 2) or in the description (worth 1), adding up to 2 or more.
+ * The item belongs to the profile if: it is in include; it is a connector in tools; it is in a pack of the theme; it
+ * has the category; or the profile keywords show up in the name or tags (worth 2) or in the description (worth 1),
+ * adding up to 2 or more.
  */
 export function matches(profile: Profile, item: ProfileCandidate): boolean {
   if (listed(profile.exclude, item)) return false
   if (listed(profile.include, item)) return true
+  if (item.kind === 'mcp' && toolsFor(profile.tools, item)) return true
   if (item.catalogId && profile.catalogItems.includes(item.catalogId)) return true
   if (item.tags.some((x) => profile.categories.includes(x))) return true
   const keys = new Set(profile.keywords.flatMap(terms))

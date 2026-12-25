@@ -3,7 +3,7 @@
 // when the person turned on automatic mode (`auto on`): then the confirmation was given in advance.
 import { undoCommand } from '../../core/controller/hook.ts'
 import type { Ai } from '../../core/controller/types.ts'
-import type { Controller } from '../../core/node/controller/controller.ts'
+import type { ChangeResult, Controller } from '../../core/node/controller/controller.ts'
 import { t } from '../../core/texts.ts'
 import { MCP_CLIENTS } from '../controller.ts'
 import { CLI } from '../ui.ts'
@@ -53,6 +53,12 @@ type Args = Record<string, unknown>
 /** The MCP client did not identify itself as one of the served ones: nothing is read or changed in any AI. */
 const unknownClient = () => t().mcp.unknownClient(MCP_CLIENTS)
 
+/** The connectors the profile keeps only some tools of, and the ones it could not filter, with the reason. */
+const toolFilters = (r: ChangeResult) => ({
+  filtered: (r.toolFilters?.filtered ?? []).map((x) => ({ connector: x.connector, enabled: x.enabled.length, total: x.total })),
+  unfiltered: (r.toolFilters?.whole ?? []).map((x) => ({ connector: x.connector, reason: x.reason, ...(x.estimated ? {} : { tokens: x.tokens }) })),
+})
+
 export function controllerTools(ctl: () => Controller, ai: () => Ai | null) {
   return {
     find_skills({ task, limit = 5 }: Args) {
@@ -90,6 +96,7 @@ export function controllerTools(ctl: () => Controller, ai: () => Ai | null) {
             enabled: r.enable.map((i) => i.id),
             stored: r.store.length,
             savings: r.savings,
+            ...toolFilters(r),
             restart: r.restartNeeded ? t().mcp.restart : null,
             undo: undoCommand(who),
             notice: x.applied(String(r.profile), undoCommand(who)),
@@ -103,6 +110,7 @@ export function controllerTools(ctl: () => Controller, ai: () => Ai | null) {
           enabled: r.enable.map((i) => i.id),
           stored: r.store.length,
           savings: r.savings,
+          ...toolFilters(r),
           restart: r.restartNeeded ? t().mcp.restart : null,
           // With the AI that asked: without --ai the terminal would apply it to Claude Code.
           command: `${CLI} profile ${r.profile} --ai ${who}`,

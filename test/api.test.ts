@@ -108,6 +108,16 @@ describe('library API', { timeout: 120000 }, () => {
     for (const name of ['saveProfile', 'explainProfile']) expect(typeof (ctl as Record<string, unknown>)[name], name).toBe('function')
   })
 
+  it('exports the JSON edits in place, the pin match and the tool filters', async () => {
+    const pure = ['jsonSpans', 'nodeAt', 'setMember', 'removeMember', 'removeItem', 'parseJsonc', 'textChange', 'undoTextChange', 'pinMatch', 'toolsFor', 'denyRules', 'addDeny', 'removeDeny', 'setEnabledTools', 'restoreEnabledTools', 'applyEdit', 'undoEdit']
+    const browser = (await import('../src/browser.ts')) as Record<string, unknown>
+    for (const name of [...pure, 'createToolFilters', 'toolFiltersFromDisk', 'toolFilterFromDisk']) expect(typeof (api as Record<string, unknown>)[name], name).toBe('function')
+    for (const name of pure) expect(typeof browser[name], name).toBe('function')
+    expect(api.TOOL_FILTERS_FILE).toBe('tool-filters.json')
+    const ctl = api.createController({ home: makeHome().home, project: null, env: {}, os: 'linux' })
+    expect(typeof ctl.connectorTools).toBe('function')
+  })
+
   it('exports the project manifest: reading, checking, comparing, building and the controller methods', () => {
     for (const name of ['parseProjectManifest', 'checkProjectManifest', 'analyzedCommit', 'diffProjectManifest', 'projectEntriesFromItems', 'projectManifestText', 'projectManifestToDisk', 'projectProfile', 'needsCommit', 'gitHead', 'projectFolder', 'installedFolder', 'withFolderCommits', 'readProjectManifest'])
       expect(typeof (api as Record<string, unknown>)[name], name).toBe('function')

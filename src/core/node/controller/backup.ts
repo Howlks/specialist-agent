@@ -344,6 +344,16 @@ export function createBackup(ctx: BackupContext) {
       }
       if (Object.keys(orders).length) lib.addOrders(orders)
     }
+    // The items are already in the library: a profiles.json that cannot be read or written is reported, not thrown.
+    // Before the router: the backup's `router: false` counts.
+    let profiles: ImportResult['profiles']
+    let profilesError: string | undefined
+    try {
+      profiles = receiveProfiles(input.profiles, simulate)
+    } catch (e) {
+      profiles = 'failed'
+      profilesError = (e as Error).message
+    }
     const router: string[] = []
     let routerError: string | undefined
     if (!simulate && !noRouter) {
@@ -354,15 +364,6 @@ export function createBackup(ctx: BackupContext) {
           routerError = (e as Error).message
         }
       }
-    }
-    // The items are already in the library: a profiles.json that cannot be read or written is reported, not thrown.
-    let profiles: ImportResult['profiles']
-    let profilesError: string | undefined
-    try {
-      profiles = receiveProfiles(input.profiles, simulate)
-    } catch (e) {
-      profiles = 'failed'
-      profilesError = (e as Error).message
     }
     return { items, profiles, ...(profilesError ? { profilesError } : {}), router, ...(routerError ? { routerError } : {}), simulated: simulate }
   }

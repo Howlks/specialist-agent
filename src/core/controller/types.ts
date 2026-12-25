@@ -121,6 +121,12 @@ export interface ContextItem {
   hasHooks?: boolean
   /** MCP: tool names, when measured. */
   tools?: string[]
+  /** MCP, when measured: the names of the tools that are on (a filter of the AI's own files may turn some off). */
+  enabledTools?: string[]
+  /** MCP, when measured: what each tool costs in every conversation while it is on. */
+  costPerTool?: Record<string, number>
+  /** MCP, when measured: only the tool names enter the context (Claude Code's tool search). */
+  namesOnly?: boolean
   /** MCP of a project's .mcp.json that Claude Code has not approved yet: it does not load and is not offered. */
   pendingApproval?: boolean
   /** The item's id in a catalog, when recognized. */
@@ -146,6 +152,8 @@ export interface StoredItem {
   storedPath: string | null
   /** toml and flag: the previous value (null = the key did not exist). */
   previous?: unknown
+  /** flag: the file, or the parent key (enabledPlugins), did not exist: they go too if they end up empty. */
+  newlyCreated?: { file: boolean; parent: boolean }
   instructionsFile?: string
   catalogId?: string
   at: string
@@ -159,6 +167,8 @@ export interface CreatedEntry {
   value: unknown
   /** The file, or the parent key (mcpServers), did not exist: they go too if they end up empty. */
   newlyCreated?: { file: boolean; parent: boolean }
+  /** toml: the spaces and line breaks the file ended with, given back when the table leaves as the last one in it. */
+  fileEnd?: string
 }
 
 export interface ProfileState {
@@ -196,8 +206,8 @@ export interface Profile {
   include: string[]
   exclude: string[]
   /**
-   * Connector name to the tools the profile keeps on, with the names the connector announces. Read and kept; this
-   * controller does not filter a connector's tools by it.
+   * Connector (its name or id) to the tools the profile keeps on, with the names the connector announces. The connector
+   * belongs to the profile (`exclude` wins), and applying it turns the other tools off in the AIs that can do it.
    */
   tools?: Record<string, string[]>
 }
@@ -209,6 +219,8 @@ export interface ProfilesConfig {
   profiles: Record<string, Partial<Profile>>
   /** The always-on limit per AI, in tokens: a whole number greater than 0. */
   budget?: Partial<Record<Ai, number>>
+  /** `false`: the router and the connector are never created, and unchanged ones leave at the next change. Absent: true. */
+  router?: boolean
 }
 
 /** The id of an item, with the contract segments for the kind and the project scope. */

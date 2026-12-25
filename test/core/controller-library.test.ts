@@ -8,7 +8,7 @@ import { appendTable, parseToml, tableByPath } from '../../src/core/controller/t
 import { commandDescription, descriptionWithoutSecrets } from '../../src/core/controller/mcp-description.ts'
 import { createController } from '../../src/core/node/controller/controller.ts'
 import { measureServer } from '../../src/core/node/controller/measure.ts'
-import { makeHome, skill, snapshot, write } from './fake-home.ts'
+import { makeHome, removeRouter, skill, snapshot, write } from './fake-home.ts'
 
 import { catalog } from './fake-catalog.ts'
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
@@ -45,7 +45,8 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(json(join(home.home, '.claude.json')).mcpServers['specialist-context'].args).toContain('--compact')
     const [d] = ctl.unstore([], { ai: 'claude', all: true })
     expect(ids(d!.enable)).toEqual(['claude:agent:game-designer', 'claude:command:deploy', 'claude:skill:remotion-video'])
-    // Empty library: the router and the server go, and everything is as before, byte by byte.
+    // Without the router and the server, which stay, everything is as before, byte by byte.
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
@@ -58,6 +59,7 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(cfg.numStartups).toBe(3)
     expect(json(join(home.home, '.specialist-agent', 'library', 'claude', 'mcp', 'playwright.json'))).toEqual({ type: 'stdio', command: 'npx', args: ['@playwright/mcp@latest'] })
     ctl.unstore(['claude:mcp:playwright'])
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
@@ -70,6 +72,7 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(plugin.inLibrary).toBe(true)
     expect(plugin.tokens).toBe(0)
     ctl.unstore(['vid@mkt'], { ai: 'claude' })
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
@@ -84,6 +87,7 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(tableByPath(parseToml(toml), ['mcp_servers', 'specialist-context'])!.values.args).toContain('--compact')
     expect(existsSync(join(home.home, '.agents', 'skills', 'specialist-context-router', 'SKILL.md'))).toBe(true)
     ctl.unstore(['codex:mcp:blender'])
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
@@ -94,44 +98,83 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers.figma).toBeUndefined()
     expect(json(join(home.home, '.cursor', 'mcp.json')).mcpServers['specialist-context']).toBeTruthy()
     ctl.unstore([], { ai: 'cursor', all: true })
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
-  it("when Claude Code's router goes, Cursor (which relied on it) gets its own", () => {
-    const { home, ctl } = fresh()
-    const claudeRouter = join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md')
-    const cursorRouter = join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md')
-    ctl.store(['remotion-video'], { ai: 'claude' })
-    ctl.store(['cursor-web'], { ai: 'cursor' })
-    // Cursor reads ~/.claude/skills: it saw the Claude Code router and made none.
-    expect(existsSync(claudeRouter)).toBe(true)
-    expect(existsSync(cursorRouter)).toBe(false)
-    const [r] = ctl.unstore([], { ai: 'claude', all: true })
-    expect(existsSync(claudeRouter)).toBe(false)
-    expect(existsSync(cursorRouter)).toBe(true)
-    expect(r!.router).toContain(cursorRouter)
-    expect(ctl.library.read().created.some((c) => c.ai === 'cursor' && c.lever.mode === 'file' && c.lever.path === cursorRouter)).toBe(true)
-    // When Cursor's library empties too, its router goes as well.
-    ctl.unstore([], { ai: 'cursor', all: true })
-    expect(existsSync(cursorRouter)).toBe(false)
+  it('once created, the router and the connector stay when the library empties, and restore leaves them too', () => {
+    for (const ai of ['claude', 'cursor', 'codex'] as const) {
+      const { ctl, snap } = fresh()
+      ctl.store([], { ai, all: true })
+      const [r] = ctl.unstore([], { ai, all: true })
+      expect(r!.router).toEqual([])
+      const created = ctl.library.read().created
+      expect(created.map((c) => c.ai)).toEqual([ai, ai])
+      const on = snap()
+      expect(ctl.items(ai).filter((i) => /^specialist-context/.test(i.name)).map((i) => i.kind).sort()).toEqual(['mcp', 'skill'])
+      ctl.applyProfile('video', ai)
+      expect(ctl.restore(ai)!.router).toEqual([])
+      expect(snap()).toEqual(on)
+      expect(ctl.library.read().created).toEqual(created)
+      // Taken out by hand, it does not come back with a change that leaves nothing in use.
+      removeRouter(ctl)
+      const without = snap()
+      const item = ctl.items(ai).find((i) => i.manageable && i.enabled && i.kind === 'skill')!
+      ctl.store([item.id], { noRouter: true })
+      expect(ctl.unstore([item.id])[0]!.router).toEqual([])
+      expect(snap()).toEqual(without)
+    }
   })
 
-  it("a Cursor project rule does not stand in for the user router Cursor relied on when Claude Code's goes", () => {
+  it('`router: false` in profiles.json: none is created, one created before leaves at the next change, and a changed one stays and is listed', () => {
+    const { home, ctl, snap } = fresh()
+    const file = join(home.home, '.specialist-agent', 'profiles.json')
+    const off = () => write(file, { version: 1, router: false })
+    const before = snap()
+    ctl.store(['frontend-ui'], { ai: 'claude' })
+    expect(ctl.profilesConfig().router).toBe(true)
+    off()
+    expect(ctl.profilesConfig().router).toBe(false)
+    expect(ctl.ensureRouter('cursor')).toEqual([])
+    expect(ctl.ensureRouter('cursor', { simulate: true })).toEqual([])
+    // noRouter touches nothing, also with the router off.
+    expect(ctl.store(['deploy'], { ai: 'claude', noRouter: true })[0]!.router).toEqual([])
+    expect(ctl.library.read().created).toHaveLength(2)
+    // It leaves with something still stored.
+    const router = join(home.home, '.claude', 'skills', 'specialist-context-router', 'SKILL.md')
+    const [r] = ctl.store(['sql-helper'], { ai: 'claude' })
+    expect(r!.router).toHaveLength(2)
+    expect(r!.router).toContain(`- ${router}`)
+    expect(existsSync(router)).toBe(false)
+    expect(ctl.applyProfile('video', 'claude').router).toEqual([])
+    ctl.restore('claude')
+    ctl.unstore([], { ai: 'claude', all: true })
+    expect(snap()).toEqual(before)
+
+    write(file, { version: 1 })
+    ctl.store(['frontend-ui'], { ai: 'claude' })
+    writeFileSync(router, readFileSync(router, 'utf8') + 'mine')
+    off()
+    expect(ctl.unstore(['frontend-ui'], { ai: 'claude' })[0]!.router).toContain(`= ${router}`)
+    expect(readFileSync(router, 'utf8')).toMatch(/mine$/)
+    expect(ctl.library.read().created).toEqual([])
+  })
+
+  it('only the boolean false turns the router off, and every write of profiles.json keeps the key', () => {
     const { home, ctl } = fresh()
-    const cursorRouter = join(home.home, '.cursor', 'skills', 'specialist-context-router', 'SKILL.md')
-    const rule = join(home.project, '.cursor', 'rules', 'specialist-context-router.mdc')
-    ctl.store(['remotion-video'], { ai: 'claude' })
-    ctl.store(['cursor-web'], { ai: 'cursor' })
-    expect(ctl.ensureRouter('cursor', { project: true })).toContain(rule)
-    // Claude Code's library empties while another project is open: Cursor still needs a router in every project.
-    const other = join(home.root, 'other-project')
-    mkdirSync(other, { recursive: true })
-    const elsewhere = createController({ home: home.home, project: other, env: {}, os: 'linux', catalog, now: NOW })
-    const [r] = elsewhere.unstore([], { ai: 'claude', all: true })
-    expect(existsSync(cursorRouter)).toBe(true)
-    expect(r!.router).toContain(cursorRouter)
-    // The project rule stays as it was.
-    expect(existsSync(rule)).toBe(true)
+    const file = join(home.home, '.specialist-agent', 'profiles.json')
+    for (const router of ['false', 0, null, true]) {
+      write(file, { version: 1, router })
+      expect(ctl.profilesConfig().router).toBe(true)
+      ctl.pin(['caveman'])
+      expect(json(file).router).toBe(router)
+    }
+    write(file, { version: 1, router: false })
+    const mine = { ...ctl.profiles()[0]!, id: 'mine' }
+    for (const change of [() => ctl.pin(['caveman']), () => ctl.unpin(['caveman']), () => ctl.setBudget('claude', 500), () => ctl.saveProfile(mine), () => ctl.deleteProfile('mine')]) {
+      change()
+      expect(json(file).router).toBe(false)
+    }
   })
 
   it('a JSON file on a single line stays on a single line, and the way back leaves it byte by byte', () => {
@@ -144,6 +187,7 @@ describe('library: store and return', { timeout: 30000 }, () => {
     expect(stored.trimEnd()).not.toContain('\n')
     expect(JSON.parse(stored).mcpServers.figma).toBeUndefined()
     ctl.unstore(['figma'], { ai: 'cursor' })
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
@@ -253,6 +297,7 @@ describe('the shared home-folder files keep the format the manager reads', { tim
     expect(m.created).toContainEqual(unknownCreated)
     expect(m.stored.some((g: { name: string }) => g.name === 'frontend-ui')).toBe(true)
     ctl.unstore(['frontend-ui'], { ai: 'claude' })
+    removeRouter(ctl)
     ctl.library.setProfile('claude', { active: 'web', before: [], at: '2026-11-09T12:00:00.000Z' })
     m = json(manifestFile)
     expect(m.stored).toEqual([unknownStored])
@@ -287,6 +332,7 @@ describe('profiles: turn on, turn off and restore', { timeout: 30000 }, () => {
     const back = ctl.restore('claude')!
     expect(back.errors).toEqual([])
     expect(ctl.context(['claude'])[0]!.profile).toBeNull()
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
     expect(ctl.restore('claude')).toBeNull()
   })
@@ -352,6 +398,7 @@ describe('profiles: turn on, turn off and restore', { timeout: 30000 }, () => {
     // blender is about games (3D): it stays on.
     expect(ids(r.store)).not.toContain('codex:mcp:blender')
     ctl.restore('codex')
+    removeRouter(ctl)
     expect(snap()).toEqual(before)
   })
 
@@ -736,7 +783,7 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     expect(read(toml)).toBe(before)
   })
 
-  it('the Codex connector table the person changed (args, another key, a subtable) stays when the library empties', () => {
+  it('the Codex connector table the person changed (args, another key, a subtable) stays when the router is turned off', () => {
     for (const change of [
       (text: string) => text.replace('"--compact"', '"--compact", "--extra"'),
       (text: string) => text.replace(/(\[mcp_servers\.specialist-context\]\n)/, '$1env = { KEY = "x" }\n'),
@@ -748,7 +795,8 @@ describe('the npx server registration on Windows (R14) and the secret out of the
       expect(tableByPath(parseToml(read(toml)), ['mcp_servers', 'specialist-context'])).toBeTruthy()
       writeFileSync(toml, change(read(toml)))
       const edited = read(toml)
-      ctl.unstore(['codex:mcp:blender'])
+      write(join(home.home, '.specialist-agent', 'profiles.json'), { version: 1, router: false })
+      expect(ctl.unstore(['codex:mcp:blender'])[0]!.router.join(' ')).toMatch(/= \S*config\.toml.*mcp_servers\.specialist-context/)
       // Only the blender line changed back: the edited connector table is all there.
       expect(read(toml)).toBe(edited.replace('[mcp_servers.blender]\nenabled = false\n', '[mcp_servers.blender]\n'))
       expect(ctl.library.read().created.filter((c) => c.ai === 'codex')).toEqual([])
@@ -756,6 +804,7 @@ describe('the npx server registration on Windows (R14) and the secret out of the
     // Unchanged, it goes.
     const { home, ctl } = fresh()
     ctl.store(['codex:mcp:blender'])
+    write(join(home.home, '.specialist-agent', 'profiles.json'), { version: 1, router: false })
     const r = ctl.unstore(['codex:mcp:blender'])
     expect(r[0]!.router.join(' ')).toContain('mcp_servers.specialist-context')
     expect(tableByPath(parseToml(read(join(home.home, '.codex', 'config.toml'))), ['mcp_servers', 'specialist-context'])).toBeUndefined()

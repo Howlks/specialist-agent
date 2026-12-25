@@ -42,16 +42,18 @@ export async function profile(ctl: Controller, rest: string[], flags: Flags): Pr
   if (flags.restore) {
     if (name) throw new UsageError(t().prof.restoreNoName)
     let nothing = true
+    let failed = false
     for (const ai of askedAis(ctl, flags)) {
       const r = ctl.restore(ai, { simulate: !!flags.simulate })
       if (!r) continue
       nothing = false
+      failed ||= r.errors.length > 0
       showChange(r)
     }
     if (nothing) say(c.dim(`  ${t().prof.noActiveProfile(CLI)}`))
-    else if (!flags.simulate) say(c.green(`\n  ✓ ${t().prof.restored}`))
+    else if (!flags.simulate && !failed) say(c.green(`\n  ✓ ${t().prof.restored}`))
     say()
-    return 0
+    return failed ? 1 : 0
   }
   if (!name) return list(ctl)
   const pinAction = PIN_ACTIONS[name.toLowerCase()]
