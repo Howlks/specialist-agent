@@ -559,6 +559,26 @@ describe('the other AIs, more', { timeout: 60000 }, () => {
     expect(JSON.parse(read(join(h.home, JSON_AIS.antigravity.file))).mcpServers.web).toEqual({ serverUrl: url, enabledTools: ['browser_click'] })
   })
 
+  it('a server stored by hand with the filter on goes back with its own tools; the others keep the filter', () => {
+    for (const ai of ['antigravity', 'gemini-cli', 'vscode'] as const) {
+      const { h, root, ctl } = setUp({ tools: { playwright: ['browser_click'], blender: ['render'] } })
+      const { file: name } = JSON_AIS[ai]
+      const { allow } = TOOL_LISTS[ai]
+      const file = join(h.home, name)
+      write(file, { mcpServers: { playwright: { ...PLAYWRIGHT, [allow]: ['browser_click', 'browser_navigate'] }, blender: BLENDER } })
+      const before = photo(h)
+      ctl().applyProfile('shots', ai)
+      ctl().store(['playwright'], { ai })
+      const servers = () => JSON.parse(read(file)).mcpServers
+      expect(servers()).toEqual({ blender: { ...BLENDER, [allow]: ['render'] } })
+      ctl().restore(ai)
+      expect(existsSync(join(root, 'tool-filters.json'))).toBe(false)
+      expect(servers()).toEqual({ blender: BLENDER })
+      ctl().unstore(['playwright'], { ai })
+      expect(photo(h)).toEqual(before)
+    }
+  })
+
   it('Gemini CLI: a tool allowed with some arguments is on', () => {
     const { h, ctl } = setUp()
     write(join(h.home, JSON_AIS['gemini-cli'].file), { mcpServers: { playwright: { ...PLAYWRIGHT, includeTools: ['browser_click(x)', 'browser_navigate_back'] } } })

@@ -381,6 +381,24 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     note(ai, null)
   }
 
+  /**
+   * Servers the person is about to store by hand. Where the list is inside the server (`isListAi`), it would go to the
+   * library with it and never come out, so they leave with the tools they had before the profile.
+   */
+  function releaseStored(ai: Ai, items: readonly ContextItem[]): void {
+    const f = isListAi(ai) ? current(ai) : null
+    if (!f || !isListAi(ai)) return
+    const goes = (c: ToolFilterEntry) => items.some((i) => i.kind === 'mcp' && i.name === c.connector && i.path === f.file)
+    const text = f.connectors.some(goes) ? readTextStrict(f.file) : null
+    if (text === null) return
+    readConfigJsonc(f.file, text)
+    const out = f.connectors.filter((c) => goes(c) && c.line !== undefined).reduce((s, c) => restoreToolList(s, c.connector, TOOL_LISTS[ai].allow, c.line!, c.previous ?? null), text)
+    if (out !== text) lib.writeConfigText(f.file, out, text)
+    // The cuts no longer fit the file: the others leave by their own list.
+    const connectors = f.connectors.filter((c) => !goes(c))
+    note(ai, connectors.length ? { ...f, edits: [], before: '', after: '', connectors } : null)
+  }
+
   /** The note first, then the file: the note leaves if the file cannot be written. */
   function writeBoth(ai: Ai, f: ToolFilter, text: string | null, out: string | null): void {
     note(ai, f)
@@ -463,7 +481,7 @@ export function createToolFilters({ root, environment: env, lib, now = () => new
     else put(ai, file, s.filter.connectors, { skip: true })
   }
 
-  return { stateFile, fileOf, current, state, weigh, reader, plan, release, write, reapply }
+  return { stateFile, fileOf, current, state, weigh, reader, plan, release, releaseStored, write, reapply }
 }
 
 export type ToolFilters = ReturnType<typeof createToolFilters>

@@ -673,6 +673,7 @@ export function createController(op: ControllerOptions = {}) {
     return [...can].flatMap(([x, list]) => {
       const picked = all ? list.filter((i) => !isPinned(i, pinned) && i.tokens > 0) : chosen?.get(x) || []
       if (!picked.length) return []
+      if (!simulate) filters.releaseStored(x, picked)
       const r = execute({ ai: x, enable: [], store: picked, pinned: [] }, { simulate, noRouter })
       if (!simulate) for (const i of r.store) lib.updateBefore(x, i.id, true)
       return [r]
