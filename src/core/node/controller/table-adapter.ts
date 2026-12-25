@@ -225,18 +225,23 @@ const ROWS: Record<TableAi, (env: Environment) => Row> = {
     }
   },
 
-  // Skills: https://opencode.ai/docs/skills/. Servers: https://opencode.ai/docs/mcp-servers/ (`mcp.servers.<name>`; the
-  // older `mcp.<name>` is still read, packages/core/src/config/normalize.ts). Files and folder:
+  // Skills: https://opencode.ai/docs/skills/. Servers: https://opencode.ai/docs/mcp-servers/ (`mcp.servers.<name>`).
+  // A new one goes in `mcp.<name>`: OpenCode 1.18.0 and older refuse to start with `mcp.servers` ("Configuration is
+  // invalid"), and 1.0.224 to 1.19.6 read `mcp.<name>`. A file that already has `mcp.servers` keeps it. Files and folder:
   // https://opencode.ai/docs/config/ and packages/core/src/config/discovery.ts. AGENTS.md: https://opencode.ai/docs/rules/.
   opencode(env) {
     const folder = env.env.OPENCODE_CONFIG_DIR || join(configHome(env), 'opencode')
     const placesIn = (dir: string): ServerPlace[] => {
       const files = ['opencode.jsonc', 'opencode.json'].map((f) => join(dir, f))
       const there = files.filter(exists)
-      return (there.length ? there : [files[1]!]).flatMap((file) => [
-        { file, key: ['mcp', 'servers'] },
-        { file, key: ['mcp'], only: (name: string, c: Obj) => (name !== 'servers' && name !== 'timeout') || typeof c.type === 'string' },
-      ])
+      return (there.length ? there : [files[1]!]).flatMap((file) => {
+        const grouped: ServerPlace = { file, key: ['mcp', 'servers'] }
+        const direct: ServerPlace = { file, key: ['mcp'], only: (name, c) => (name !== 'servers' && name !== 'timeout') || typeof c.type === 'string' }
+        const config = readJson<unknown>(file, {})
+        const mcp = isObj(config) && isObj(config.mcp) ? config.mcp : {}
+        // With a `type`, `servers` is a server of that name.
+        return isObj(mcp.servers) && typeof mcp.servers.type !== 'string' ? [grouped, direct] : [direct]
+      })
     }
     const agents = join(folder, 'AGENTS.md')
     return {
