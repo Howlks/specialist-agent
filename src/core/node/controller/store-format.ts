@@ -54,6 +54,9 @@ const validLever = (v: unknown): boolean => isObj(v) && (v.mode === 'file' ? typ
 
 // --- manifest
 
+const newlyFromDisk = (v: unknown) => (isObj(v) ? { newlyCreated: { file: !!v.file, parent: !!v.parent } } : {})
+const newlyToDisk = (n: { file: boolean; parent: boolean } | undefined) => (n ? { newlyCreated: { file: n.file, parent: n.parent } } : {})
+
 function storedFromDisk(g: Obj): StoredItem {
   return {
     id: String(g.id ?? ''),
@@ -67,6 +70,7 @@ function storedFromDisk(g: Obj): StoredItem {
     lever: leverFromDisk(g.lever),
     storedPath: typeof g.storedPath === 'string' ? g.storedPath : null,
     ...('previous' in g ? { previous: g.previous } : {}),
+    ...newlyFromDisk(g.newlyCreated),
     ...optional('instructionsFile', typeof g.instructionsFile === 'string' ? g.instructionsFile : undefined),
     ...optional('catalogId', typeof g.catalogId === 'string' ? g.catalogId : undefined),
     at: String(g.at ?? ''),
@@ -86,6 +90,7 @@ function storedToDisk(s: StoredItem): Obj {
     lever: leverToDisk(s.lever),
     storedPath: s.storedPath,
     ...(s.previous !== undefined ? { previous: s.previous } : {}),
+    ...newlyToDisk(s.newlyCreated),
     ...optional('instructionsFile', s.instructionsFile),
     ...optional('catalogId', s.catalogId),
     at: s.at,
@@ -93,12 +98,13 @@ function storedToDisk(s: StoredItem): Obj {
 }
 
 function createdFromDisk(c: Obj): CreatedEntry {
-  const n = isObj(c.newlyCreated) ? c.newlyCreated : null
   return {
     ai: String(c.ai ?? '') as Ai,
     lever: leverFromDisk(c.lever),
     value: c.value,
-    ...(n ? { newlyCreated: { file: !!n.file, parent: !!n.parent } } : {}),
+    ...newlyFromDisk(c.newlyCreated),
+    // Only white space: it is written back as it is.
+    ...optional('fileEnd', typeof c.fileEnd === 'string' && !c.fileEnd.trim() ? c.fileEnd : undefined),
   }
 }
 
@@ -107,7 +113,8 @@ function createdToDisk(c: CreatedEntry): Obj {
     ai: c.ai,
     lever: leverToDisk(c.lever),
     value: c.value,
-    ...(c.newlyCreated ? { newlyCreated: { file: c.newlyCreated.file, parent: c.newlyCreated.parent } } : {}),
+    ...newlyToDisk(c.newlyCreated),
+    ...optional('fileEnd', c.fileEnd),
   }
 }
 

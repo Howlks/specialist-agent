@@ -140,11 +140,16 @@ export function parseToml(text: string): TomlTable[] {
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
+/** The lines of the text, each with its own line break (the last one may have none). */
+const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? []
+const bare = (line: string) => line.replace(/\r?\n$/, '')
+const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n')
+
 /** Where the table starts and ends (the next header line), or null. */
 function range(lines: string[], path: readonly string[]): [number, number] | null {
   let start = -1
   for (let n = 0; n < lines.length; n++) {
-    const l = lines[n]!
+    const l = bare(lines[n]!)
     if (!l.trim().startsWith('[')) continue
     const h = header(l)
     if (!h) continue
@@ -155,21 +160,35 @@ function range(lines: string[], path: readonly string[]): [number, number] | nul
 }
 
 /**
- * Changes (or removes, with value null) one key of a table: only its line changes. The value comes already in TOML
- * ("false"). Returns the new text, or null if the table does not exist.
+ * Changes (or removes, with value null) one key of a table: only its line changes, and every other line keeps its own
+ * line break. The value comes already in TOML ("false"); a simple value gives way to it with the spaces and the comment
+ * of its line kept. Returns the new text, or null if the table does not exist.
  */
 export function setKey(text: string, path: readonly string[], key: string, tomlValue: string | null): string | null {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const lines = text.split(/\r?\n/)
+  const lines = linesOf(text)
   const r = range(lines, path)
   if (!r) return null
-  const re = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}\\s*=`)
-  const n = lines.slice(r[0] + 1, r[1]).findIndex((l) => re.test(l))
-  if (n >= 0) {
-    if (tomlValue === null) lines.splice(r[0] + 1 + n, 1)
-    else lines[r[0] + 1 + n] = `${key} = ${tomlValue}`
-  } else if (tomlValue !== null) lines.splice(r[0] + 1, 0, `${key} = ${tomlValue}`)
-  return lines.join(eol)
+  const re = new RegExp(`^\\s*${key.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}\\s*=[ \\t]*`)
+  const found = lines.slice(r[0] + 1, r[1]).findIndex((l) => re.test(l))
+  if (found >= 0) {
+    const n = r[0] + 1 + found
+    const line = bare(lines[n]!)
+    const end = lines[n]!.slice(line.length)
+    if (tomlValue !== null) {
+      const start = re.exec(line)![0]
+      const simple = /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'[\]{},#]+)([ \t]*(?:#.*)?)$/.exec(line.slice(start.length))
+      lines[n] = (simple ? start + tomlValue + simple[1]! : `${key} = ${tomlValue}`) + end
+    } else {
+      lines.splice(n, 1)
+      // The last line of the file, without a line break: the one before it becomes the last, as it was before the key.
+      if (!end) lines[n - 1] = bare(lines[n - 1]!)
+    }
+  } else if (tomlValue !== null) {
+    const top = bare(lines[r[0]]!)
+    const end = lines[r[0]]!.slice(top.length)
+    lines.splice(r[0], 1, top + (end || eolOf(text)), `${key} = ${tomlValue}${end}`)
+  }
+  return lines.join('')
 }
 
 /** A TOML key: without quotes when possible. */
@@ -187,23 +206,27 @@ export function tomlValue(v: TomlInput): string {
   return pairs.length ? `{ ${pairs.map(([k, x]) => `${tomlKey(k)} = ${tomlValue(x)}`).join(', ')} }` : '{}'
 }
 
-/** Appends a table at the end; objects go as inline tables, and null or undefined values are left out. */
+/**
+ * Appends a table at the end, after a blank line; the text before it stays whole. Objects go as inline tables, and null
+ * or undefined values are left out.
+ */
 export function appendTable(text: string, path: readonly string[], values: Record<string, TomlInput | null | undefined>): string {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const eol = eolOf(text)
   const lines = [`[${path.map(tomlKey).join('.')}]`, ...Object.entries(values).flatMap(([k, v]) => (v === null || v === undefined ? [] : [`${tomlKey(k)} = ${tomlValue(v)}`]))]
-  const base = text.replace(/\s*$/, '')
-  return (base ? base + eol + eol : '') + lines.join(eol) + eol
+  const gap = !text.trim() ? '' : !text.endsWith('\n') ? eol + eol : /\n[ \t]*\r?\n$/.test(text) ? '' : eol
+  return text + gap + lines.join(eol) + eol
 }
 
 /**
  * Removes the whole table (header and keys, up to the next header). Comment lines right above the next header belong
- * to it (`# blender for 3D` over `[mcp_servers.blender]`) and stay. Returns null if the table does not exist.
+ * to it (`# blender for 3D` over `[mcp_servers.blender]`) and stay. A table at the end of the file takes the blank line
+ * above it too. Every other line stays as it is. Returns null if the table does not exist.
  */
 export function removeTable(text: string, path: readonly string[]): string | null {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const lines = text.split(/\r?\n/)
+  const lines = linesOf(text)
   const r = range(lines, path)
   if (!r) return null
+  let start = r[0]
   let end = r[1]
   if (end < lines.length) {
     // Back over the comments and blank lines above the next header; the first comment of that run starts what stays.
@@ -211,9 +234,9 @@ export function removeTable(text: string, path: readonly string[]): string | nul
     while (top > r[0] + 1 && (!lines[top - 1]!.trim() || lines[top - 1]!.trim().startsWith('#'))) top--
     const comment = lines.slice(top, end).findIndex((l) => l.trim().startsWith('#'))
     if (comment >= 0) end = top + comment
-  }
-  lines.splice(r[0], end - r[0])
-  return lines.join(eol).replace(/(\r?\n){3,}$/, eol)
+  } else if (start > 0 && !lines[start - 1]!.trim()) start--
+  lines.splice(start, end - start)
+  return lines.join('')
 }
 
 export const tableByPath = (tables: readonly TomlTable[], path: readonly string[]) => tables.find((t) => !t.isList && same(t.path, path))

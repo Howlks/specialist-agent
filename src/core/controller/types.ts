@@ -146,6 +146,8 @@ export interface StoredItem {
   storedPath: string | null
   /** toml and flag: the previous value (null = the key did not exist). */
   previous?: unknown
+  /** flag: the file, or the parent key (enabledPlugins), did not exist: they go too if they end up empty. */
+  newlyCreated?: { file: boolean; parent: boolean }
   instructionsFile?: string
   catalogId?: string
   at: string
@@ -159,6 +161,8 @@ export interface CreatedEntry {
   value: unknown
   /** The file, or the parent key (mcpServers), did not exist: they go too if they end up empty. */
   newlyCreated?: { file: boolean; parent: boolean }
+  /** toml: the spaces and line breaks the file ended with, given back when the table leaves as the last one in it. */
+  fileEnd?: string
 }
 
 export interface ProfileState {

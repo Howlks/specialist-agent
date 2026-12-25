@@ -128,6 +128,18 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
   function removeKey(f: string, key: readonly string[]): void {
     writeCfg(f, removeMember(readTexts.get(f) ?? '{}', key))
   }
+  /**
+   * Takes the key out like `removeKey`, and with it what was made for it (`newly`) and is now empty: the parents, up to
+   * the first one with something else in it, and the file. An object left with only a comment stays: the comment is the
+   * person's.
+   */
+  function removeKeyAndEmpty(f: string, key: readonly string[], newly: CreatedEntry['newlyCreated']): void {
+    let next = removeMember(readTexts.get(f) ?? '{}', key)
+    const emptied = (k: readonly string[]) => /^\{\s*\}$/.test(memberText(next, k) ?? '')
+    if (newly?.parent) for (let n = key.length - 1; n > 0 && emptied(key.slice(0, n)); n--) next = removeMember(next, key.slice(0, n))
+    if (newly?.file && /^\s*\{\s*\}\s*$/.test(next)) removeCfg(f)
+    else writeCfg(f, next)
+  }
   /** Runs `fn`; if it fails, undoes what came before and lets the error go up. */
   function orUndo(fn: () => void, undo: () => void): void {
     try {
@@ -199,6 +211,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
     if (!l || !item.manageable) throw new LibraryError(t().err.cannotStore(item.id, item.reason))
     let storedPath: string | null = null
     let previous: unknown
+    let newlyCreated: StoredItem['newlyCreated']
     let instructionsFile = item.instructionsFile
     let order: { key: string; current: string[] } | null = null
     let act: () => void
@@ -240,6 +253,10 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       case 'flag': {
         const data = readConfig(l.file)
         previous = getAt(data, l.key) ?? null
+        const parent = l.key.slice(0, -1)
+        // Another item of the same place already made it: whichever comes back last takes the empty parent and file out.
+        const other = read().stored.find((x) => x.newlyCreated && x.lever.mode === 'flag' && x.lever.file === l.file && same(x.lever.key.slice(0, -1), parent))
+        newlyCreated = other?.newlyCreated ?? { file: readTexts.get(l.file) === null, parent: getAt(data, parent) === undefined }
         act = () => writeKey(l.file, l.key, false)
         break
       }
@@ -256,6 +273,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       lever: l,
       storedPath,
       ...(previous !== undefined ? { previous } : {}),
+      ...(newlyCreated?.file || newlyCreated?.parent ? { newlyCreated } : {}),
       ...(instructionsFile ? { instructionsFile } : {}),
       ...(item.catalogId ? { catalogId: item.catalogId } : {}),
       at: now().toISOString(),
@@ -325,7 +343,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       case 'flag': {
         const data = readConfig(l.file)
         if (g.previous !== null && g.previous !== undefined) writeKey(l.file, l.key, g.previous)
-        else if (getAt(data, l.key) !== undefined) removeKey(l.file, l.key)
+        else if (getAt(data, l.key) !== undefined) removeKeyAndEmpty(l.file, l.key, g.newlyCreated)
         break
       }
     }
@@ -363,6 +381,7 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         // Defined in any form (a header, an inline table, dotted keys): appending a header would make the file invalid.
         if (keyDefined(parseToml(text || ''), l.table)) return false
         entry.newlyCreated = { file: text === null, parent: false }
+        if (text !== null) entry.fileEnd = /\s*$/.exec(text)![0]
         writeCfg(l.file, appendTable(text || '', l.table, c.value as Record<string, string | string[]>))
         break
       }
@@ -511,13 +530,8 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
       const data = simulate ? readConfigJsonc(l.file) : readConfig(l.file)
       if (!same(getAt(data, l.key), c.value)) return false
       if (simulate) return true
-      let next = removeMember(readTexts.get(l.file) ?? '{}', l.key)
       // The parents go too when creating it made them and nothing else is in them (OpenCode: `mcp.servers`, then `mcp`).
-      // An object left with only a comment stays: the comment is the person's.
-      const emptied = (key: readonly string[]) => /^\{\s*\}$/.test(memberText(next, key) ?? '')
-      if (c.newlyCreated?.parent) for (let n = l.key.length - 1; n > 0 && emptied(l.key.slice(0, n)); n--) next = removeMember(next, l.key.slice(0, n))
-      if (c.newlyCreated?.file && /^\s*\{\s*\}\s*$/.test(next)) removeCfg(l.file)
-      else writeCfg(l.file, next)
+      removeKeyAndEmpty(l.file, l.key, c.newlyCreated)
       return true
     }
     if (l.mode === 'toml') {
@@ -532,9 +546,12 @@ export function createLibrary({ root, now = () => new Date() }: { root: string; 
         same(Object.keys(table.values).sort(), Object.keys(created).sort()) &&
         Object.keys(created).every((k) => same(table.values[k], created[k])) &&
         !tables.some((x) => x.path.length > l.table.length && l.table.every((p, i) => x.path[i] === p))
-      const next = unchanged ? removeTable(text, l.table) : null
+      let next = unchanged ? removeTable(text, l.table) : null
       if (next === null) return false
       if (simulate) return true
+      // With nothing after the table, the file ends the way it did before the table came.
+      const kept = next.trimEnd()
+      if (c.fileEnd !== undefined && text.startsWith(kept) && text.slice(kept.length).trimStart().startsWith('[')) next = kept + c.fileEnd
       if (c.newlyCreated?.file && !next.trim()) removeCfg(l.file)
       else writeCfg(l.file, next)
       return true
