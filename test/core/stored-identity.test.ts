@@ -8,7 +8,7 @@ import { createController } from '../../src/core/node/controller/controller.ts'
 import { copyTree } from '../../src/core/node/controller/copy.ts'
 import { storedRef } from '../../src/core/node/controller/library.ts'
 import { remove } from '../../src/core/node/controller/remove.ts'
-import { makeHome, skill, snapshot, write } from './fake-home.ts'
+import { makeAiHome, makeHome, skill, snapshot, write } from './fake-home.ts'
 
 const roots: string[] = []
 afterAll(() => {
@@ -363,5 +363,81 @@ describe('a backup with two items of one name', { timeout: 60000 }, () => {
     const [item] = b.open().importLibrary(input, { noRouter: true }).items
     expect(item).toMatchObject({ status: 'failed' })
     expect(item!.error).toContain(b.at('.cursor', 'mcp.json'))
+  })
+})
+
+describe('one name in two places of the same AI', { timeout: 60000 }, () => {
+  const local = (v: string) => ({ command: 'npx', args: [`${v}-mcp`] })
+  const openCode = (v: string) => ({ type: 'local', command: ['npx', `${v}-mcp`] })
+  /** Two places of an AI, each with its own `docs`: the files, and what each one has. */
+  const TWO: { label: string; ai: Ai; put(home: string): string[] }[] = [
+    { label: 'VS Code', ai: 'vscode', put: (home) => [[['.copilot', 'mcp-config.json'], 'mcpServers'], [['.config', 'Code', 'User', 'mcp.json'], 'servers']].map(([p, key], n) => (write(join(home, ...(p as string[])), { [key as string]: { docs: local(n ? 'second' : 'first') } }), join(home, ...(p as string[])))) },
+    { label: 'Windsurf', ai: 'windsurf', put: (home) => [['.config', 'devin'], ['.codeium', 'windsurf']].map((p, n) => (write(join(home, ...p, 'mcp_config.json'), { mcpServers: { docs: local(n ? 'second' : 'first') } }), join(home, ...p, 'mcp_config.json'))) },
+    { label: 'OpenCode, two files', ai: 'opencode', put: (home) => ['opencode.jsonc', 'opencode.json'].map((f, n) => (write(join(home, '.config', 'opencode', f), { mcp: { docs: openCode(n ? 'second' : 'first') } }), join(home, '.config', 'opencode', f))) },
+    { label: 'OpenCode, one file', ai: 'opencode', put: (home) => (write(join(home, '.config', 'opencode', 'opencode.json'), { mcp: { servers: { docs: openCode('first') }, docs: openCode('second') } }), [0, 1].map(() => join(home, '.config', 'opencode', 'opencode.json'))) },
+  ]
+  for (const { label, ai, put } of TWO) {
+    const start = () => {
+      const h = makeAiHome(ai)
+      roots.push(h.root)
+      const files = put(h.home)
+      const ctl = createController({ home: h.home, project: null, env: {}, os: 'linux', catalog: null })
+      const list = () => ctl.items(ai).filter((i) => i.kind === 'mcp' && i.name === 'docs')
+      return { h, files, ctl, list, has: (f: string, v: string) => existsSync(f) && readFileSync(f, 'utf8').includes(`${v}-mcp`) }
+    }
+    it(`${label}: the name alone is refused; the place, the id or the file takes out only that one`, () => {
+      const { h, files, ctl, list } = start()
+      expect(list().map((i) => i.id)).toEqual([`${ai}:mcp:docs`, `${ai}:mcp:docs#2`])
+      const before = snapshot(h.root)
+      expect(() => ctl.removeConnector(ai, 'docs')).toThrow(/more than one docs server/)
+      expect(() => ctl.removeConnector(ai, 'docs', { file: join(h.home, 'other.json') })).toThrow(/Could not find/)
+      expect(snapshot(h.root)).toEqual(before)
+      for (const n of [0, 1]) {
+        const ways = [{ lever: true }, { id: true }, ...(files[0] !== files[1] ? [{ file: files[n]! }] : [])]
+        for (const way of ways) {
+          const c = start()
+          const picked = c.list()[n]!
+          const r = c.ctl.removeConnector(ai, 'id' in way ? picked.id : 'docs', 'file' in way ? { file: c.files[n]! } : 'lever' in way ? { lever: picked.lever! } : {})
+          const [mine, other] = n ? ['second', 'first'] : ['first', 'second']
+          expect(r.file).toBe(c.files[n])
+          expect(readFileSync(r.backup, 'utf8')).toContain(`${mine}-mcp`)
+          expect(c.files.some((f) => c.has(f, mine!))).toBe(false)
+          expect(c.files.some((f) => c.has(f, other!))).toBe(true)
+        }
+      }
+    })
+    it(`${label}: both stored, each goes back to its own place; a backup carries both`, () => {
+      const { h, files, ctl, list, has } = start()
+      const before = files.map((f) => readFileSync(f, 'utf8'))
+      noErrors(ctl.store(list().map((i) => i.id), { ai, noRouter: true }))
+      const stored = list()
+      expect(new Set(stored.map((i) => i.storedRef)).size).toBe(2)
+      const out = ctl.exportLibrary()
+      const folder = join(h.root, 'backup')
+      for (const i of out.items) copyTree(i.source, join(folder, ...i.path.split('/')))
+      const other = start()
+      for (const f of new Set(other.files)) write(f, f.includes('opencode') ? (label.includes('one file') ? { mcp: { servers: {} } } : { mcp: {} }) : {})
+      const input = { manifest: JSON.parse(JSON.stringify(out.manifest)), folder }
+      expect(other.ctl.importLibrary(input, { noRouter: true }).items.map((i) => i.status)).toEqual(['imported', 'imported'])
+      expect(other.ctl.importLibrary(input, { noRouter: true }).items.map((i) => i.status)).toEqual(['exists', 'exists'])
+      const second = stored[1]!
+      noErrors(ctl.unstore([second.storedRef!], { ai, noRouter: true }))
+      expect(files.some((f) => has(f, 'second'))).toBe(true)
+      expect(files.some((f) => has(f, 'first'))).toBe(false)
+      noErrors(ctl.unstore([], { ai, all: true, noRouter: true }))
+      expect(files.map((f) => JSON.parse(readFileSync(f, 'utf8')))).toEqual(before.map((x) => JSON.parse(x)))
+    })
+  }
+  it('a skill in two folders of one AI: each goes back to its own folder', () => {
+    const h = makeAiHome('windsurf')
+    roots.push(h.root)
+    const files = [['.config', 'devin'], ['.codeium', 'windsurf']].map((p) => join(h.home, ...p, 'skills', 'docs', 'SKILL.md'))
+    files.forEach((f, n) => write(f, skill('docs', `Variant ${n}.`)))
+    const ctl = createController({ home: h.home, project: null, env: {}, os: 'linux', catalog: null })
+    const list = () => ctl.items('windsurf').filter((i) => i.kind === 'skill' && i.name === 'docs')
+    noErrors(ctl.store(list().map((i) => i.id), { ai: 'windsurf', noRouter: true }))
+    noErrors(ctl.unstore([list().find((i) => i.description.includes('Variant 1'))!.id], { ai: 'windsurf', noRouter: true }))
+    expect(files.map((f) => existsSync(f))).toEqual([false, true])
+    expect(readFileSync(files[1]!, 'utf8')).toContain('Variant 1')
   })
 })

@@ -21,6 +21,7 @@ export {
   type Match,
   type StoreOptions,
   type ApprovedOptions,
+  type RemoveConnectorOptions,
   type MeasureRunOptions,
   type SaveProfileOptions,
   type ProfileExplanation,

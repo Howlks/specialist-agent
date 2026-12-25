@@ -145,6 +145,12 @@ export interface ApprovedOptions {
   approved?: readonly string[]
 }
 
+/** Which of the servers with one name `removeConnector` takes out: the file it is in, or its exact place (`ContextItem.lever`). */
+export interface RemoveConnectorOptions {
+  file?: string
+  lever?: Lever
+}
+
 /** Options of `measure`. */
 export interface MeasureRunOptions {
   /** Also return the servers not started (`skipped`: off, remote, untrusted). */
@@ -921,6 +927,9 @@ export function createController(op: ControllerOptions = {}) {
     return { mode: 'json', file: ai === 'cursor' ? cursorPaths(environment).mcp : claudePaths(environment).json, key: ['mcpServers', name] }
   }
 
+  /** Every place the AI reads a user server of that name from. */
+  const serverLevers = (ai: Ai, name: string): Lever[] => adapters[ai].serverLevers?.(name) ?? [serverLever(ai, name)]
+
   const leverFile = (l: Lever) => (l.mode === 'file' ? l.path : l.file)
 
   /**
@@ -958,21 +967,29 @@ export function createController(op: ControllerOptions = {}) {
 
   /**
    * Removes a user server of the AI, writing its configuration to `~/.specialist-agent/removed/<ai>/mcp/` first.
+   * `target` is its name or its id. Some AIs read two files, and one name may be in both: `file` or `lever` (from the
+   * listed item) says which one. Without them, such a name is refused with the list.
    * Refuses (nothing changes) a server that is not there, one in the library, a project one, the controller's own
    * connector and a Codex server written as an inline table or with dotted keys. The copy is never restored here.
    */
-  function removeConnector(ai: Ai, name: string): { file: string; backup: string } {
+  function removeConnector(ai: Ai, target: string, { file, lever: place }: RemoveConnectorOptions = {}): { file: string; backup: string } {
     return lib.operation(() => {
-      const n = String(name ?? '').trim()
-      const lever = serverLever(ai, n)
+      const asked = String(target ?? '').trim()
+      const inFile = (f: string) => (!file || relative(f, file) === '') && (!place || relative(f, leverFile(place)) === '')
+      const levers = serverLevers(ai, asked).filter((l) => inFile(leverFile(l)))
       // An unreadable configuration file stops here with its path (the inventory would read it as empty).
-      if (lever.mode === 'json') readConfigJsonc(lever.file)
-      else readTextStrict(leverFile(lever))
-      const item = items(ai).find((i) => i.kind === 'mcp' && i.scope === 'user' && i.name === n)
-      if (!item) throw USER_ERROR(t().err.serverNotFound(n, leverFile(lever)))
+      for (const l of levers) {
+        if (l.mode === 'json') readConfigJsonc(l.file)
+        else readTextStrict(leverFile(l))
+      }
+      const found = items(ai).filter((i) => i.kind === 'mcp' && i.scope === 'user' && (i.name === asked || i.id === asked) && inFile(i.lever ? leverFile(i.lever) : i.path) && (!place || samePlace(i.lever, place)))
+      const live = found.filter((i) => !i.inLibrary)
+      if (live.length > 1) throw USER_ERROR(t().err.serverInTwoPlaces(asked, live.map((i) => `${i.id} (${i.lever ? leverFile(i.lever) : i.path}${i.lever && 'key' in i.lever ? `, ${i.lever.key.join('.')}` : ''})`).join(', ')))
+      const item = live[0] ?? found[0]
+      if (!item) throw USER_ERROR(t().err.serverNotFound(asked, [...new Set(levers.map(leverFile))].join(', ') || leverFile(place ?? serverLever(ai, asked))))
       if (item.inLibrary) throw USER_ERROR(t().err.serverInLibrary(item.id, cli))
       if (!item.manageable || !item.lever || item.lever.mode === 'file' || item.lever.mode === 'flag') throw USER_ERROR(t().err.cannotRemove(item.id, item.reason))
-      const backup = freePath(join(root, REMOVED_FOLDER, ai, KIND_SEGMENT.mcp, `${safeName(n)}-${stamp(now())}.json`))
+      const backup = freePath(join(root, REMOVED_FOLDER, ai, KIND_SEGMENT.mcp, `${safeName(item.name)}-${stamp(now())}.json`))
       lib.removeServer(item.lever, backup)
       return { file: leverFile(item.lever), backup }
     })
@@ -1048,6 +1065,7 @@ export function createController(op: ControllerOptions = {}) {
       return f ? [join(adapters[ai].folder, f), ...(kind === 'skill' ? [join(home, '.agents', 'skills')] : [])] : []
     },
     serverLever,
+    serverLevers,
     ensureRouter: (ai) => ensureRouter(ai),
   })
 

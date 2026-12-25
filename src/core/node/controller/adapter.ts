@@ -130,6 +130,8 @@ export interface Adapter {
   router(options?: { project?: boolean }): RouterPlan
   /** Where a new user server goes. Without it: `mcpServers` of Claude Code or Cursor, `mcp_servers` of Codex. */
   serverLever?(name: string): Lever
+  /** Every place a user server of that name may be in, when the AI reads more than one. Without it: only `serverLever`. */
+  serverLevers?(name: string): Lever[]
   /** A server in this AI's own shape, from the common one (`command` and `args`, or `url`; `type: 'sse'` for the old transport). Without it: as is. */
   serverValue?(config: McpConfig): Record<string, unknown>
   /** The common shape of a server written in this AI's own (the way back of `serverValue`). Without it: as is. */

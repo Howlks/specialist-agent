@@ -96,6 +96,8 @@ export interface BackupContext {
   itemFolders: (ai: Ai, kind: ItemKind) => string[]
   /** Where the AI keeps a user server registration. */
   serverLever: (ai: Ai, name: string) => Lever
+  /** Every place the AI reads a user server from (some read two files). Without it: only `serverLever`. */
+  serverLevers?: (ai: Ai, name: string) => Lever[]
   ensureRouter: (ai: Ai) => string[]
 }
 
@@ -290,8 +292,9 @@ export function createBackup(ctx: BackupContext) {
       // A server name the object model treats as special (`__proto__`, `constructor`) could never come back cleanly.
       const name = l.key[l.key.length - 1]
       if (typeof name !== 'string' || !SERVER_NAME.test(name) || UNSAFE_KEYS.has(name)) return refused(t().err.importPath('key', String(name)))
-      const own = g.kind === 'mcp' ? ctx.serverLever(g.ai, name) : null
-      if (!own || own.mode !== 'json' || JSON.stringify(own.key) !== JSON.stringify(l.key) || !samePath(own.file, target)) return refused(t().err.importPlace(leverRaw))
+      const places = g.kind === 'mcp' ? (ctx.serverLevers?.(g.ai, name) ?? [ctx.serverLever(g.ai, name)]) : []
+      const own = places.find((x) => samePlace(x, { mode: 'json', file: target, key: l.key }))
+      if (own?.mode !== 'json') return refused(t().err.importPlace(leverRaw))
       lever = { mode: 'json', file: own.file, key: [...l.key] }
     }
     if (!ctx.present().includes(g.ai)) return { status: 'aiMissing' }
